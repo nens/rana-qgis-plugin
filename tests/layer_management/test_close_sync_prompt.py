@@ -1,16 +1,28 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from osgeo import gdal
 from qgis.core import QgsLayerTreeGroup, QgsRasterLayer, QgsVectorLayer
+from qgis.PyQt.QtCore import QObject, pyqtSignal
+from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.layer_management.close_sync_prompt import (
+    SyncPromptAction,
     collect_dirty_file_groups,
 )
 from rana_qgis_plugin.layer_management.layer_dirty_flags import DATA_SYNC_STATE_PROPERTY
+from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
+)
+from rana_qgis_plugin.layer_management.sync_changes import SyncKind, file_key
+from rana_qgis_plugin.layer_management.sync_lock import sync_key
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    StyleUploadItem,
+    UploadableLayerItem,
 )
 from tests.layer_management.sync_prompt_helpers import add_file_group, make_linked_layer
 
@@ -150,3 +162,123 @@ def test_file_group_is_listed_once_when_multiple_layers_are_dirty(qgis_applicati
 
     assert style_groups == [group]
     assert data_groups == []
+
+
+class FakeCloseSyncDialog:
+    def __init__(self, *args, selected_style, selected_data):
+        self._selected = {SyncKind.STYLE: selected_style, SyncKind.DATA: selected_data}
+
+    def exec(self):
+        return QDialog.DialogCode.Accepted
+
+    def selected(self, kind):
+        return self._selected[kind]
+
+    def message(self):
+        return "commit message"
+
+
+class FakeCloseTask(QObject):
+    taskCompleted = pyqtSignal()
+    taskTerminated = pyqtSignal()
+
+
+class FakeCloseSyncMenu:
+    def __init__(self, style_task=None):
+        self.style_task = style_task
+        self.data_uploads = []
+
+    def dispatch_style_items(self, items):
+        return self.style_task
+
+    def dispatch_data_items(self, items, message):
+        self.data_uploads.append((items, message))
+
+
+def close_sync_items(file_id: str = "file.gpkg", style: bool = True, data: bool = True):
+    style_items = (
+        [
+            StyleUploadItem(
+                data_type=DataType.vector,
+                local_file_path=file_id,
+                file_ref_str=f"file {file_id}",
+                upload_func=lambda files: None,
+                project_id="project",
+                descriptor_id="descriptor",
+                file_id=file_id,
+            )
+        ]
+        if style
+        else []
+    )
+    data_items = (
+        [
+            UploadableLayerItem(
+                RanaLayerRef("project", file_id, descriptor_id="descriptor"),
+                Path(file_id),
+                "layer",
+                "project",
+            )
+        ]
+        if data
+        else []
+    )
+    return style_items, data_items
+
+
+def run_close_sync(menu, style_items, data_items, selected_style, selected_data):
+    selected_style_keys = (
+        {file_key("project", "descriptor", None)} if selected_style else set()
+    )
+    selected_data_keys = (
+        {file_key("project", "descriptor", "file.gpkg")} if selected_data else set()
+    )
+    with patch(
+        "rana_qgis_plugin.layer_management.close_sync_prompt.SyncDialog",
+        lambda *args, **kwargs: FakeCloseSyncDialog(
+            selected_style=selected_style_keys, selected_data=selected_data_keys
+        ),
+    ):
+        SyncPromptAction(menu).prompt_and_dispatch(style_items, data_items, MagicMock())
+
+
+def test_close_sync_data_waits_for_style_completion():
+    style_items, data_items = close_sync_items()
+    style_task = FakeCloseTask()
+    menu = FakeCloseSyncMenu(style_task)
+
+    run_close_sync(menu, style_items, data_items, True, True)
+
+    assert menu.data_uploads == []
+    style_task.taskCompleted.emit()
+    assert menu.data_uploads == [(data_items, "commit message")]
+
+
+def test_close_sync_data_waits_for_style_termination():
+    style_items, data_items = close_sync_items()
+    style_task = FakeCloseTask()
+    menu = FakeCloseSyncMenu(style_task)
+
+    run_close_sync(menu, style_items, data_items, True, True)
+    assert menu.data_uploads == []
+    style_task.taskTerminated.emit()
+
+    assert menu.data_uploads == [(data_items, "commit message")]
+
+
+def test_close_sync_data_uploads_immediately_when_style_not_started():
+    style_items, data_items = close_sync_items()
+    menu = FakeCloseSyncMenu()
+
+    run_close_sync(menu, style_items, data_items, True, True)
+
+    assert menu.data_uploads == [(data_items, "commit message")]
+
+
+def test_close_sync_data_uploads_immediately_when_no_style_selected():
+    style_items, data_items = close_sync_items()
+    menu = FakeCloseSyncMenu()
+
+    run_close_sync(menu, style_items, data_items, False, True)
+
+    assert menu.data_uploads == [(data_items, "commit message")]
