@@ -4131,7 +4131,6 @@ class SimulationWizard(QWizard):
         name_params = {
             "le_sim_name": simulation.name,
             "le_tags": tags,
-            "le_project": project_name,
         }
         set_widgets_parameters(self.name_page.main_widget, **name_params)
         temp_simulation_id = simulation.id
@@ -4635,7 +4634,6 @@ class SimulationWizard(QWizard):
         self.settings.setValue("threedi/wizard_size", self.size())
         events = self.init_conditions_dlg.events
         name = self.name_page.main_widget.le_sim_name.text().strip()
-        project_name = self.name_page.main_widget.le_project.text().strip()
         if not self.name_page.main_widget.le_tags.text():
             tags = []
         else:
@@ -4643,9 +4641,6 @@ class SimulationWizard(QWizard):
                 tag.strip()
                 for tag in self.name_page.main_widget.le_tags.text().split(",")
             ]
-        if project_name:
-            project_name_tag = f"project: {project_name}"
-            tags.append(project_name_tag)
         threedimodel_id = self.current_model.id
         organisation_uuid = self.organisation.unique_id
         start_datetime, end_datetime = self.duration_page.main_widget.to_datetime()

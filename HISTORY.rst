@@ -6,6 +6,7 @@ History
 -------------------
 
 - Remove Lizard download option from results browser (nens/rana#5361)
+- Remove "Project" field from Simulation Wizard (nens/rana#3121)
 
 
 1.2.25 (2026-11-19)
