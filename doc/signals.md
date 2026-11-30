@@ -129,7 +129,10 @@ dispatch the existing sync actions instead. The prompt is the modal
 `SyncDialog` (a tree of changed files with checkboxes), shown through
 `SyncPromptAction.prompt_and_dispatch` with the buttons "Sync changes now" and
 "Continue without syncing". Only checked files are dispatched; style snapshots
-that are unchecked or declined are released via `discard_layer_sources`. Two classes handle two genuinely
+that are unchecked or declined are released via `discard_layer_sources`. When
+both styles and data are selected, style uploads start first and data uploads
+wait until the style task completes or terminates; if no style task starts,
+data uploads begin immediately. Two classes handle two genuinely
 different scenarios — **`ProjectCloseSyncPrompt`** (closing/switching/
 quitting the whole project) and **`LayerRemovalSyncPrompt`** (removing an
 individual dirty layer or group while the project stays open) — built on a
