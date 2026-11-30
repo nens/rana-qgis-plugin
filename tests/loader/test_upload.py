@@ -16,7 +16,9 @@ from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
     evaluate_raster_data_dirty,
 )
+from rana_qgis_plugin.layer_management.sync_lock import sync_key
 from rana_qgis_plugin.loader import Loader, UploadChoice
+from rana_qgis_plugin.utils.data_models import DataType, StyleUploadItem
 from rana_qgis_plugin.workers.upload import UploadJob, UploadPreparationResult
 
 
@@ -25,8 +27,8 @@ def make_loader():
     return Loader(communication), communication
 
 
-@pytest.fixture(autouse=True)
-def no_commit_message_dialog(monkeypatch):
+@pytest.fixture
+def no_commit_message_dialog():
     class FakeCommitMessageDialog:
         def __init__(self, parent=None):
             pass
@@ -37,9 +39,8 @@ def no_commit_message_dialog(monkeypatch):
         def message(self):
             return None
 
-    monkeypatch.setattr(
-        "rana_qgis_plugin.loader.CommitMessageDialog", FakeCommitMessageDialog
-    )
+    with patch("rana_qgis_plugin.loader.CommitMessageDialog", FakeCommitMessageDialog):
+        yield
 
 
 def wait_for(condition, timeout=3.0):
@@ -63,7 +64,7 @@ def create_test_raster(path: Path) -> None:
     dataset = None
 
 
-def test_upload_files_with_no_jobs():
+def test_upload_files_with_no_jobs(no_commit_message_dialog):
     loader, communication = make_loader()
     path = "/tmp/file.tif"
     with (
@@ -91,7 +92,7 @@ def test_upload_files_with_no_jobs():
         UploadPreparationResult(None, "error", conflict_path="", exact_conflict=False),
     ],
 )
-def test_upload_files_abort_on_problems(prep_result):
+def test_upload_files_abort_on_problems(prep_result, no_commit_message_dialog):
     loader, communication = make_loader()
     communication.custom_ask.return_value = "Abort"
     with (
@@ -110,7 +111,9 @@ def test_upload_files_abort_on_problems(prep_result):
 
 
 @pytest.mark.parametrize("upload_choice", [UploadChoice.OVERWRITE, UploadChoice.SKIP])
-def test_upload_files_case_conflict_overwrite(tmp_path, upload_choice):
+def test_upload_files_case_conflict_overwrite(
+    tmp_path, upload_choice, no_commit_message_dialog
+):
     loader, communication = make_loader()
     communication.custom_ask.return_value = upload_choice.value
 
@@ -146,7 +149,7 @@ def test_upload_files_case_conflict_overwrite(tmp_path, upload_choice):
         task_class.assert_not_called()
 
 
-def test_upload_files_collects_multiple_jobs():
+def test_upload_files_collects_multiple_jobs(no_commit_message_dialog):
     loader, _ = make_loader()
     first = UploadJob("project", Path("first.tif"), "url1", {})
     second = UploadJob("project", Path("second.tif"), "url2", {})
@@ -174,7 +177,7 @@ def test_upload_files_collects_multiple_jobs():
     task_manager.addTask.assert_called_once_with(task_class.return_value)
 
 
-def test_upload_files_collects_multiple_jobs_abort():
+def test_upload_files_collects_multiple_jobs_abort(no_commit_message_dialog):
     loader, communication = make_loader()
     communication.custom_ask.return_value = UploadChoice.ABORT.value
     first = UploadJob("project", Path("first.tif"), "url1", {})
@@ -208,7 +211,7 @@ def test_upload_files_collects_multiple_jobs_abort():
     task_class.assert_not_called()
 
 
-def test_upload_files_collects_multiple_jobs_overwrite_all():
+def test_upload_files_collects_multiple_jobs_overwrite_all(no_commit_message_dialog):
     loader, communication = make_loader()
     communication.custom_ask.return_value = UploadChoice.OVERWRITE_ALL.value
     first = UploadJob("project", Path("first.tif"), "url1", {})
@@ -441,7 +444,9 @@ def test_sync_key_acquisition_releases_partial_batch_on_conflict():
 # --- Layer 2: full signal chain via real QgsTaskManager ---
 
 
-def test_upload_files_full_chain_success(qgis_application, tmp_path):
+def test_upload_files_full_chain_success(
+    qgis_application, tmp_path, no_commit_message_dialog
+):
     loader, communication = make_loader()
     job_path = tmp_path / "file.tif"
     job_path.write_bytes(b"data")
@@ -485,7 +490,9 @@ def test_upload_files_full_chain_success(qgis_application, tmp_path):
     callback.assert_called_once_with()
 
 
-def test_upload_files_full_chain_failure(qgis_application, tmp_path):
+def test_upload_files_full_chain_failure(
+    qgis_application, tmp_path, no_commit_message_dialog
+):
     loader, communication = make_loader()
     job_path = tmp_path / "file.tif"
     job_path.write_bytes(b"data")
@@ -527,3 +534,67 @@ def test_upload_files_full_chain_failure(qgis_application, tmp_path):
     communication.bar_error.assert_called_once()
     communication.bar_info.assert_not_called()
     callback.assert_not_called()
+
+
+class FakeTaskManager:
+    def __init__(self):
+        self.tasks = []
+
+    def addTask(self, task):
+        self.tasks.append(task)
+
+
+@pytest.fixture
+def task_manager():
+    manager = FakeTaskManager()
+    with (
+        patch(
+            "rana_qgis_plugin.loader.QgsApplication.taskManager",
+            staticmethod(lambda: manager),
+        ),
+        patch("rana_qgis_plugin.loader.prepare_style_items", return_value=[]),
+    ):
+        yield manager
+
+
+def make_style_item(file_id: str = "file.gpkg") -> StyleUploadItem:
+    return StyleUploadItem(
+        data_type=DataType.vector,
+        local_file_path=file_id,
+        file_ref_str=f"file {file_id}",
+        upload_func=lambda files: None,
+        project_id="project",
+        descriptor_id="descriptor",
+        file_id=file_id,
+    )
+
+
+def test_upload_styles_returns_started_task(task_manager):
+    loader, _ = make_loader()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+
+    assert task is not None
+    assert task_manager.tasks == [task]
+    assert loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+
+
+def test_upload_styles_returns_none_when_sync_key_is_held(task_manager):
+    loader, communication = make_loader()
+    assert loader.layer_lock_registry.acquire(("project", "file.gpkg"))
+
+    assert loader.upload_styles([make_style_item()]) is None
+
+    assert task_manager.tasks == []
+    communication.bar_warn.assert_called_once_with("A sync is already in progress.")
+
+
+def test_upload_styles_returns_none_when_style_target_fails(task_manager):
+    loader, _ = make_loader()
+    loader.verify_style_target = lambda item, layers: False
+
+    assert loader.upload_styles([make_style_item()]) is None
+
+    assert task_manager.tasks == []
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
