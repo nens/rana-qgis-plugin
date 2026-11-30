@@ -1023,6 +1023,8 @@ class Loader(QObject):
                 layer_manager,
                 layer_parents,
                 simulation_init_wizard,
+                project,
+                file["id"].rpartition("/")[0] + file["id"].rpartition("/")[1],
                 self.parent(),
             )
             if simulation:
@@ -1033,7 +1035,7 @@ class Loader(QObject):
                     lizard_post_processing_overview,
                 )
             simulation_wizard.simulation_created.connect(
-                partial(self.start_simulation_tracker_process, project, file)
+                partial(self.start_simulation_tracker_process, project)
             )
             simulation_wizard.simulation_created_failed.connect(
                 self.simulation_started_failed
@@ -1070,7 +1072,7 @@ class Loader(QObject):
         _ = start_tenant_process(self.communication, track_process, params)
         self.model_created.emit()
 
-    def start_simulation_tracker_process(self, project, file, simulations):
+    def start_simulation_tracker_process(self, project, simulations):
         # Find the simulation tracker processes
         track_process = get_process_id_for_tag(self.communication, "simulation_tracker")
 
@@ -1078,10 +1080,8 @@ class Loader(QObject):
             self.communication.log_err("No simulation tracker available")
             return
 
-        # Store the result in the same folder as the file
-        output_file_path = file["id"].rpartition("/")[0] + file["id"].rpartition("/")[1]
-
         for sim in simulations:
+            output_file_path = sim.results_folder
             params = {
                 "project_id": project["id"],
                 "inputs": {"simulation_id": sim.simulation.id_to_start},
