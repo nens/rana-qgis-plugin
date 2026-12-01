@@ -7,6 +7,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     RanaPublicationDataItem,
     RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
+    RanaPublicationsDataItem,
     build_layer_items,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
@@ -405,4 +406,97 @@ def test_refresh_action_depopulates_then_refreshes(qgis_application):
         action.trigger()
 
     depopulate.assert_called_once()
+    refresh.assert_called_once()
+
+
+def make_publications_item(error_signals=None):
+    return RanaPublicationsDataItem(
+        make_parent(),
+        MagicMock(),
+        {"id": "project-id", "slug": "project"},
+        error_signals or ApiErrorSignals(),
+    )
+
+
+def test_publications_children_are_sorted_by_name(qgis_application):
+    publications = {
+        "items": [
+            {"id": "2", "name": "beta"},
+            {"id": "3", "name": "Gamma"},
+            {"id": "1", "name": "Alpha"},
+        ]
+    }
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+        return_value=publications,
+    ):
+        children = make_publications_item().createChildren()
+
+    assert [child.name() for child in children] == ["Alpha", "beta", "Gamma"]
+    assert all(isinstance(child, RanaPublicationDataItem) for child in children)
+
+
+def test_publications_network_error_reports_connection_loss(qgis_application):
+    signals = ApiErrorSignals()
+    connection_lost = MagicMock()
+    signals.connection_lost.connect(connection_lost)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+        side_effect=NetworkUnavailableError(),
+    ):
+        children = make_publications_item(signals).createChildren()
+
+    assert children[0].name() == "No connection to Rana"
+    connection_lost.assert_called_once()
+
+
+def test_publications_fetch_error_reports_fetch_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+        side_effect=error,
+    ):
+        children = make_publications_item(signals).createChildren()
+
+    assert children[0].name() == "Failed to load publications"
+    fetch_error.assert_called_once()
+
+
+def test_create_publication_action_opens_create_url(qgis_application):
+    item = make_publications_item()
+    action = next(
+        a for a in item.actions(None) if a.text() == RanaAction.CREATE_PUBLICATION.value
+    )
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.base_url",
+            return_value="https://rana",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_tenant_id",
+            return_value="tenant",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.QDesktopServices.openUrl"
+        ) as open_url,
+    ):
+        action.trigger()
+
+    open_url.assert_called_once()
+    assert open_url.call_args.args[0].toString() == (
+        "https://rana/tenant/projects/project?tab=3&creating=true"
+    )
+
+
+def test_publications_refresh_action_calls_refresh(qgis_application):
+    item = make_publications_item()
+    action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
+
+    with patch.object(item, "refresh") as refresh:
+        action.trigger()
+
     refresh.assert_called_once()
