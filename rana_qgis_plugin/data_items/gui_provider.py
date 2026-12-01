@@ -16,6 +16,11 @@ from rana_qgis_plugin.data_items.file_items import (
     RanaFilesDataItem,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationFolderDataItem,
+    RanaPublicationLayerDataItem,
+    notify_not_available,
+)
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
@@ -33,6 +38,7 @@ from rana_qgis_plugin.utils.data_models import (
 MULTI_SELECT_ACTIONS: list[RanaAction] = [
     RanaAction.OPEN_IN_QGIS,
     RanaAction.OPEN_WMS,
+    RanaAction.OPEN_ALL,
 ]
 
 
@@ -54,6 +60,16 @@ def classify_selection(selected_items: Sequence[QgsDataItem]) -> SelectionKind:
         return SelectionKind.INVALID_MULTI
     if any(isinstance(item, RanaFilesDataItem) for item in selected_items):
         return SelectionKind.INVALID_MULTI
+    publication_items = (
+        RanaPublicationFolderDataItem,
+        RanaPublicationLayerDataItem,
+    )
+    if any(isinstance(item, publication_items) for item in selected_items):
+        return (
+            SelectionKind.VALID_MULTI
+            if all(isinstance(item, publication_items) for item in selected_items)
+            else SelectionKind.INVALID_MULTI
+        )
     if all(
         isinstance(
             item,
@@ -144,6 +160,19 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
                 batch_action.triggered.connect(
                     lambda: RanaDataItemGuiProvider.open_selected_items(selected)
                 )
+                batch_action.triggered.connect(
+                    lambda: RanaDataItemGuiProvider.open_selected_publications(
+                        selected, RanaAction.OPEN_IN_QGIS
+                    )
+                )
+                menu.addAction(batch_action)
+            elif action.text() == RanaAction.OPEN_ALL.value:
+                batch_action = QAction(RanaAction.OPEN_ALL.value, menu)
+                batch_action.triggered.connect(
+                    lambda: RanaDataItemGuiProvider.open_selected_publications(
+                        selected, RanaAction.OPEN_ALL
+                    )
+                )
                 menu.addAction(batch_action)
             elif action.text() == RanaAction.OPEN_WMS.value:
                 batch_action = QAction(RanaAction.OPEN_WMS.value, menu)
@@ -223,6 +252,24 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             )
         if requests and loader is not None:
             loader.open_items(requests)
+
+    @staticmethod
+    def open_selected_publications(
+        items: Sequence[QgsDataItem], action: RanaAction
+    ) -> None:
+        """Route publication items in the selection to the not-available stub."""
+        loader = next(
+            (
+                item.loader
+                for item in items
+                if isinstance(
+                    item, (RanaPublicationFolderDataItem, RanaPublicationLayerDataItem)
+                )
+            ),
+            None,
+        )
+        if loader is not None:
+            notify_not_available(loader, action)
 
     @staticmethod
     def open_selected_wms(items: Sequence[QgsDataItem]) -> None:

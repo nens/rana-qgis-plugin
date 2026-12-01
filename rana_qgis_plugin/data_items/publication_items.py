@@ -11,7 +11,7 @@ from qgis.PyQt.QtWidgets import QAction
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
-from rana_qgis_plugin.icons import dir_icon
+from rana_qgis_plugin.icons import dir_icon, publications_icon
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
@@ -110,19 +110,23 @@ class RanaPublicationFolderDataItem(QgsDataItem):
         display_name: str,
         path: str,
         children: list[QgsDataItem],
+        is_map: bool = False,
     ):
         self.loader = loader
+        self.is_map = is_map
         self._icon_loaded = False
         super().__init__(
             Qgis.BrowserItemType.Collection, parent, display_name, path, "Rana"
         )
+        if is_map:
+            self.setIconName("mLayoutItemMap.svg")
         for child in children:
             self.addChildItem(child)
         self.setState(Qgis.BrowserItemState.Populated)
 
     def icon(self) -> QIcon:
         """Create the folder icon lazily on the GUI thread."""
-        if not self._icon_loaded:
+        if not self.is_map and not self._icon_loaded:
             self.setIcon(dir_icon)
             self._icon_loaded = True
         return super().icon()
@@ -156,6 +160,7 @@ class RanaPublicationsDataItem(QgsDataItem):
             f"{parent.path()}/publications",
             "Rana",
         )
+        self.setIcon(publications_icon)
         self.setSortKey("2:publications")
         self.setCapabilitiesV2(
             cast(
@@ -232,6 +237,7 @@ class RanaPublicationDataItem(QgsDataItem):
             f"{parent.path()}/{publication['id']}",
             "Rana",
         )
+        self.setIcon(publications_icon)
         self.setCapabilitiesV2(
             cast(
                 Qgis.BrowserItemCapabilities,
@@ -308,6 +314,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 map_data["name"],
                 f"{self.path()}/map:{map_data['map_id']}",
                 [],
+                is_map=True,
             )
             for child in build_layer_items(
                 map_item, self.loader, map_data["layers"], files_by_id
