@@ -157,21 +157,33 @@ patched at the `publication_items` module level).
 - **Suggested model:** Sonnet 5.5
 - **Estimate:** ~35
 - **Files:** `rana_qgis_plugin/data_items/publication_items.py`
-- **Description:** `equal()` = default and same `updated_at` and name. Actions:
-  "Publication info" and "Open all maps" → `notify_not_available`; "Open in Rana (web)"
-  → `{base_url()}/{get_tenant_id()}/projects/{slug}?tab=3&publication={id}`; "Refresh"
-  → `depopulate()` then `refresh()`.
+- **Description:** `equal()` = default and same path/class. For an already-populated
+  item, re-fetches the latest version via `get_publication_version_details(id,
+  latest=True)` and compares it to the version the existing tree was built from
+  (`self.built_version`, set only on a fully successful `createChildren()`): keep
+  if the version matches, replace if it changed or the last build failed
+  (including "no published version"), and keep (fail-safe) if the check itself
+  errors. Unpopulated items are always kept (nothing built to go stale). A
+  name-only change updates the displayed name in place (`setName()` + adopt the
+  new `publication` dict) instead of forcing a replace.
+  Actions: "Publication info" and "Open all maps" → `notify_not_available`;
+  "Open in Rana (web)" → `{base_url()}/{get_tenant_id()}/projects/{slug}?tab=3&publication={id}`;
+  "Refresh" → `depopulate()` then `refresh()`.
 - **Depends on:** Task 7
 - **Evidence:** Task 10 tests pass
 
 #### Task 10: Tests for publication equal() and actions [P]
 - **Suggested model:** Haiku 5.5
-- **Estimate:** ~35
+- **Estimate:** ~40
 - **Parallel:** Can run with Tasks 11–12
 - **Files:** `tests/data_items/test_publication_items.py`
-- **Description:** `equal()` true for identical, false on `updated_at` or name change;
-  web URL opened (patch `QDesktopServices.openUrl`); placeholders trigger `bar_info`;
-  Refresh depopulates and refreshes.
+- **Description:** `equal()` true for identical unpopulated items; a name-only
+  change on an unpopulated item is kept and updates the displayed name; for a
+  populated item, true when the fetched latest version matches `built_version`,
+  false when it differs or the last build failed (including "no published
+  version", to confirm a later real version is picked up), true (kept) when the
+  version-check fetch raises; web URL opened (patch `QDesktopServices.openUrl`);
+  placeholders trigger `bar_info`; Refresh depopulates and refreshes.
 - **Depends on:** Task 9
 - **Evidence:** tests pass
 
@@ -234,7 +246,8 @@ patched at the `publication_items` module level).
 - Focus-regain refresh needs no new code (cascade from `RanaQgisPlugin.eventFilter`).
 - Multi-selections containing publication items get an empty context menu
   (`classify_selection` → `INVALID_MULTI`); no change needed.
-- Assumption: publication list `updated_at` changes on every new version.
+- Corrected assumption (see `../../knowledge/decisions/20261130-1600-publication-refresh-scope.md`):
+  `published_version`, not `updated_at`, is the refresh-detection field.
 - Legacy references: `legacy/widgets/publication_view.py` (`collect_map_data`,
   `update_publication`, `open_in_rana`), `legacy/widgets/publications_browser.py`
   (`create_publication_online`). Copy where clean; use current `api.py` error handling.
@@ -250,7 +263,7 @@ patched at the `publication_items` module level).
 - [x] Task 6: Tests for folder item and builder
 - [x] Task 7: RanaPublicationDataItem.createChildren
 - [x] Task 8: Tests for publication createChildren
-- [ ] Task 9: Publication equal() and actions
+- [x] Task 9: Publication equal() and actions
 - [ ] Task 10: Tests for publication equal() and actions
 - [ ] Task 11: RanaPublicationsDataItem
 - [ ] Task 12: Tests for publications root

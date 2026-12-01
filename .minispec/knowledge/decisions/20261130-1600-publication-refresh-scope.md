@@ -58,10 +58,10 @@ The ticket says "All non-leaf items have a refresh context menu action".
 - `RanaPublicationsDataItem` has `RefreshChildrenWhenItemIsRefreshed`, so focus-regain
   re-fetches the publication list. `RanaPublicationDataItem` does **not**, so contents
   are never merged.
-- `RanaPublicationDataItem.equal()` = default (class + path) **and** same `updated_at`
-  and name. A changed publication is unequal, so QGIS replaces the whole item (new,
-  unpopulated, collapsed); its contents are fetched fresh when expanded. Unchanged
-  publications are kept untouched. Assumes `updated_at` changes on every new version.
+- `RanaPublicationDataItem.equal()` = default (class + path) **and** same
+  `published_version` and name. A changed publication is unequal, so QGIS replaces
+  the whole item (new, unpopulated, collapsed); its contents are fetched fresh when
+  expanded. Unchanged publications are kept untouched.
 - Manual **Refresh on the publications root**: plain `refresh()` (same rule as auto).
 - Manual **Refresh on a publication**: `depopulate()` then `refresh()`, so all children
   are discarded and rebuilt from a fresh fetch.
@@ -72,4 +72,39 @@ The ticket says "All non-leaf items have a refresh context menu action".
 ## Consequences
 
 - A publication changed on the web collapses on the next refresh (auto or manual).
-- Unit test: publication `equal()` detects `updated_at` / name change.
+- Unit test: publication `equal()` detects `published_version` / name change.
+
+## Amendment, 2026-12-01
+
+The original decision assumed `updated_at` changes on every new publication
+version. The Rana OpenAPI spec gives no such guarantee: `updated_at` has no
+description and sits on the same `PublicationRead` object as `name` and
+`description`, so an unrelated metadata edit could also change it, causing a
+publication to be replaced (and collapse) without any content change.
+
+A first fix compared `published_version` instead. That field is also not a
+reliable "did the content change" signal: it is a nullable int on the list item
+with no documented guarantee that it tracks the version actually used to build
+the tree.
+
+## Amendment, 2026-12-01 (revised twice)
+
+`equal()` re-checks against the real latest version from
+`get_publication_version_details(id, latest=True)`, compared to the version the
+existing tree was actually built from (`self.built_version`, set only on a fully
+successful `createChildren()`):
+
+- An unpopulated item has nothing built that could go stale, so it is always
+  kept without a network call.
+- A populated item whose last build failed (`built_version is None`, which also
+  covers "no published version") is always replaced, to retry.
+- A populated item otherwise triggers one `get_publication_version_details` call;
+  on success, it is kept only if the version matches.
+- If that check itself fails (network/API error), the item is kept rather than
+  wiped over a transient error.
+- A name-only change does **not** force a replace: `equal()` calls `setName()`
+  on the kept item and adopts the new `publication` dict, so an expanded
+  publication isn't collapsed just because it was renamed on the web.
+
+This adds one network call per populated publication on each root refresh, in
+exchange for correctly detecting whether the built content is actually stale.

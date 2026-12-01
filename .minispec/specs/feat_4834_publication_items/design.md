@@ -74,9 +74,17 @@ Container under the project, sibling of Files (Files sorts first). `Fertile`,
 3. Builds the **entire** subtree eagerly: one folder item per map, recursively folder
    and layer items from `layers[]` in API order.
 
-`equal()` additionally compares name and `updated_at`, so a publication changed on
-the web is replaced as a whole on refresh. Its Refresh action does `depopulate()` +
-`refresh()` (full rebuild).
+`equal()` keeps a publication if, for an already populated item, the latest
+published version still matches the version used to build it (checked via a
+fresh `get_publication_version_details(..., latest=True)` call; unpopulated
+items have nothing built to go stale, so they're always kept). A name-only
+change updates the item's displayed name in place instead of forcing a rebuild.
+A publication whose content actually changed on the web is replaced as a whole
+on refresh. If the last build failed (including "no published version"), the
+item is always replaced to retry. If the version check itself fails
+(network/API error), the existing item is kept rather than wiped over a
+transient error. Its Refresh action does `depopulate()` + `refresh()` (full
+rebuild).
 
 ### RanaPublicationFolderDataItem (maps and folders)
 Not `Fertile`; receives its children at construction and is `Populated`. One
@@ -155,8 +163,12 @@ Same pattern as `RanaFileFolderDataItem.createChildren`:
 
 (`../../knowledge/decisions/20261130-1600-publication-refresh-scope.md`)
 - Focus-regain (no new code): root refresh cascades to the publications root, which
-  re-fetches the list. Changed publications (`updated_at`/name) are replaced and
-  collapse; unchanged ones are untouched and not re-fetched.
+  re-fetches the list. Publications that are populated and whose latest version no
+  longer matches their built version are replaced and collapse (one extra version
+  check per populated publication); a build that previously failed (including "no
+  published version") is also always replaced, to retry. A name-only change
+  updates the displayed name in place without a rebuild. Unpopulated or otherwise
+  unchanged ones are untouched.
 - Manual on publications root: `refresh()` (same rule).
 - Manual on publication: `depopulate()` + `refresh()` → full rebuild.
 
@@ -194,7 +206,11 @@ Manual UI paths:
 - Can a publication exist without any version, and what does `versions/latest`
   return then? (Not verifiable without credentials; handled defensively.)
 - `published_version` vs latest: always latest for now; selection may come later.
-- Assumed: list `updated_at` changes on every new publication version.
+- Resolved: there is no reliable "changed" field on the publication list item.
+  `published_version` and `updated_at` both have spec-level caveats (see the
+  amendment below). `equal()` instead re-fetches the latest version and compares
+  it to the version the existing tree was built from, but only when the existing
+  item is already populated.
 - Possible later: a "changed on Rana" marker instead of replacing (needs an icon).
 - Opening (follow-up): version files already include `descriptor.layers`, which may
   allow validating `layer_in_file` without extra descriptor calls.

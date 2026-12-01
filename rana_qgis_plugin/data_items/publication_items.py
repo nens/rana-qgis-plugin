@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from qgis.core import Qgis, QgsDataItem, QgsErrorItem
-from qgis.PyQt.QtGui import QIcon
+from qgis.PyQt.QtCore import QUrl
+from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
@@ -18,6 +19,7 @@ from rana_qgis_plugin.utils.api import (
     get_publication_version_files,
 )
 from rana_qgis_plugin.utils.generic import get_file_icon_name
+from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
@@ -140,12 +142,15 @@ class RanaPublicationDataItem(QgsDataItem):
         self,
         parent: QgsDataItem,
         loader: Loader,
+        project: dict,
         publication: dict,
         error_signals: ApiErrorSignals,
     ):
         self.loader = loader
+        self.project = project
         self.publication = publication
         self.error_signals = error_signals
+        self.built_version: int | None = None
         super().__init__(
             Qgis.BrowserItemType.Collection,
             parent,
@@ -160,6 +165,42 @@ class RanaPublicationDataItem(QgsDataItem):
                 | Qgis.BrowserItemCapability.Collapse,
             )
         )
+
+    def equal(self, other: QgsDataItem | None) -> bool:
+        """Keep a publication unless its built content is stale.
+
+        A name-only change updates the displayed name in place rather than
+        forcing a rebuild. Staleness is only checked for a populated item:
+        nothing was built yet for an unpopulated one, so there is nothing
+        that can go stale.
+        """
+        if not isinstance(other, RanaPublicationDataItem):
+            return False
+        if not super().equal(other):
+            return False
+        unchanged = self.built_tree_unchanged()
+        if unchanged:
+            if self.publication.get("name") != other.publication.get("name"):
+                self.setName(other.publication["name"])
+            self.publication = other.publication
+        return unchanged
+
+    def built_tree_unchanged(self) -> bool:
+        """Return whether the built tree still matches the latest version."""
+        if self.state() != Qgis.BrowserItemState.Populated:
+            return True
+        if self.built_version is None:
+            # The last build failed (including "no published version"); retry
+            # rather than keep a stale error item.
+            return False
+        try:
+            latest_version = get_publication_version_details(
+                self.publication["id"], latest=True
+            )
+        except (NetworkUnavailableError, RanaFetchError):
+            # Fail safe: don't wipe a working tree over a transient fetch error.
+            return True
+        return latest_version["version"] == self.built_version
 
     def createChildren(self) -> list:
         """Fetch the latest version and build its map subtrees."""
@@ -200,4 +241,44 @@ class RanaPublicationDataItem(QgsDataItem):
                 map_item.addChildItem(child)
             map_item.setSortKey(f"{index}:{map_data['name'].lower()}")
             maps.append(map_item)
+        self.built_version = version["version"]
         return maps
+
+    def actions(self, parent) -> list:
+        """Return the publication context-menu actions."""
+        actions = []
+        for action in (
+            RanaAction.PUBLICATION_INFO,
+            RanaAction.OPEN_IN_BROWSER,
+            RanaAction.OPEN_ALL_MAPS,
+            RanaAction.REFRESH,
+        ):
+            q_action = QAction(action.value, parent)
+            if action is RanaAction.OPEN_IN_BROWSER:
+                q_action.triggered.connect(
+                    lambda: QDesktopServices.openUrl(QUrl(self.web_url()))
+                )
+            elif action is RanaAction.REFRESH:
+                q_action.triggered.connect(lambda: self.full_refresh())
+            else:
+                q_action.triggered.connect(
+                    lambda checked=False, action=action: notify_not_available(
+                        self.loader, action
+                    )
+                )
+            actions.append(q_action)
+        return actions
+
+    def web_url(self) -> str:
+        """Return the web URL for viewing this publication in Rana."""
+        tenant = get_tenant_id()
+        slug = self.project.get("slug", "")
+        return (
+            f"{base_url()}/{tenant}/projects/{slug}"
+            f"?tab=3&publication={self.publication['id']}"
+        )
+
+    def full_refresh(self) -> None:
+        """Rebuild the publication's subtree from scratch."""
+        self.depopulate()
+        self.refresh()

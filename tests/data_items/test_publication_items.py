@@ -162,6 +162,7 @@ def make_publication_item(error_signals=None):
     return RanaPublicationDataItem(
         make_parent(),
         MagicMock(),
+        {"id": "project-id", "slug": "project"},
         {"id": "publication-id", "name": "Publication"},
         error_signals or ApiErrorSignals(),
     )
