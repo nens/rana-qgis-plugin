@@ -268,4 +268,4 @@ patched at the `publication_items` module level).
 - [x] Task 11: RanaPublicationsDataItem
 - [x] Task 12: Tests for publications root
 - [x] Task 13: Add Publications to the project item
-- [ ] Task 14: Document publication items in doc/rana_datasource.md
+- [x] Task 14: Document publication items in doc/rana_datasource.md
