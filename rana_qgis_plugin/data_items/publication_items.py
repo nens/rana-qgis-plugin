@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from qgis.core import Qgis, QgsDataItem
+from qgis.core import Qgis, QgsDataItem, QgsErrorItem
 from qgis.PyQt.QtGui import QIcon
 from qgis.PyQt.QtWidgets import QAction
 
+from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.icons import dir_icon
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils.api import (
+    RanaFetchError,
+    get_publication_version_details,
+    get_publication_version_files,
+)
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 
 if TYPE_CHECKING:
@@ -124,3 +131,73 @@ class RanaPublicationFolderDataItem(QgsDataItem):
             lambda: notify_not_available(self.loader, RanaAction.OPEN_ALL)
         )
         return [action]
+
+
+class RanaPublicationDataItem(QgsDataItem):
+    """Publication item that eagerly builds its latest published version."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        publication: dict,
+        error_signals: ApiErrorSignals,
+    ):
+        self.loader = loader
+        self.publication = publication
+        self.error_signals = error_signals
+        super().__init__(
+            Qgis.BrowserItemType.Collection,
+            parent,
+            publication["name"],
+            f"{parent.path()}/{publication['id']}",
+            "Rana",
+        )
+        self.setCapabilitiesV2(
+            cast(
+                Qgis.BrowserItemCapabilities,
+                Qgis.BrowserItemCapability.Fertile
+                | Qgis.BrowserItemCapability.Collapse,
+            )
+        )
+
+    def createChildren(self) -> list:
+        """Fetch the latest version and build its map subtrees."""
+        publication_id = self.publication["id"]
+        try:
+            version = get_publication_version_details(publication_id, latest=True)
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            return [QgsErrorItem(self, "No connection to Rana", self.path())]
+        except RanaFetchError as error:
+            if error.status_code == 404:
+                return [QgsErrorItem(self, "No published version", self.path())]
+            self.error_signals.fetch_error_occurred.emit(str(error), True)
+            return [QgsErrorItem(self, "Failed to load publication", self.path())]
+
+        try:
+            files = get_publication_version_files(publication_id, version["version"])
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            return [QgsErrorItem(self, "No connection to Rana", self.path())]
+        except RanaFetchError as error:
+            self.error_signals.fetch_error_occurred.emit(str(error), True)
+            return [QgsErrorItem(self, "Failed to load publication", self.path())]
+
+        files_by_id = {item["file"]["id"]: item["file"] for item in files["items"]}
+        maps = []
+        for index, map_data in enumerate(version["maps"]):
+            map_item = RanaPublicationFolderDataItem(
+                self,
+                self.loader,
+                map_data["name"],
+                f"{self.path()}/map:{map_data['map_id']}",
+                [],
+            )
+            for child in build_layer_items(
+                map_item, self.loader, map_data["layers"], files_by_id
+            ):
+                map_item.addChildItem(child)
+            map_item.setSortKey(f"{index}:{map_data['name'].lower()}")
+            maps.append(map_item)
+        return maps
