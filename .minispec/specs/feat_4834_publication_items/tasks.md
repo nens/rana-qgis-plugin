@@ -246,7 +246,7 @@ patched at the `publication_items` module level).
 - [x] Task 2: Publication action labels and not-available notice
 - [x] Task 3: RanaPublicationLayerDataItem
 - [x] Task 4: Tests for publication layer item
-- [ ] Task 5: RanaPublicationFolderDataItem and subtree builder
+- [x] Task 5: RanaPublicationFolderDataItem and subtree builder
 - [ ] Task 6: Tests for folder item and builder
 - [ ] Task 7: RanaPublicationDataItem.createChildren
 - [ ] Task 8: Tests for publication createChildren

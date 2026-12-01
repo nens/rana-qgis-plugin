@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from qgis.core import Qgis, QgsDataItem
+from qgis.PyQt.QtGui import QIcon
 from qgis.PyQt.QtWidgets import QAction
 
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
+from rana_qgis_plugin.icons import dir_icon
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 
 if TYPE_CHECKING:
@@ -56,4 +58,69 @@ class RanaPublicationLayerDataItem(QgsDataItem):
             return []
         action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
         action.triggered.connect(lambda: self.handleDoubleClick())
+        return [action]
+
+
+def build_layer_items(
+    parent: QgsDataItem, loader: Loader, layers: list[dict], files_by_id: dict
+) -> list[QgsDataItem]:
+    """Build publication folder and layer children in API order."""
+    children: list[QgsDataItem] = []
+    for index, layer in enumerate(layers):
+        name = layer["name"]
+        path = f"{parent.path()}/{index}:{QgsDataItem.pathComponent(name)}"
+        if layer["type"] == "folder":
+            folder = RanaPublicationFolderDataItem(parent, loader, name, path, [])
+            for child in build_layer_items(
+                folder, loader, layer["layers"], files_by_id
+            ):
+                folder.addChildItem(child)
+            children.append(folder)
+        elif layer["type"] == "layer":
+            children.append(
+                RanaPublicationLayerDataItem(
+                    parent,
+                    loader,
+                    layer,
+                    files_by_id.get(layer["file_path"]),
+                    path,
+                )
+            )
+        children[-1].setSortKey(f"{index}:{name.lower()}")
+    return children
+
+
+class RanaPublicationFolderDataItem(QgsDataItem):
+    """Populated publication map or folder containing layer items."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        display_name: str,
+        path: str,
+        children: list[QgsDataItem],
+    ):
+        self.loader = loader
+        self._icon_loaded = False
+        super().__init__(
+            Qgis.BrowserItemType.Collection, parent, display_name, path, "Rana"
+        )
+        for child in children:
+            self.addChildItem(child)
+        self.setState(Qgis.BrowserItemState.Populated)
+
+    def icon(self) -> QIcon:
+        """Create the folder icon lazily on the GUI thread."""
+        if not self._icon_loaded:
+            self.setIcon(dir_icon)
+            self._icon_loaded = True
+        return super().icon()
+
+    def actions(self, parent) -> list:
+        """Return the unavailable Open all action."""
+        action = QAction(RanaAction.OPEN_ALL.value, parent)
+        action.triggered.connect(
+            lambda: notify_not_available(self.loader, RanaAction.OPEN_ALL)
+        )
         return [action]
