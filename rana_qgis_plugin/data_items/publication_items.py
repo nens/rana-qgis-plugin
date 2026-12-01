@@ -15,6 +15,7 @@ from rana_qgis_plugin.icons import dir_icon
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
+    get_project_publications,
     get_publication_version_details,
     get_publication_version_files,
 )
@@ -133,6 +134,79 @@ class RanaPublicationFolderDataItem(QgsDataItem):
             lambda: notify_not_available(self.loader, RanaAction.OPEN_ALL)
         )
         return [action]
+
+
+class RanaPublicationsDataItem(QgsDataItem):
+    """Container for the publications belonging to a Rana project."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        project: dict,
+        error_signals: ApiErrorSignals,
+    ):
+        self.loader = loader
+        self.project = project
+        self.error_signals = error_signals
+        super().__init__(
+            Qgis.BrowserItemType.Collection,
+            parent,
+            "Publications",
+            f"{parent.path()}/publications",
+            "Rana",
+        )
+        self.setSortKey("2:publications")
+        self.setCapabilitiesV2(
+            cast(
+                Qgis.BrowserItemCapabilities,
+                Qgis.BrowserItemCapability.Fertile
+                | Qgis.BrowserItemCapability.Collapse
+                | Qgis.BrowserItemCapability.RefreshChildrenWhenItemIsRefreshed,
+            )
+        )
+
+    def createChildren(self) -> list:
+        """Fetch and build the project's publication items."""
+        try:
+            publications = get_project_publications(self.project["id"])["items"]
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            return [QgsErrorItem(self, "No connection to Rana", self.path())]
+        except RanaFetchError as error:
+            self.error_signals.fetch_error_occurred.emit(str(error), True)
+            return [QgsErrorItem(self, "Failed to load publications", self.path())]
+
+        children = [
+            RanaPublicationDataItem(
+                self, self.loader, self.project, publication, self.error_signals
+            )
+            for publication in sorted(
+                publications, key=lambda item: item["name"].lower()
+            )
+        ]
+        return children
+
+    def actions(self, parent) -> list:
+        """Return actions for creating and refreshing publications."""
+        actions = []
+        for action in (RanaAction.CREATE_PUBLICATION, RanaAction.REFRESH):
+            q_action = QAction(action.value, parent)
+            if action is RanaAction.CREATE_PUBLICATION:
+                q_action.triggered.connect(
+                    lambda: QDesktopServices.openUrl(QUrl(self.create_url()))
+                )
+            else:
+                q_action.triggered.connect(lambda: self.refresh())
+            actions.append(q_action)
+        return actions
+
+    def create_url(self) -> str:
+        """Return the Rana URL for creating a publication in this project."""
+        return (
+            f"{base_url()}/{get_tenant_id()}/projects/{self.project.get('slug', '')}"
+            "?tab=3&creating=true"
+        )
 
 
 class RanaPublicationDataItem(QgsDataItem):
