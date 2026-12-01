@@ -1,6 +1,6 @@
 ---
 feature: feat_455_result_layer_grouping
-status: planned
+status: complete
 created: 2026-09-22
 decisions:
   - 20260922-1130-result-grouping-by-file-path

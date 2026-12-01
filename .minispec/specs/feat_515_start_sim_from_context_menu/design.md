@@ -1,6 +1,6 @@
 ---
 feature: feat_515_start_sim_from_context_menu
-status: designed
+status: complete
 created: 2026-11-18
 decisions:
   - 20261118-1200-context-menu-action-availability

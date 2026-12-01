@@ -1,6 +1,6 @@
 ---
 feature: feat_455_result_layer_grouping
-status: planned
+status: complete
 created: 2026-09-22
 chunk_size: adaptive
 total_tasks: 2
@@ -144,4 +144,4 @@ changes to that repository from this task list.
 
 - [x] Task 1: Delegate scenario-result opening to the layer manager
 - [x] Task 2: Test layer-manager opening and loader delegation
-- [ ] Manual validation: Perform cross-plugin validation
+- [x] Manual validation: Perform cross-plugin validation

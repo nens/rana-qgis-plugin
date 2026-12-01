@@ -1,6 +1,6 @@
 ---
 feature: feat_464_wire_simulation
-status: planned
+status: complete
 created: 2026-10-01
 chunk_size: adaptive
 total_tasks: 7

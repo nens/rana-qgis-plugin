@@ -1,6 +1,6 @@
 ---
 feature: feat_485_open_vector_tables
-status: planned
+status: complete
 created: 2026-09-29
 decisions: []
 ---

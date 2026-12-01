@@ -1,6 +1,6 @@
 ---
 feature: fix_539_upload_race_condition
-status: planned
+status: complete
 created: 2026-11-20
 decisions:
   - 20261120-1000-lock-layers-during-upload

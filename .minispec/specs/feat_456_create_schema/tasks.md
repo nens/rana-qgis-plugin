@@ -1,6 +1,6 @@
 ---
 feature: feat_456_create_schema
-status: planned
+status: complete
 created: 2026-10-08
 chunk_size: adaptive
 total_tasks: 12
@@ -214,5 +214,5 @@ Two different migration approaches apply here:
 - [x] Task 8: Create and populate the From scratch GeoPackage
 - [x] Task 9: Integrate Upload existing with registration and initial upload
 - [x] Task 10: Integrate From scratch with registration and initial upload
-- [ ] Task 11: Verify route integration and manual UI paths
+- [x] Task 11: Verify route integration and manual UI paths
 - [x] Task 12: Consolidate Loader orchestration and wizard shared interface

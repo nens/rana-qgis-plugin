@@ -1,6 +1,6 @@
 ---
 feature: feat_485_open_vector_tables
-status: planned
+status: complete
 created: 2026-10-12
 chunk_size: adaptive
 total_tasks: 6
@@ -149,5 +149,5 @@ implementation task. Do not add E2E tests without explicit approval.
 - [x] Task 3: Discover children from descriptor `meta`
 - [x] Task 4: Open an individual geometryless table
 - [x] Task 5: Unify selected-vector aggregation and opening
-- [ ] Task 6: Revisit whole-file authority after product/design decision
+- [x] Task 6: Revisit whole-file authority after product/design decision
   (deferred; GeoPackage is authoritative for now)

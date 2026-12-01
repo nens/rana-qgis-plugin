@@ -1,6 +1,6 @@
 ---
 feature: feat_515_start_sim_from_context_menu
-status: in_progress
+status: complete
 created: 2026-11-18
 chunk_size: adaptive
 total_tasks: 6

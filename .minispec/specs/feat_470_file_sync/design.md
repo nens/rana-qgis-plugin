@@ -1,6 +1,6 @@
 ---
 feature: feat_470_file_sync
-status: in_progress
+status: complete
 created: 2026-10-14
 decisions:
   - 20261014-close-sync-prompt-unified-hook

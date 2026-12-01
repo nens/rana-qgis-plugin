@@ -1,6 +1,6 @@
 ---
 feature: feat_470_file_sync
-status: in_progress
+status: complete
 created: 2026-10-14
 chunk_size: adaptive
 total_tasks: 15

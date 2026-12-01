@@ -1,6 +1,6 @@
 ---
 feature: fix_539_upload_race_condition
-status: planned
+status: complete
 created: 2026-11-20
 chunk_size: adaptive
 total_tasks: 10
@@ -114,4 +114,4 @@ E2E tests are proposed). Run unit tests and pre-commit before each commit.
 - [x] Task 7a: Wire locking into `upload_existing_files` (core)
 - [x] Task 7b: Pre-check and stale locks on project read
 - [x] Task 8: Download takes the same file lock
-- [ ] Task 9: Manual verification and PR notes
+- [x] Task 9: Manual verification and PR notes

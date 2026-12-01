@@ -1,6 +1,6 @@
 ---
 feature: feat_456_create_schema
-status: planned
+status: complete
 created: 2026-10-08
 decisions:
   - 20261008-1510-schematisation-action-submenu
