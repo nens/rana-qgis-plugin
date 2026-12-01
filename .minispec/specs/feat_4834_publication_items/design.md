@@ -101,7 +101,7 @@ Leaf. Holds the layer entry and the resolved file dict (or `None`).
 | Publications root | Create publication (web), Refresh |
 | Publication | Publication info\*, Open in Rana (web), Open all maps\*, Refresh |
 | Map / folder | Open all\* |
-| Layer | Open\* (only when the file exists; double-click: no-op for now) |
+| Layer | Open\* (only when the file exists; double-click does the same as Open) |
 
 \* Placeholder: enabled; triggers
 `loader.communication.bar_info("<action> is not available yet")`

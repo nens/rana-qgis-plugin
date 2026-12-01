@@ -58,16 +58,16 @@ patched at the `publication_items` module level).
 - **Suggested model:** Haiku 5.5
 - **Estimate:** ~20 code + ~25 test
 - **Parallel:** Can run with Task 1
-- **Files:** `rana_qgis_plugin/data_items/file_actions.py`,
+- **Files:** `rana_qgis_plugin/data_items/rana_actions.py`,
   `rana_qgis_plugin/data_items/publication_items.py` (new),
   `tests/data_items/test_publication_items.py` (new)
-- **Description:** Add `FileAction` members `CREATE_PUBLICATION` ("Create
+- **Description:** Add `RanaAction` members `CREATE_PUBLICATION` ("Create
   publication"), `PUBLICATION_INFO` ("Publication info"), `OPEN_ALL_MAPS` ("Open all
   maps"), `OPEN_ALL` ("Open all"). Add `notify_not_available(loader, action)` calling
   `loader.communication.bar_info(f"{action.value} is not available yet")`.
 - **Depends on:** None
 - **Acceptance:** Notice text contains the action label
-- **Evidence:** unit test for `notify_not_available` passes
+- **Evidence:** Publication item action tests cover the notification behavior
 
 ### Layer item
 
@@ -79,7 +79,7 @@ patched at the `publication_items` module level).
   File found: `setIconName(get_file_icon_name(file["data_type"]))` and an "Open" action
   → `notify_not_available`. File missing: `setIconName("mIconWarning.svg")`, tooltip
   "File not found", no "Open" action. No `QIcon` creation in the constructor
-  (`createChildren` runs off the GUI thread). `handleDoubleClick` returns `False`.
+  (`createChildren` runs off the GUI thread). `handleDoubleClick` implements OPEN_IN_QGIS (as `RanaFileLayerDataItem` does): when the file exists it calls `notify_not_available` and returns `True`, otherwise `False`; the "Open" action calls `handleDoubleClick`.
   Path given by caller.
 - **Depends on:** Task 2
 - **Acceptance:** Item constructs for both kinds with correct icon name/tooltip/actions
@@ -242,8 +242,8 @@ patched at the `publication_items` module level).
 
 ## Progress
 - [x] Task 1: Move file data items into file_items module
-- [ ] Task 2: Publication action labels and not-available notice
-- [ ] Task 3: RanaPublicationLayerDataItem
+- [x] Task 2: Publication action labels and not-available notice
+- [x] Task 3: RanaPublicationLayerDataItem
 - [ ] Task 4: Tests for publication layer item
 - [ ] Task 5: RanaPublicationFolderDataItem and subtree builder
 - [ ] Task 6: Tests for folder item and builder
