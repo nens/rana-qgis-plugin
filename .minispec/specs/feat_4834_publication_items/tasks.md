@@ -247,7 +247,7 @@ patched at the `publication_items` module level).
 - [x] Task 3: RanaPublicationLayerDataItem
 - [x] Task 4: Tests for publication layer item
 - [x] Task 5: RanaPublicationFolderDataItem and subtree builder
-- [ ] Task 6: Tests for folder item and builder
+- [x] Task 6: Tests for folder item and builder
 - [ ] Task 7: RanaPublicationDataItem.createChildren
 - [ ] Task 8: Tests for publication createChildren
 - [ ] Task 9: Publication equal() and actions

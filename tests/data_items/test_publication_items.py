@@ -3,7 +3,9 @@ from unittest.mock import MagicMock
 from qgis.core import Qgis, QgsDataItem
 
 from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
+    build_layer_items,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 
@@ -55,3 +57,98 @@ def test_double_click_without_file_returns_false(qgis_application):
 
     assert item.handleDoubleClick() is False
     loader.communication.bar_info.assert_not_called()
+
+
+def layer_node(name, file_path="file-id"):
+    return {"type": "layer", "name": name, "file_path": file_path}
+
+
+def folder_node(name, layers):
+    return {"type": "folder", "name": name, "layers": layers}
+
+
+def test_build_layer_items_preserves_api_order(qgis_application):
+    parent = make_parent()
+    layers = [
+        layer_node("Zebra"),
+        folder_node("Middle", []),
+        layer_node("Alpha"),
+    ]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    assert [item.name() for item in items] == ["Zebra", "Middle", "Alpha"]
+    assert isinstance(items[1], RanaPublicationFolderDataItem)
+    assert isinstance(items[0], RanaPublicationLayerDataItem)
+
+
+def test_same_name_folder_and_layer_get_unique_paths(qgis_application):
+    parent = make_parent()
+    layers = [folder_node("Same", []), layer_node("Same")]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    assert items[0].path() != items[1].path()
+
+
+def test_same_name_folders_get_unique_paths(qgis_application):
+    parent = make_parent()
+    layers = [folder_node("Same", []), folder_node("Same", [])]
+
+    items = build_layer_items(parent, MagicMock(), layers, {})
+
+    assert items[0].path() != items[1].path()
+
+
+def test_slash_in_name_does_not_add_path_levels(qgis_application):
+    parent = make_parent()
+    layers = [layer_node("a/b")]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    expected = f"{parent.path()}/0:{QgsDataItem.pathComponent('a/b')}"
+    assert items[0].path() == expected
+
+
+def test_nested_folders_build_child_layers(qgis_application):
+    parent = make_parent()
+    layers = [folder_node("Outer", [folder_node("Inner", [layer_node("Deep")])])]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    outer = items[0]
+    assert outer.name() == "Outer"
+    inner = outer.children()[0]
+    assert inner.name() == "Inner"
+    deep = inner.children()[0]
+    assert deep.name() == "Deep"
+    assert deep.file == files["file-id"]
+
+
+def test_layer_with_unknown_file_path_is_missing(qgis_application):
+    parent = make_parent()
+    items = build_layer_items(
+        parent, MagicMock(), [layer_node("Lost", "no-such-file")], {}
+    )
+
+    assert isinstance(items[0], RanaPublicationLayerDataItem)
+    assert items[0].file is None
+    assert items[0].toolTip() == "File not found"
+
+
+def test_folder_open_all_action_triggers_bar_info(qgis_application):
+    loader = MagicMock()
+    folder = RanaPublicationFolderDataItem(make_parent(), loader, "Map", "map:1", [])
+
+    actions = folder.actions(None)
+    assert len(actions) == 1
+    assert actions[0].text() == RanaAction.OPEN_ALL.value
+
+    actions[0].trigger()
+
+    loader.communication.bar_info.assert_called_once()
+    assert "Open all" in loader.communication.bar_info.call_args.args[0]
