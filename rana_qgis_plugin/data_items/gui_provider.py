@@ -9,7 +9,6 @@ from qgis.core import QgsDataItem
 from qgis.gui import QgsDataItemGuiContext, QgsDataItemGuiProvider
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
 from rana_qgis_plugin.data_items.file_items import (
     RanaFileDataItem,
     RanaFileFolderDataItem,
@@ -17,6 +16,7 @@ from rana_qgis_plugin.data_items.file_items import (
     RanaFilesDataItem,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
     OpenFileRequest,
@@ -30,9 +30,9 @@ from rana_qgis_plugin.utils.data_models import (
 )
 
 # Actions permitted for a valid multi-select (files/folders/layers, no root)
-MULTI_SELECT_ACTIONS: list[FileAction] = [
-    FileAction.OPEN_IN_QGIS,
-    FileAction.OPEN_WMS,
+MULTI_SELECT_ACTIONS: list[RanaAction] = [
+    RanaAction.OPEN_IN_QGIS,
+    RanaAction.OPEN_WMS,
 ]
 
 
@@ -73,7 +73,7 @@ def classify_selection(selected_items: Sequence[QgsDataItem]) -> SelectionKind:
 def merge_multi_select_actions(
     primary_actions: Sequence[QAction],
     per_item_action_texts: Sequence[set[str]],
-    whitelist: Sequence[FileAction] = MULTI_SELECT_ACTIONS,
+    whitelist: Sequence[RanaAction] = MULTI_SELECT_ACTIONS,
 ) -> list[QAction]:
     """Return the subset of `primary_actions` valid for a multi-select.
 
@@ -138,16 +138,16 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
 
         menu.clear()
         for action in allowed_actions:
-            if action.text() == FileAction.OPEN_IN_QGIS.value:
-                batch_action = QAction(FileAction.OPEN_IN_QGIS.value, menu)
-                batch_action.setIcon(FileAction.OPEN_IN_QGIS.icon)
+            if action.text() == RanaAction.OPEN_IN_QGIS.value:
+                batch_action = QAction(RanaAction.OPEN_IN_QGIS.value, menu)
+                batch_action.setIcon(RanaAction.OPEN_IN_QGIS.icon)
                 batch_action.triggered.connect(
                     lambda: RanaDataItemGuiProvider.open_selected_items(selected)
                 )
                 menu.addAction(batch_action)
-            elif action.text() == FileAction.OPEN_WMS.value:
-                batch_action = QAction(FileAction.OPEN_WMS.value, menu)
-                batch_action.setIcon(FileAction.OPEN_WMS.icon)
+            elif action.text() == RanaAction.OPEN_WMS.value:
+                batch_action = QAction(RanaAction.OPEN_WMS.value, menu)
+                batch_action.setIcon(RanaAction.OPEN_WMS.icon)
                 batch_action.triggered.connect(
                     lambda: RanaDataItemGuiProvider.open_selected_wms(selected)
                 )

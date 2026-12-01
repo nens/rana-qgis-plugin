@@ -5,13 +5,13 @@ import os
 from qgis.PyQt.QtCore import QModelIndex, QPoint, Qt, QTimer
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QTreeView
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
 from rana_qgis_plugin.data_items.file_items import (
     RanaFileDataItem,
     RanaFileFolderDataItem,
     RanaFilesDataItem,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.utils.api import get_tenant_project_file_history_page
 from rana_qgis_plugin.widgets.commit_message_dialog import CommitMessageDialog
 from rana_qgis_plugin.widgets.name_input_dialog import NameInputDialog
@@ -175,7 +175,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, enter_name("foo")),
     )
-    click_context_menu_action(qtbot, files_item, FileAction.CREATE_DIRECTORY.value)
+    click_context_menu_action(qtbot, files_item, RanaAction.CREATE_DIRECTORY.value)
 
     qtbot.waitUntil(
         lambda: any(
@@ -198,7 +198,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, reject_duplicate_name),
     )
-    click_context_menu_action(qtbot, files_item, FileAction.CREATE_DIRECTORY.value)
+    click_context_menu_action(qtbot, files_item, RanaAction.CREATE_DIRECTORY.value)
 
     # Expand foo and create bar inside it. This exercises path construction for
     # a non-root parent, not just creation at the Files root.
@@ -210,7 +210,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, enter_name("bar")),
     )
-    click_context_menu_action(qtbot, foo_item, FileAction.CREATE_DIRECTORY.value)
+    click_context_menu_action(qtbot, foo_item, RanaAction.CREATE_DIRECTORY.value)
 
     qtbot.waitUntil(
         lambda: any(
@@ -230,7 +230,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, enter_name("baz")),
     )
-    click_context_menu_action(qtbot, foo_item, FileAction.CREATE_DIRECTORY.value)
+    click_context_menu_action(qtbot, foo_item, RanaAction.CREATE_DIRECTORY.value)
     qtbot.waitUntil(
         lambda: any(
             isinstance(child, RanaFileFolderDataItem) and child.name() == "baz"
@@ -250,7 +250,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, reject_invalid_name),
     )
-    click_context_menu_action(qtbot, bar_item, FileAction.RENAME.value)
+    click_context_menu_action(qtbot, bar_item, RanaAction.RENAME.value)
 
     # Renaming baz to the existing sibling bar exercises server-side duplicate
     # validation. The dialog remains open with an error and is then cancelled.
@@ -258,7 +258,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, reject_duplicate_rename),
     )
-    click_context_menu_action(qtbot, baz_item, FileAction.RENAME.value)
+    click_context_menu_action(qtbot, baz_item, RanaAction.RENAME.value)
 
     def select_upload_file(qtbot, modal):
         modal.selectFile(os.path.join(os.path.dirname(__file__), "data", "upload.gpkg"))
@@ -279,7 +279,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
     # Upload a real fixture into foo. This keeps the subsequent file rename and
     # delete assertions on an item created through the normal UI flow.
     QTimer.singleShot(500, make_modal_handler(qtbot, QFileDialog, select_upload_file))
-    click_context_menu_action(qtbot, foo_item, FileAction.UPLOAD_FILES.value)
+    click_context_menu_action(qtbot, foo_item, RanaAction.UPLOAD_FILES.value)
 
     qtbot.waitUntil(
         lambda: any(
@@ -305,7 +305,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, enter_name("renamed.gpkg")),
     )
-    click_context_menu_action(qtbot, upload_item, FileAction.RENAME.value)
+    click_context_menu_action(qtbot, upload_item, RanaAction.RENAME.value)
 
     qtbot.waitUntil(
         lambda: any(
@@ -330,7 +330,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, NameInputDialog, enter_name("renamed_bar")),
     )
-    click_context_menu_action(qtbot, bar_item, FileAction.RENAME.value)
+    click_context_menu_action(qtbot, bar_item, RanaAction.RENAME.value)
 
     qtbot.waitUntil(
         lambda: any(
@@ -347,7 +347,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, QMessageBox, confirm_delete),
     )
-    click_context_menu_action(qtbot, renamed_item, FileAction.DELETE.value)
+    click_context_menu_action(qtbot, renamed_item, RanaAction.DELETE.value)
     qtbot.waitUntil(
         lambda: (
             not any(
@@ -362,7 +362,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
         500,
         make_modal_handler(qtbot, QMessageBox, confirm_delete),
     )
-    click_context_menu_action(qtbot, foo_item, FileAction.DELETE.value)
+    click_context_menu_action(qtbot, foo_item, RanaAction.DELETE.value)
     qtbot.waitUntil(
         lambda: (
             not any(

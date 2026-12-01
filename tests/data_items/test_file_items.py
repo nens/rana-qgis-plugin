@@ -5,11 +5,11 @@ from qgis.core import Qgis, QgsDataItem
 from qgis.PyQt.QtWidgets import QWidget
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
-from rana_qgis_plugin.data_items.file_actions import FileAction
 from rana_qgis_plugin.data_items.file_items import (
     RanaFileDataItem,
     RanaFileFolderDataItem,
 )
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.icons import download_icon, new_icon, upload_icon
 
 
@@ -30,7 +30,7 @@ def test_add_schematisation_submenu_routes_with_folder_context(
     add_action = next(
         action
         for action in actions
-        if action.text() == FileAction.ADD_SCHEMATISATION.value
+        if action.text() == RanaAction.ADD_SCHEMATISATION.value
     )
     route_actions = add_action.menu().actions()
 

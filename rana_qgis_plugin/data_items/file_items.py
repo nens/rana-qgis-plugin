@@ -10,8 +10,8 @@ from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction, QMenu, QMessageBox
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
-from rana_qgis_plugin.data_items.file_actions import (
-    FileAction,
+from rana_qgis_plugin.data_items.rana_actions import (
+    RanaAction,
     create_separator,
     get_action_tooltip,
     get_file_actions,
@@ -111,18 +111,18 @@ class RanaFileFolderDataItem(QgsDataItem):
         """Return unconnected folder context-menu actions."""
         actions = []
         for action in get_folder_actions(is_root=not self.folder_path):
-            if action is FileAction.DELETE:
+            if action is RanaAction.DELETE:
                 actions.append(create_separator(parent))
             q_action = QAction(action.value, parent)
             q_action.setIcon(action.icon)
             q_action.setToolTip(get_action_tooltip(action))
-            if action is FileAction.OPEN_IN_QGIS:
+            if action is RanaAction.OPEN_IN_QGIS:
                 q_action.triggered.connect(
                     lambda: self.loader.open_items(
                         [OpenFolderRequest(self.project, self.folder_path)]
                     )
                 )
-            elif action is FileAction.UPLOAD_FILES:
+            elif action is RanaAction.UPLOAD_FILES:
                 q_action.triggered.connect(
                     lambda: self.loader.upload_files(
                         {"id": self.project["id"]},
@@ -131,7 +131,7 @@ class RanaFileFolderDataItem(QgsDataItem):
                         refresh_callback=self.refresh_if_populated,
                     )
                 )
-            elif action is FileAction.ADD_SCHEMATISATION:
+            elif action is RanaAction.ADD_SCHEMATISATION:
                 submenu = QMenu(parent)
                 routes = (
                     (
@@ -173,15 +173,15 @@ class RanaFileFolderDataItem(QgsDataItem):
                         lambda checked=False, callback=handler: callback()
                     )
                 q_action.setMenu(submenu)
-            elif action is FileAction.REFRESH:
+            elif action is RanaAction.REFRESH:
                 q_action.triggered.connect(lambda: self.refresh())
-            elif action is FileAction.DELETE:
+            elif action is RanaAction.DELETE:
                 q_action.triggered.connect(lambda: self.delete_folder(parent))
-            elif action is FileAction.CREATE_DIRECTORY:
+            elif action is RanaAction.CREATE_DIRECTORY:
                 q_action.triggered.connect(lambda: self.create_subfolder(parent))
-            elif action is FileAction.RENAME:
+            elif action is RanaAction.RENAME:
                 q_action.triggered.connect(lambda: self.rename_folder(parent))
-            elif action is FileAction.OPEN_IN_BROWSER:
+            elif action is RanaAction.OPEN_IN_BROWSER:
                 q_action.triggered.connect(
                     lambda: QDesktopServices.openUrl(
                         QUrl(
@@ -191,7 +191,7 @@ class RanaFileFolderDataItem(QgsDataItem):
                         )
                     )
                 )
-            elif action is FileAction.VERSION_HISTORY:
+            elif action is RanaAction.VERSION_HISTORY:
                 q_action.triggered.connect(lambda: self.show_history(parent))
             actions.append(q_action)
         return actions
@@ -419,14 +419,14 @@ class RanaFileDataItem(QgsDataItem):
         """Return unconnected file context-menu actions."""
         actions = []
         for action in get_file_actions(self.data_type):
-            if action is FileAction.DELETE:
+            if action is RanaAction.DELETE:
                 actions.append(create_separator(parent))
             q_action = QAction(action.value, parent)
             q_action.setIcon(action.icon)
             q_action.setToolTip(get_action_tooltip(action))
-            if action is FileAction.VIEW_FILE_INFO:
+            if action is RanaAction.VIEW_FILE_INFO:
                 q_action.triggered.connect(lambda: self.show_file_info(parent))
-            elif action is FileAction.START_SIMULATION:
+            elif action is RanaAction.START_SIMULATION:
                 q_action.triggered.connect(
                     lambda: self.loader.handle_simulation_request_for_latest_revision(
                         self.project,
@@ -437,7 +437,7 @@ class RanaFileDataItem(QgsDataItem):
                         lambda: self.show_revision_history(parent),
                     )
                 )
-            elif action is FileAction.SAVE_LOCAL_REVISION:
+            elif action is RanaAction.SAVE_LOCAL_REVISION:
                 q_action.triggered.connect(
                     lambda: self.loader.commit_stored_revision(
                         self.project,
@@ -447,18 +447,18 @@ class RanaFileDataItem(QgsDataItem):
                         self.error_signals,
                     )
                 )
-            elif action is FileAction.VERSION_HISTORY:
+            elif action is RanaAction.VERSION_HISTORY:
                 if self.data_type == "threedi_schematisation":
                     q_action.triggered.connect(
                         lambda: self.show_revision_history(parent)
                     )
                 else:
                     q_action.triggered.connect(lambda: self.show_history(parent))
-            elif action is FileAction.DELETE:
+            elif action is RanaAction.DELETE:
                 q_action.triggered.connect(lambda: self.delete_file(parent))
-            elif action is FileAction.RENAME:
+            elif action is RanaAction.RENAME:
                 q_action.triggered.connect(lambda: self.rename_file(parent))
-            elif action is FileAction.OPEN_IN_BROWSER:
+            elif action is RanaAction.OPEN_IN_BROWSER:
                 q_action.triggered.connect(
                     lambda: QDesktopServices.openUrl(
                         QUrl(
@@ -468,9 +468,9 @@ class RanaFileDataItem(QgsDataItem):
                         )
                     )
                 )
-            elif action is FileAction.OPEN_IN_QGIS:
+            elif action is RanaAction.OPEN_IN_QGIS:
                 q_action.triggered.connect(lambda: self.handleDoubleClick())
-            elif action is FileAction.OPEN_WMS:
+            elif action is RanaAction.OPEN_WMS:
                 q_action.triggered.connect(
                     lambda: self.loader.open_scenario_wms(
                         OpenScenarioWmsRequest(self.project, self.file_item)
@@ -583,7 +583,7 @@ class RanaFileLayerDataItem(QgsDataItem):
 
     def actions(self, parent) -> list:
         """Return the Open in QGIS action."""
-        q_action = QAction(FileAction.OPEN_IN_QGIS.value, parent)
+        q_action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
         q_action.triggered.connect(lambda: self.handleDoubleClick())
         return [q_action]
 

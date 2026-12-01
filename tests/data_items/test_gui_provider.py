@@ -3,7 +3,6 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
 from rana_qgis_plugin.data_items.file_items import (
     RanaFileDataItem,
     RanaFileFolderDataItem,
@@ -17,6 +16,7 @@ from rana_qgis_plugin.data_items.gui_provider import (
     merge_multi_select_actions,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
     OpenScenarioRequest,
@@ -134,18 +134,18 @@ def test_classify_selection(items, expected):
 
 
 def test_merge_multi_select_actions_keeps_only_common_whitelisted(qgis_application):
-    rename = QAction(FileAction.RENAME.value)
-    delete = QAction(FileAction.DELETE.value)
-    refresh = QAction(FileAction.REFRESH.value)
+    rename = QAction(RanaAction.RENAME.value)
+    delete = QAction(RanaAction.DELETE.value)
+    refresh = QAction(RanaAction.REFRESH.value)
     primary_actions = [rename, delete, refresh]
 
     result = merge_multi_select_actions(
         primary_actions,
         per_item_action_texts=[
-            {FileAction.RENAME.value, FileAction.DELETE.value},  # item A
-            {FileAction.DELETE.value, FileAction.REFRESH.value},  # item B lacks RENAME
+            {RanaAction.RENAME.value, RanaAction.DELETE.value},  # item A
+            {RanaAction.DELETE.value, RanaAction.REFRESH.value},  # item B lacks RENAME
         ],
-        whitelist=[FileAction.DELETE, FileAction.REFRESH],
+        whitelist=[RanaAction.DELETE, RanaAction.REFRESH],
     )
 
     # DELETE is common to both items AND whitelisted -> kept.
@@ -154,13 +154,13 @@ def test_merge_multi_select_actions_keeps_only_common_whitelisted(qgis_applicati
 
 
 def test_merge_multi_select_actions_empty_whitelist_keeps_nothing(qgis_application):
-    primary_actions = [QAction(FileAction.DELETE.value)]
+    primary_actions = [QAction(RanaAction.DELETE.value)]
 
     result = merge_multi_select_actions(
         primary_actions,
         per_item_action_texts=[
-            {FileAction.DELETE.value},
-            {FileAction.DELETE.value},
+            {RanaAction.DELETE.value},
+            {RanaAction.DELETE.value},
         ],
         whitelist=[],
     )
@@ -170,7 +170,7 @@ def test_merge_multi_select_actions_empty_whitelist_keeps_nothing(qgis_applicati
 
 def test_merge_multi_select_actions_no_items_keeps_nothing(qgis_application):
     result = merge_multi_select_actions(
-        [], per_item_action_texts=[], whitelist=[FileAction.DELETE]
+        [], per_item_action_texts=[], whitelist=[RanaAction.DELETE]
     )
 
     assert result == []
@@ -228,13 +228,13 @@ def test_multi_select_menu_keeps_open_in_qgis_for_scenarios(qgis_application):
     second = Mock(spec=RanaFileDataItem)
     for item in (first, second):
         item.data_type = "scenario"
-        item.actions.return_value = [QAction(FileAction.OPEN_IN_QGIS.value)]
+        item.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(first, menu, [first, second], MagicMock())
 
     assert [action.text() for action in menu.actions()] == [
-        FileAction.OPEN_IN_QGIS.value
+        RanaAction.OPEN_IN_QGIS.value
     ]
 
 
@@ -244,9 +244,9 @@ def test_multi_select_menu_keeps_open_wms_for_scenarios(qgis_application):
     second = Mock(spec=RanaFileDataItem)
     for item in (first, second):
         item.data_type = "scenario"
-        item.actions.return_value = [QAction(FileAction.OPEN_WMS.value)]
+        item.actions.return_value = [QAction(RanaAction.OPEN_WMS.value)]
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(first, menu, [first, second], MagicMock())
 
-    assert [action.text() for action in menu.actions()] == [FileAction.OPEN_WMS.value]
+    assert [action.text() for action in menu.actions()] == [RanaAction.OPEN_WMS.value]
