@@ -22,6 +22,10 @@ class RanaAction(Enum):
     VIEW_FILE_INFO = "View file info"
     START_SIMULATION = "Start simulation"
     SAVE_LOCAL_REVISION = "Save local revision"
+    CREATE_PUBLICATION = "Create publication"
+    PUBLICATION_INFO = "Publication info"
+    OPEN_ALL_MAPS = "Open all maps"
+    OPEN_ALL = "Open all"
 
     @property
     def icon(self) -> QIcon:
