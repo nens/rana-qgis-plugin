@@ -264,7 +264,7 @@ patched at the `publication_items` module level).
 - [x] Task 7: RanaPublicationDataItem.createChildren
 - [x] Task 8: Tests for publication createChildren
 - [x] Task 9: Publication equal() and actions
-- [ ] Task 10: Tests for publication equal() and actions
+- [x] Task 10: Tests for publication equal() and actions
 - [ ] Task 11: RanaPublicationsDataItem
 - [ ] Task 12: Tests for publications root
 - [ ] Task 13: Add Publications to the project item

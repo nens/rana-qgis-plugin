@@ -260,3 +260,149 @@ def test_publication_files_error_reports_fetch_error(qgis_application):
 
     assert children[0].name() == "Failed to load publication"
     fetch_error.assert_called_once()
+
+
+def make_populated_publication_item(built_version=3, signals=None):
+    version = {"version": built_version, "maps": []}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value=version,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            return_value={"items": []},
+        ),
+    ):
+        item = make_publication_item(signals)
+        item.createChildren()
+        item.setState(Qgis.BrowserItemState.Populated)
+    return item
+
+
+def test_equal_keeps_identical_unpopulated_item(qgis_application):
+    item = make_publication_item()
+
+    assert item.equal(make_publication_item()) is True
+
+
+def test_equal_keeps_unpopulated_item_on_name_change(qgis_application):
+    item = make_publication_item()
+    other = RanaPublicationDataItem(
+        make_parent(),
+        MagicMock(),
+        {"id": "project-id", "slug": "project"},
+        {"id": "publication-id", "name": "Renamed"},
+        ApiErrorSignals(),
+    )
+
+    assert item.equal(other) is True
+    assert item.name() == "Renamed"
+
+
+def test_equal_keeps_populated_item_when_version_matches(qgis_application):
+    item = make_populated_publication_item(built_version=3)
+
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        return_value={"version": 3},
+    ) as details:
+        assert item.equal(make_publication_item()) is True
+
+    details.assert_called_once_with("publication-id", latest=True)
+
+
+def test_equal_rejects_populated_item_when_version_differs(qgis_application):
+    item = make_populated_publication_item(built_version=3)
+
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        return_value={"version": 4},
+    ):
+        assert item.equal(make_publication_item()) is False
+
+
+def test_equal_rejects_populated_item_after_failed_build(qgis_application):
+    signals = ApiErrorSignals()
+    error = RanaFetchError("Not found", "url", {}, status_code=404)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=error,
+    ):
+        item = make_publication_item(signals)
+        item.createChildren()
+        item.setState(Qgis.BrowserItemState.Populated)
+    assert item.built_version is None
+
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        return_value={"version": 1},
+    ):
+        assert item.equal(make_publication_item()) is False
+
+
+def test_equal_keeps_populated_item_when_version_check_fails(qgis_application):
+    item = make_populated_publication_item(built_version=3)
+
+    for error in (
+        NetworkUnavailableError(),
+        RanaFetchError("Failed", "url", {}, status_code=500),
+    ):
+        with patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            side_effect=error,
+        ):
+            assert item.equal(make_publication_item()) is True
+
+
+def test_open_in_rana_action_opens_web_url(qgis_application):
+    item = make_publication_item()
+    action = next(
+        a for a in item.actions(None) if a.text() == RanaAction.OPEN_IN_BROWSER.value
+    )
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.base_url",
+            return_value="https://rana",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_tenant_id",
+            return_value="tenant",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.QDesktopServices.openUrl"
+        ) as open_url,
+    ):
+        action.trigger()
+
+    open_url.assert_called_once()
+    assert open_url.call_args.args[0].toString() == (
+        "https://rana/tenant/projects/project?tab=3&publication=publication-id"
+    )
+
+
+def test_placeholder_actions_trigger_bar_info(qgis_application):
+    loader = MagicMock()
+    item = make_publication_item()
+    item.loader = loader
+    actions = {a.text(): a for a in item.actions(None)}
+
+    actions[RanaAction.PUBLICATION_INFO.value].trigger()
+    actions[RanaAction.OPEN_ALL_MAPS.value].trigger()
+
+    assert loader.communication.bar_info.call_count == 2
+
+
+def test_refresh_action_depopulates_then_refreshes(qgis_application):
+    item = make_publication_item()
+    action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
+
+    with (
+        patch.object(item, "depopulate") as depopulate,
+        patch.object(item, "refresh") as refresh,
+    ):
+        action.trigger()
+
+    depopulate.assert_called_once()
+    refresh.assert_called_once()
