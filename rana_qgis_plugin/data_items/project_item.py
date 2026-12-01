@@ -12,6 +12,7 @@ from qgis.PyQt.QtWidgets import QAction
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.constant import ICONS_DIR
 from rana_qgis_plugin.data_items.file_items import RanaFilesDataItem
+from rana_qgis_plugin.data_items.publication_items import RanaPublicationsDataItem
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id, hide_project
 
 if TYPE_CHECKING:
@@ -57,14 +58,20 @@ class RanaProjectDataItem(QgsDataItem):
         return super().icon()
 
     def createChildren(self) -> list:
-        """Return the files container for this project."""
+        """Return the files and publications containers for this project."""
         return [
             RanaFilesDataItem(
                 self,
                 self.loader,
                 self.project,
                 self.error_signals,
-            )
+            ),
+            RanaPublicationsDataItem(
+                self,
+                self.loader,
+                self.project,
+                self.error_signals,
+            ),
         ]
 
     def actions(self, parent) -> list:
