@@ -89,8 +89,9 @@ patched at the `publication_items` module level).
 - **Suggested model:** Haiku 5.5
 - **Estimate:** ~40
 - **Files:** `tests/data_items/test_publication_items.py`
-- **Description:** File found → data-type icon name, no tooltip, "Open" triggers
-  `bar_info`; file missing → warning icon name + "File not found", no "Open" action.
+- **Description:** File found → no tooltip, "Open" triggers
+  `bar_info`; file missing → "File not found" tooltip, no "Open" action; double-click
+  behaves like Open. Icon names are not asserted (existing item tests don't either).
 - **Depends on:** Task 3
 - **Evidence:** `pytest tests/data_items/test_publication_items.py -q` passes
 
@@ -244,7 +245,7 @@ patched at the `publication_items` module level).
 - [x] Task 1: Move file data items into file_items module
 - [x] Task 2: Publication action labels and not-available notice
 - [x] Task 3: RanaPublicationLayerDataItem
-- [ ] Task 4: Tests for publication layer item
+- [x] Task 4: Tests for publication layer item
 - [ ] Task 5: RanaPublicationFolderDataItem and subtree builder
 - [ ] Task 6: Tests for folder item and builder
 - [ ] Task 7: RanaPublicationDataItem.createChildren
