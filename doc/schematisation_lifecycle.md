@@ -100,7 +100,7 @@ initial upload, and `wire_revision_upload` for later revisions.
 ## Creating a new schematisation
 
 The entry points are the **From scratch** and **Upload existing** actions in a
-Rana Browser folder (`data_items/folder_item.py`). Both use a subclass of
+Rana Browser folder (`data_items/file_items.py`). Both use a subclass of
 `SchematisationWizardBase`:
 
 ```text
@@ -222,4 +222,4 @@ use `UploadWizard` and `SchematisationUploadTask`.
 | Background upload | `simulation/workers.py`: `SchematisationUploadTask` |
 | Progress and message-bar helpers | `communication.py` |
 | Layer-panel action | `layer_management/layer_tree_menu.py` |
-| Browser actions | `data_items/folder_item.py`, `data_items/file_item.py` |
+| Browser actions | `data_items/file_items.py` |

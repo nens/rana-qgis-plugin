@@ -23,7 +23,7 @@ from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMenu, QPushButton, QTreeView
 
 from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
+from rana_qgis_plugin.data_items.file_items import RanaFileDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.layer_management.close_sync_prompt import (
     CONTINUE_WITHOUT_SYNCING,

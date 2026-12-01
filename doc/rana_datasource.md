@@ -8,16 +8,16 @@ background thread. Leaf items are marked populated and do not issue requests.
 classDiagram
     QgsDataItem <|-- RanaRootDataItem
     QgsDataItem <|-- RanaProjectDataItem
-    QgsDataItem <|-- RanaFolderDataItem
-    RanaFolderDataItem <|-- RanaFilesDataItem
+    QgsDataItem <|-- RanaFileFolderDataItem
+    RanaFileFolderDataItem <|-- RanaFilesDataItem
     QgsDataItem <|-- RanaFileDataItem
-    QgsDataItem <|-- RanaLayerDataItem
+    QgsDataItem <|-- RanaFileLayerDataItem
     RanaDataItemProvider ..> RanaRootDataItem : creates
     RanaRootDataItem --> RanaProjectDataItem : creates projects
     RanaProjectDataItem --> RanaFilesDataItem : creates Files container
-    RanaFilesDataItem --> RanaFolderDataItem : recursively creates folders
-    RanaFolderDataItem --> RanaFileDataItem : creates files
-    RanaFileDataItem --> RanaLayerDataItem : creates vector layers
+    RanaFilesDataItem --> RanaFileFolderDataItem : recursively creates folders
+    RanaFileFolderDataItem --> RanaFileDataItem : creates files
+    RanaFileDataItem --> RanaFileLayerDataItem : creates vector layers
 ```
 
 ### Root: `RanaRootDataItem`
@@ -52,7 +52,7 @@ A project is a fertile collection at `/Rana/projects/{project_id}`. Expanding
 it creates one `RanaFilesDataItem`. Its actions open the project in the web
 application or hide it in tenant settings; hiding refreshes the parent.
 
-### Folders: `RanaFolderDataItem` and `RanaFilesDataItem`
+### Folders: `RanaFileFolderDataItem` and `RanaFilesDataItem`
 
 `RanaFilesDataItem` is the root-folder specialization with an empty folder path
 and display name `Files`. A folder expansion calls
@@ -67,9 +67,9 @@ be deleted).
 Files are custom items. Their icon and actions depend on `data_type`. Vector
 files with a descriptor ID are fertile; raster and other file types are marked
 populated. Expanding a vector file fetches its descriptor and creates one
-`RanaLayerDataItem` per descriptor layer.
+`RanaFileLayerDataItem` per descriptor layer.
 
-### Layers: `RanaLayerDataItem`
+### Layers: `RanaFileLayerDataItem`
 
 A layer is a populated custom leaf. It stores descriptor/layer identifiers,
 uses the geometry type for its icon, and exposes an `Open in QGIS` action.

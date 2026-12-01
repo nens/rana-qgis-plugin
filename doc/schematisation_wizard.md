@@ -7,7 +7,7 @@ Main code:
 - [widgets/schematisation_new_wizard.py](../rana_qgis_plugin/widgets/schematisation_new_wizard.py): `SchematisationWizardBase`, `NewSchematisationWizard`, `UploadExistingSchematisationWizard`
 - [loader.py](../rana_qgis_plugin/loader.py): `save_initial_revision`, `build_initial_revision_task`, `handle_initial_model_requested`, `start_model_tracker_process`
 - [workers/upload_handlers.py](../rana_qgis_plugin/workers/upload_handlers.py): `InitialRevisionUploadHandler`, which wires the progress and messages of the initial upload
-- [data_items/folder_item.py](../rana_qgis_plugin/data_items/folder_item.py): starts the wizard and the loader upload
+- [data_items/file_items.py](../rana_qgis_plugin/data_items/file_items.py): starts the wizard and the loader upload
 
 
 ## Entry points

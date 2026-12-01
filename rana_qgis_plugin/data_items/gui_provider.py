@@ -10,12 +10,12 @@ from qgis.gui import QgsDataItemGuiContext, QgsDataItemGuiProvider
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
 from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
+    RanaFileLayerDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
-from rana_qgis_plugin.data_items.layer_item import RanaLayerDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
@@ -58,9 +58,9 @@ def classify_selection(selected_items: Sequence[QgsDataItem]) -> SelectionKind:
         isinstance(
             item,
             (
-                RanaFolderDataItem,
+                RanaFileFolderDataItem,
                 RanaFileDataItem,
-                RanaLayerDataItem,
+                RanaFileLayerDataItem,
                 RanaTableDataItem,
             ),
         )
@@ -172,12 +172,12 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             tuple[str, str], list[VectorLayerRef | VectorTableRef]
         ] = {}
         for item in items:
-            if isinstance(item, (RanaLayerDataItem, RanaTableDataItem)):
+            if isinstance(item, (RanaFileLayerDataItem, RanaTableDataItem)):
                 parent = item.parent()
                 if isinstance(parent, RanaFileDataItem):
                     key = (parent.project["id"], parent.file_item["id"])
                     child: VectorLayerRef | VectorTableRef
-                    if isinstance(item, RanaLayerDataItem):
+                    if isinstance(item, RanaFileLayerDataItem):
                         child = VectorLayerRef(name=item.name(), id=item.layer_id)
                     else:
                         child = VectorTableRef(name=item.table_id, id=item.table_id)
@@ -204,7 +204,7 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
                         request_type(project=item.project, file_item=item.file_item)
                     )
                     loader = loader or item.loader
-            elif isinstance(item, RanaFolderDataItem):
+            elif isinstance(item, RanaFileFolderDataItem):
                 requests.append(
                     OpenFolderRequest(
                         project=item.project, folder_path=item.folder_path

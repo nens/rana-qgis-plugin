@@ -7,10 +7,10 @@ from qgis.PyQt.QtCore import QModelIndex, QPoint, Qt, QTimer
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QTreeView
 
 from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.widgets.commit_message_dialog import CommitMessageDialog
@@ -129,7 +129,7 @@ def test_file_history(plugin, qtbot, qgis_application, rana_project):
     # Find the folder created above.
     qtbot.waitUntil(
         lambda: any(
-            isinstance(child, RanaFolderDataItem) and child.name() == folder_name
+            isinstance(child, RanaFileFolderDataItem) and child.name() == folder_name
             for child in (files_item.children() or [])
         ),
         timeout=30000,
@@ -137,7 +137,7 @@ def test_file_history(plugin, qtbot, qgis_application, rana_project):
     folder_item = next(
         child
         for child in files_item.children()
-        if isinstance(child, RanaFolderDataItem) and child.name() == folder_name
+        if isinstance(child, RanaFileFolderDataItem) and child.name() == folder_name
     )
 
     # Check history for the Files item and the new folder.

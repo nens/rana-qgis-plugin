@@ -45,7 +45,7 @@ class RanaTableDataItem(QgsDataItem):
 
     def handleDoubleClick(self) -> bool:
         """Download the parent vector file and open this table."""
-        from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
+        from rana_qgis_plugin.data_items.file_items import RanaFileDataItem
 
         file_item = self.parent()
         if not isinstance(file_item, RanaFileDataItem):

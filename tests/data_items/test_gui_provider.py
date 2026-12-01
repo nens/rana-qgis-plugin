@@ -4,10 +4,11 @@ import pytest
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
 from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
+    RanaFileLayerDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
 from rana_qgis_plugin.data_items.gui_provider import (
     RanaDataItemGuiProvider,
@@ -15,7 +16,6 @@ from rana_qgis_plugin.data_items.gui_provider import (
     classify_selection,
     merge_multi_select_actions,
 )
-from rana_qgis_plugin.data_items.layer_item import RanaLayerDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
@@ -35,7 +35,7 @@ def test_open_selected_layers_aggregates_by_file():
     parent.file_item = {"id": "roads.gpkg", "data_type": "vector"}
     layer_items = []
     for name, layer_id in (("roads", "r"), ("buildings", "b")):
-        item = Mock(spec=RanaLayerDataItem)
+        item = Mock(spec=RanaFileLayerDataItem)
         item.parent.return_value = parent
         item.name.return_value = name
         item.layer_id = layer_id
@@ -64,7 +64,7 @@ def test_open_selected_layers_and_table_aggregate_by_file():
     parent = Mock(spec=RanaFileDataItem)
     parent.project = project
     parent.file_item = {"id": "roads.gpkg", "data_type": "vector"}
-    layer = Mock(spec=RanaLayerDataItem)
+    layer = Mock(spec=RanaFileLayerDataItem)
     layer.parent.return_value = parent
     layer.name.return_value = "roads"
     layer.layer_id = "layer-id"
@@ -100,15 +100,15 @@ def fake(cls):
         ([], SelectionKind.SINGLE),
         ([fake(RanaFileDataItem)], SelectionKind.SINGLE),
         (
-            [fake(RanaFileDataItem), fake(RanaFolderDataItem)],
+            [fake(RanaFileDataItem), fake(RanaFileFolderDataItem)],
             SelectionKind.VALID_MULTI,
         ),
         (
-            [fake(RanaFolderDataItem), fake(RanaFolderDataItem)],
+            [fake(RanaFileFolderDataItem), fake(RanaFileFolderDataItem)],
             SelectionKind.VALID_MULTI,
         ),
         (
-            [fake(RanaLayerDataItem), fake(RanaTableDataItem)],
+            [fake(RanaFileLayerDataItem), fake(RanaTableDataItem)],
             SelectionKind.VALID_MULTI,
         ),
         (
@@ -120,7 +120,7 @@ def fake(cls):
             SelectionKind.INVALID_MULTI,
         ),
         (
-            [fake(RanaFolderDataItem), fake(RanaFilesDataItem)],
+            [fake(RanaFileFolderDataItem), fake(RanaFilesDataItem)],
             SelectionKind.INVALID_MULTI,
         ),
         (

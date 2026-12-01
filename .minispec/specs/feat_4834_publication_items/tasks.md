@@ -241,7 +241,7 @@ patched at the `publication_items` module level).
   marker; version selection; non-file layer types.
 
 ## Progress
-- [ ] Task 1: Move file data items into file_items module
+- [x] Task 1: Move file data items into file_items module
 - [ ] Task 2: Publication action labels and not-available notice
 - [ ] Task 3: RanaPublicationLayerDataItem
 - [ ] Task 4: Tests for publication layer item

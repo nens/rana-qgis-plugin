@@ -11,7 +11,7 @@ from qgis.PyQt.QtWidgets import QAction
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.constant import ICONS_DIR
-from rana_qgis_plugin.data_items.folder_item import RanaFilesDataItem
+from rana_qgis_plugin.data_items.file_items import RanaFilesDataItem
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id, hide_project
 
 if TYPE_CHECKING:

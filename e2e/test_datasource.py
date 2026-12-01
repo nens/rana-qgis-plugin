@@ -6,10 +6,10 @@ from qgis.PyQt.QtCore import QModelIndex, QPoint, Qt, QTimer
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QMessageBox, QTreeView
 
 from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.utils.api import get_tenant_project_file_history_page
@@ -179,7 +179,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
 
     qtbot.waitUntil(
         lambda: any(
-            isinstance(child, RanaFolderDataItem) and child.name() == "foo"
+            isinstance(child, RanaFileFolderDataItem) and child.name() == "foo"
             for child in (files_item.children() or [])
         ),
         timeout=30000,
@@ -187,7 +187,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
     foo_item = next(
         child
         for child in (files_item.children() or [])
-        if isinstance(child, RanaFolderDataItem) and child.name() == "foo"
+        if isinstance(child, RanaFileFolderDataItem) and child.name() == "foo"
     )
     assert_visible(foo_item)
 
@@ -214,7 +214,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
 
     qtbot.waitUntil(
         lambda: any(
-            isinstance(child, RanaFolderDataItem) and child.name() == "bar"
+            isinstance(child, RanaFileFolderDataItem) and child.name() == "bar"
             for child in (foo_item.children() or [])
         ),
         timeout=30000,
@@ -222,7 +222,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
     bar_item = next(
         child
         for child in (foo_item.children() or [])
-        if isinstance(child, RanaFolderDataItem) and child.name() == "bar"
+        if isinstance(child, RanaFileFolderDataItem) and child.name() == "bar"
     )
     assert_visible(bar_item)
 
@@ -233,7 +233,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
     click_context_menu_action(qtbot, foo_item, FileAction.CREATE_DIRECTORY.value)
     qtbot.waitUntil(
         lambda: any(
-            isinstance(child, RanaFolderDataItem) and child.name() == "baz"
+            isinstance(child, RanaFileFolderDataItem) and child.name() == "baz"
             for child in (foo_item.children() or [])
         ),
         timeout=30000,
@@ -241,7 +241,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
     baz_item = next(
         child
         for child in (foo_item.children() or [])
-        if isinstance(child, RanaFolderDataItem) and child.name() == "baz"
+        if isinstance(child, RanaFileFolderDataItem) and child.name() == "baz"
     )
 
     # An invalid local name is rejected entirely in the dialog. OK must be
@@ -334,7 +334,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
 
     qtbot.waitUntil(
         lambda: any(
-            isinstance(child, RanaFolderDataItem) and child.name() == "renamed_bar"
+            isinstance(child, RanaFileFolderDataItem) and child.name() == "renamed_bar"
             for child in (foo_item.children() or [])
         ),
         timeout=30000,
@@ -366,7 +366,7 @@ def test_files(plugin, qtbot, qgis_application, rana_project):
     qtbot.waitUntil(
         lambda: (
             not any(
-                isinstance(child, RanaFolderDataItem) and child.name() == "foo"
+                isinstance(child, RanaFileFolderDataItem) and child.name() == "foo"
                 for child in (files_item.children() or [])
             )
         ),
