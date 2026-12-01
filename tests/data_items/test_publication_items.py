@@ -1,13 +1,17 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from qgis.core import Qgis, QgsDataItem
 
+from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationDataItem,
     RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
     build_layer_items,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils.api import RanaFetchError
 
 
 def make_parent():
@@ -152,3 +156,106 @@ def test_folder_open_all_action_triggers_bar_info(qgis_application):
 
     loader.communication.bar_info.assert_called_once()
     assert "Open all" in loader.communication.bar_info.call_args.args[0]
+
+
+def make_publication_item(error_signals=None):
+    return RanaPublicationDataItem(
+        make_parent(),
+        MagicMock(),
+        {"id": "publication-id", "name": "Publication"},
+        error_signals or ApiErrorSignals(),
+    )
+
+
+def test_publication_create_children_builds_maps_and_resolves_files(qgis_application):
+    version = {
+        "version": 3,
+        "maps": [
+            {
+                "map_id": 7,
+                "name": "Map",
+                "layers": [layer_node("Layer", "file-id")],
+            }
+        ],
+    }
+    files = {"items": [{"file": {"id": "file-id", "data_type": "vector"}}]}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value=version,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            return_value=files,
+        ),
+    ):
+        item = make_publication_item()
+        children = item.createChildren()
+
+    assert children[0].path().endswith("/map:7")
+    assert children[0].children()[0].file == files["items"][0]["file"]
+
+
+def test_publication_version_network_error_reports_connection_loss(qgis_application):
+    signals = ApiErrorSignals()
+    connection_lost = MagicMock()
+    signals.connection_lost.connect(connection_lost)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=NetworkUnavailableError(),
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "No connection to Rana"
+    connection_lost.assert_called_once()
+
+
+def test_publication_without_published_version_is_not_an_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Not found", "url", {}, status_code=404)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=error,
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "No published version"
+    fetch_error.assert_not_called()
+
+
+def test_publication_version_error_reports_fetch_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=error,
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "Failed to load publication"
+    fetch_error.assert_called_once()
+
+
+def test_publication_files_error_reports_fetch_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value={"version": 3, "maps": []},
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            side_effect=error,
+        ),
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "Failed to load publication"
+    fetch_error.assert_called_once()
