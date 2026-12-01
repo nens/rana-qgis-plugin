@@ -17,6 +17,20 @@ their groups/layers. Layer-tree actions are registered centrally by
 `LayerTreeMenuProvider`. Long-running downloads and uploads use `QgsTask`; Qt UI
 and layer-tree mutations remain on the main thread.
 
+## Browser item families
+
+Browser items are grouped per family in one module each:
+`data_items/file_items.py` (Files root, file folders, files, file layers) and
+`data_items/publication_items.py` (Publications root, publications, maps/folders,
+publication layers). `table_item.py` stays separate. Context-menu labels for both
+families live in `FileAction` (`data_items/file_actions.py`).
+
+Publications show the latest version. Only the publication item fetches (version
+details + version files) and builds its whole subtree eagerly (maps/folders are
+non-Fertile). Publication contents are never merged on refresh: a publication whose
+`updated_at`/name changed is replaced as a whole; manual publication refresh
+depopulates and rebuilds.
+
 ## File and revision history
 
 File Browser history is exposed through the `FileAction.VERSION_HISTORY`
