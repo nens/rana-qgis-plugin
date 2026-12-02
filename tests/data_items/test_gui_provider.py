@@ -268,37 +268,32 @@ def test_multi_select_menu_keeps_open_wms_for_scenarios(qgis_application):
     assert [action.text() for action in menu.actions()] == [RanaAction.OPEN_WMS.value]
 
 
-def test_multi_select_menu_open_all_for_publication_folders_shows_not_available(
-    qgis_application,
-):
-    loader = MagicMock()
-    menu = QMenu()
-    first = Mock(spec=RanaPublicationFolderDataItem)
-    second = Mock(spec=RanaPublicationFolderDataItem)
-    for item in (first, second):
-        item.loader = loader
-        item.actions.return_value = [QAction(RanaAction.OPEN_ALL.value)]
-
-    provider = RanaDataItemGuiProvider()
-    provider.populateContextMenu(first, menu, [first, second], MagicMock())
-
-    assert [action.text() for action in menu.actions()] == [RanaAction.OPEN_ALL.value]
-    menu.actions()[0].trigger()
-    loader.communication.bar_info.assert_called_once_with(
-        f"{RanaAction.OPEN_ALL.value} is not available yet"
+def make_publication_layer_mock(loader=None, file=None, missing=False):
+    item = Mock(spec=RanaPublicationLayerDataItem)
+    item.loader = loader
+    item.file = None if missing else (file or {"id": "file-id"})
+    item.actions.return_value = (
+        [] if missing else [QAction(RanaAction.OPEN_IN_QGIS.value)]
     )
+    return item
 
 
-def test_multi_select_menu_open_in_qgis_for_publication_layers_shows_not_available(
+def make_publication_folder_mock(loader=None):
+    item = Mock(spec=RanaPublicationFolderDataItem)
+    item.loader = loader
+    item.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
+    return item
+
+
+def test_multi_select_menu_open_for_publication_folders_shows_not_available(
     qgis_application,
 ):
     loader = MagicMock()
     menu = QMenu()
-    first = Mock(spec=RanaPublicationLayerDataItem)
-    second = Mock(spec=RanaPublicationLayerDataItem)
-    for item in (first, second):
-        item.loader = loader
-        item.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
+    first = make_publication_folder_mock(loader)
+    second = make_publication_folder_mock(loader)
+    first.children.return_value = []
+    second.children.return_value = []
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(first, menu, [first, second], MagicMock())
@@ -312,14 +307,58 @@ def test_multi_select_menu_open_in_qgis_for_publication_layers_shows_not_availab
     )
 
 
-def test_multi_select_menu_mixed_folder_and_layer_keeps_no_actions(qgis_application):
+def test_multi_select_menu_open_for_publication_layers_shows_not_available(
+    qgis_application,
+):
+    loader = MagicMock()
     menu = QMenu()
-    folder = Mock(spec=RanaPublicationFolderDataItem)
-    folder.actions.return_value = [QAction(RanaAction.OPEN_ALL.value)]
-    layer = Mock(spec=RanaPublicationLayerDataItem)
-    layer.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
+    first = make_publication_layer_mock(loader)
+    second = make_publication_layer_mock(loader)
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+    menu.actions()[0].trigger()
+    loader.communication.bar_info.assert_called_once_with(
+        f"{RanaAction.OPEN_IN_QGIS.value} is not available yet"
+    )
+
+
+def test_multi_select_menu_mixed_folder_and_layer_keeps_open(qgis_application):
+    menu = QMenu()
+    folder = make_publication_folder_mock()
+    layer = make_publication_layer_mock()
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(folder, menu, [folder, layer], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+
+
+def test_multi_select_menu_ignores_layers_with_missing_file(qgis_application):
+    menu = QMenu()
+    layer = make_publication_layer_mock()
+    missing = make_publication_layer_mock(missing=True)
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(layer, menu, [layer, missing], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+
+
+def test_multi_select_menu_is_empty_when_all_layers_miss_their_file(qgis_application):
+    menu = QMenu()
+    first = make_publication_layer_mock(missing=True)
+    second = make_publication_layer_mock(missing=True)
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
 
     assert menu.actions() == []

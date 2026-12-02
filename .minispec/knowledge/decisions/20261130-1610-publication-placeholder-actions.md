@@ -44,7 +44,8 @@ bar, auto-dismiss). `UICommunication` is reachable from every item via `loader`,
 New action labels are added to the existing `FileAction` enum (reusing `OPEN_IN_QGIS`,
 `OPEN_IN_BROWSER`, `REFRESH`), because `gui_provider.py` multi-select gating matches
 actions by enum text; a second enum would split that source of truth. New members:
-"Create publication", "Publication info", "Open all maps", "Open all".
+"Create publication", "Publication info". "Open all maps" and "Open all" were
+later merged into `OPEN_IN_QGIS` ("Open").
 
 ## Consequences
 

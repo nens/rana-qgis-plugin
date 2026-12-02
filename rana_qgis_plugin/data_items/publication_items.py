@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
 from qgis.core import Qgis, QgsDataItem, QgsErrorItem
@@ -32,6 +33,42 @@ def notify_not_available(loader, action: RanaAction) -> None:
     loader.communication.bar_info(f"{action.value} is not available yet")
 
 
+def collect_publication_layers(
+    items: Sequence[QgsDataItem],
+) -> list[RanaPublicationLayerDataItem]:
+    """Expand maps and folders into their layer items.
+
+    Layers whose file is missing are skipped. Each layer appears once, in
+    selection/tree order, even if it is selected both directly and through a
+    selected ancestor.
+    """
+    layers: list[RanaPublicationLayerDataItem] = []
+    seen: set[int] = set()
+
+    def visit(item: QgsDataItem) -> None:
+        if isinstance(item, RanaPublicationLayerDataItem):
+            if item.file is not None and id(item) not in seen:
+                seen.add(id(item))
+                layers.append(item)
+            return
+        for child in item.children():
+            visit(child)
+
+    for item in items:
+        visit(item)
+    return layers
+
+
+def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
+    """Open the layers under the given publication items.
+
+    Placeholder until the loader can open publication layers: the layers are
+    resolved, but opening shows the not-available message.
+    """
+    collect_publication_layers(items)
+    notify_not_available(loader, RanaAction.OPEN_IN_QGIS)
+
+
 class RanaPublicationLayerDataItem(QgsDataItem):
     """Leaf item for a layer in a publication map or folder."""
 
@@ -60,7 +97,7 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         """Open this layer in QGIS (placeholder until opening is wired)."""
         if self.file is None:
             return False
-        notify_not_available(self.loader, RanaAction.OPEN_IN_QGIS)
+        open_publication_items(self.loader, [self])
         return True
 
     def actions(self, parent) -> list:
@@ -135,11 +172,9 @@ class RanaPublicationFolderDataItem(QgsDataItem):
         return super().icon()
 
     def actions(self, parent) -> list:
-        """Return the unavailable Open all action."""
-        action = QAction(RanaAction.OPEN_ALL.value, parent)
-        action.triggered.connect(
-            lambda: notify_not_available(self.loader, RanaAction.OPEN_ALL)
-        )
+        """Return the Open action, which opens every layer below this item."""
+        action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
+        action.triggered.connect(lambda: open_publication_items(self.loader, [self]))
         return [action]
 
 
@@ -353,7 +388,7 @@ class RanaPublicationDataItem(QgsDataItem):
         for action in (
             RanaAction.PUBLICATION_INFO,
             RanaAction.OPEN_IN_BROWSER,
-            RanaAction.OPEN_ALL_MAPS,
+            RanaAction.OPEN_IN_QGIS,
             RanaAction.REFRESH,
         ):
             q_action = QAction(action.value, parent)
@@ -361,6 +396,8 @@ class RanaPublicationDataItem(QgsDataItem):
                 q_action.triggered.connect(
                     lambda: QDesktopServices.openUrl(QUrl(self.web_url()))
                 )
+            elif action is RanaAction.OPEN_IN_QGIS:
+                q_action.triggered.connect(lambda: self.open_all_layers())
             elif action is RanaAction.REFRESH:
                 q_action.triggered.connect(lambda: self.full_refresh())
             else:
@@ -371,6 +408,25 @@ class RanaPublicationDataItem(QgsDataItem):
                 )
             actions.append(q_action)
         return actions
+
+    def open_all_layers(self) -> None:
+        """Open every layer in the publication, populating it first if needed.
+
+        Populating happens in the background and does not expand the item in
+        the Browser; the open runs once the item reaches the Populated state.
+        """
+        if self.state() == Qgis.BrowserItemState.Populated:
+            open_publication_items(self.loader, [self])
+            return
+
+        def open_when_populated(item: QgsDataItem, old_state) -> None:
+            if self.state() != Qgis.BrowserItemState.Populated:
+                return
+            self.stateChanged.disconnect(open_when_populated)
+            open_publication_items(self.loader, [self])
+
+        self.stateChanged.connect(open_when_populated)
+        self.populate()
 
     def web_url(self) -> str:
         """Return the web URL for viewing this publication in Rana."""

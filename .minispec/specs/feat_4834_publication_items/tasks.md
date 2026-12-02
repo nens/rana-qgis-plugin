@@ -62,8 +62,7 @@ patched at the `publication_items` module level).
   `rana_qgis_plugin/data_items/publication_items.py` (new),
   `tests/data_items/test_publication_items.py` (new)
 - **Description:** Add `RanaAction` members `CREATE_PUBLICATION` ("Create
-  publication"), `PUBLICATION_INFO` ("Publication info"), `OPEN_ALL_MAPS` ("Open all
-  maps"), `OPEN_ALL` ("Open all"). Add `notify_not_available(loader, action)` calling
+  publication"), `PUBLICATION_INFO` ("Publication info"). Add `notify_not_available(loader, action)` calling
   `loader.communication.bar_info(f"{action.value} is not available yet")`.
 - **Depends on:** None
 - **Acceptance:** Notice text contains the action label
@@ -108,7 +107,7 @@ patched at the `publication_items` module level).
   `legacy/widgets/publication_view.py`). `RanaPublicationFolderDataItem`
   (used for maps and folders): not Fertile, children added at construction via the
   builder, state `Populated`; icon `dir_icon` created lazily in `icon()`; path segment
-  supplied by caller (maps: `map:<map_id>`). `actions`: "Open all" →
+  supplied by caller (maps: `map:<map_id>`). `actions`: "Open" →
   `notify_not_available`.
 - **Depends on:** Task 3
 - **Acceptance:** Nested folders/layers built from a version-like dict
@@ -120,7 +119,7 @@ patched at the `publication_items` module level).
 - **Files:** `tests/data_items/test_publication_items.py`
 - **Description:** API order preserved; same-name siblings (folder+layer, two folders)
   get unique paths; names with `/` don't add path levels; nested folders; layer with
-  unknown `file_path` → missing kind; "Open all" triggers `bar_info`.
+  unknown `file_path` → missing kind; "Open" triggers `bar_info`.
 - **Depends on:** Task 5
 - **Evidence:** tests pass
 
@@ -166,7 +165,9 @@ patched at the `publication_items` module level).
   errors. Unpopulated items are always kept (nothing built to go stale). A
   name-only change updates the displayed name in place (`setName()` + adopt the
   new `publication` dict) instead of forcing a replace.
-  Actions: "Publication info" and "Open all maps" → `notify_not_available`;
+  Actions: "Publication info" → `notify_not_available`; "Open" → `open_all_layers()`
+  (opens immediately if populated, otherwise populates in the background without
+  expanding the item and opens when it becomes Populated);
   "Open in Rana (web)" → `{base_url()}/{get_tenant_id()}/projects/{slug}?tab=3&publication={id}`;
   "Refresh" → `depopulate()` then `refresh()`.
 - **Depends on:** Task 7

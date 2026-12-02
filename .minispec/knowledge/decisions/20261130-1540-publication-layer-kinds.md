@@ -56,6 +56,6 @@ backend actually ships non-file layer types.
 ## Consequences
 
 - "Open" is only offered for kind 1 (also while it is still a placeholder). Bulk
-  actions ("Open all", "Open all maps") must skip kind 2 layers once wired.
+  actions ("Open") must skip kind 2 layers once wired.
 - Adding non-file layer types later means extending the classification and adding a
   presentation for them.

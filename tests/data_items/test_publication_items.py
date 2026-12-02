@@ -11,6 +11,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     RanaPublicationLayerDataItem,
     RanaPublicationsDataItem,
     build_layer_items,
+    collect_publication_layers,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
@@ -147,18 +148,47 @@ def test_layer_with_unknown_file_path_is_missing(qgis_application):
     assert items[0].toolTip() == "File not found"
 
 
-def test_folder_open_all_action_triggers_bar_info(qgis_application):
+def test_folder_open_action_triggers_bar_info(qgis_application):
     loader = MagicMock()
     folder = RanaPublicationFolderDataItem(make_parent(), loader, "Map", "map:1", [])
 
     actions = folder.actions(None)
     assert len(actions) == 1
-    assert actions[0].text() == RanaAction.OPEN_ALL.value
+    assert actions[0].text() == RanaAction.OPEN_IN_QGIS.value
 
     actions[0].trigger()
 
     loader.communication.bar_info.assert_called_once()
-    assert "Open all" in loader.communication.bar_info.call_args.args[0]
+
+
+def test_collect_layers_expands_folders_and_skips_missing_files(qgis_application):
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), MagicMock(), "Map", "map:1", [], is_map=True
+    )
+    nodes = [
+        layer_node("A"),
+        {"type": "folder", "name": "Sub", "layers": [layer_node("B")]},
+        layer_node("Lost", "no-such-file"),
+    ]
+    for child in build_layer_items(map_item, MagicMock(), nodes, files):
+        map_item.addChildItem(child)
+
+    layers = collect_publication_layers([map_item])
+
+    assert [layer.name() for layer in layers] == ["A", "B"]
+
+
+def test_collect_layers_deduplicates_direct_and_inherited_selection(qgis_application):
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), MagicMock(), "Map", "map:1", [], is_map=True
+    )
+    for child in build_layer_items(map_item, MagicMock(), [layer_node("A")], files):
+        map_item.addChildItem(child)
+    layer = map_item.children()[0]
+
+    assert collect_publication_layers([map_item, layer]) == [layer]
 
 
 def make_publication_item(error_signals=None, publication=None, latest_version=None):
@@ -435,16 +465,56 @@ def test_open_in_rana_action_opens_web_url(qgis_application):
     )
 
 
-def test_placeholder_actions_trigger_bar_info(qgis_application):
+def test_publication_info_action_triggers_bar_info(qgis_application):
     loader = MagicMock()
     item = make_publication_item()
     item.loader = loader
     actions = {a.text(): a for a in item.actions(None)}
 
     actions[RanaAction.PUBLICATION_INFO.value].trigger()
-    actions[RanaAction.OPEN_ALL_MAPS.value].trigger()
 
-    assert loader.communication.bar_info.call_count == 2
+    loader.communication.bar_info.assert_called_once()
+
+
+def open_action(item):
+    return next(
+        a for a in item.actions(None) if a.text() == RanaAction.OPEN_IN_QGIS.value
+    )
+
+
+def test_open_action_opens_immediately_when_populated(qgis_application):
+    item = make_populated_publication_item()
+
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.open_publication_items"
+    ) as open_items:
+        open_action(item).trigger()
+
+    open_items.assert_called_once_with(item.loader, [item])
+
+
+def test_open_action_populates_in_background_then_opens_once(qgis_application):
+    item = make_publication_item()
+
+    with (
+        patch.object(item, "populate") as populate,
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.open_publication_items"
+        ) as open_items,
+    ):
+        open_action(item).trigger()
+
+        populate.assert_called_once_with()
+        open_items.assert_not_called()
+
+        item.setState(Qgis.BrowserItemState.Populating)
+        open_items.assert_not_called()
+
+        item.setState(Qgis.BrowserItemState.Populated)
+        item.setState(Qgis.BrowserItemState.NotPopulated)
+        item.setState(Qgis.BrowserItemState.Populated)
+
+    open_items.assert_called_once_with(item.loader, [item])
 
 
 def test_refresh_action_depopulates_then_refreshes(qgis_application):

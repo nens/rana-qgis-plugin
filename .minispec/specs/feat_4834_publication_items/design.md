@@ -110,8 +110,8 @@ Leaf. Holds the layer entry and the resolved file dict (or `None`).
 | Item | Actions |
 |---|---|
 | Publications root | Create publication (web), Refresh |
-| Publication | Publication info\*, Open in Rana (web), Open all maps\*, Refresh |
-| Map / folder | Open all\* |
+| Publication | Publication info\*, Open in Rana (web), Open\*, Refresh |
+| Map / folder | Open\* |
 | Layer | Open\* (only when the file exists; double-click does the same as Open) |
 
 \* Placeholder: enabled; triggers
@@ -121,8 +121,8 @@ Leaf. Holds the layer entry and the resolved file dict (or `None`).
 Refresh deliberately only on root and publication, deviating from the ticket text
 ("all non-leaf items"); mention in the PR.
 
-New `FileAction` members: "Create publication", "Publication info", "Open all maps",
-"Open all". Reused: `OPEN_IN_QGIS`, `OPEN_IN_BROWSER`, `REFRESH`.
+New `FileAction` members: "Create publication", "Publication info".
+Reused: `OPEN_IN_QGIS` ("Open", also on maps and folders, as in the files tree), `OPEN_IN_BROWSER`, `REFRESH`.
 
 Web links (from legacy):
 - Create: `{base_url}/{tenant}/projects/{slug}?tab=3&creating=true`
