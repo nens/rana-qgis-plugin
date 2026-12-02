@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtCore import QObject, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QPixmap
 from qgis.PyQt.QtWidgets import QHeaderView
 
@@ -119,9 +119,9 @@ def test_maps_widget_shows_empty_states(qgis_application):
     assert widget.tree.topLevelItem(0).text(1) == "File not found"
 
 
-def test_publication_info_dialog_populates_both_boxes(qgis_application):
+def test_publication_info_dialog_populates_both_boxes(qgis_application, loader):
     with patch.object(PublicationInfoDialog, "fetch", return_value=None):
-        dialog = PublicationInfoDialog({}, None, ApiErrorSignals(), None)
+        dialog = PublicationInfoDialog({}, None, ApiErrorSignals(), loader)
     model = PublicationInfoModel(
         {"name": "Publication", "description": "Details"},
         {"maps": [{"name": "Map", "layers": []}]},
@@ -137,6 +137,20 @@ def test_publication_info_dialog_populates_both_boxes(qgis_application):
 PUBLICATION = {"id": "p1", "name": "Publication"}
 VERSION = {"version": 3, "maps": [{"name": "Map", "layers": []}]}
 FILES = {"items": [{"file": {"id": "f1", "data_type": "vector"}}]}
+
+
+class StubLoader(QObject):
+    """Loader with the real avatar signal and a placeholder avatar."""
+
+    avatar_updated = pyqtSignal(str, QPixmap)
+
+    def get_avatar_for_user(self, user):
+        return QPixmap(8, 8)
+
+
+@pytest.fixture
+def loader():
+    return StubLoader()
 
 
 @pytest.fixture
@@ -169,8 +183,10 @@ def fetch_error(status=500):
     return RanaFetchError("boom", "url", {}, status)
 
 
-def test_fetch_success_populates_general_and_maps(qgis_application, signals, api):
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+def test_fetch_success_populates_general_and_maps(
+    qgis_application, signals, loader, api
+):
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     api.version.assert_called_once_with("p1", latest=True)
     api.files.assert_called_once_with("p1", 3)
@@ -179,12 +195,12 @@ def test_fetch_success_populates_general_and_maps(qgis_application, signals, api
     assert dialog.maps_widget.tree.topLevelItem(0).text(0) == "Map"
 
 
-def test_fetch_version_404_is_not_an_error(qgis_application, signals, api):
+def test_fetch_version_404_is_not_an_error(qgis_application, signals, loader, api):
     api.version.side_effect = fetch_error(404)
     received = []
     signals.fetch_error_occurred.connect(lambda msg, flag: received.append(msg))
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     api.files.assert_not_called()
     assert received == []
@@ -193,13 +209,13 @@ def test_fetch_version_404_is_not_an_error(qgis_application, signals, api):
     assert dialog.maps_widget.status_label.text() == "No published version"
 
 
-def test_fetch_details_failure_aborts(qgis_application, signals, api):
+def test_fetch_details_failure_aborts(qgis_application, signals, loader, api):
     error = fetch_error()
     api.details.side_effect = error
     received = []
     signals.fetch_error_occurred.connect(lambda msg, flag: received.append((msg, flag)))
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     api.version.assert_not_called()
     assert dialog.error_label.text() == (
@@ -209,12 +225,12 @@ def test_fetch_details_failure_aborts(qgis_application, signals, api):
     assert dialog.refresh_button.isEnabled()
 
 
-def test_fetch_details_no_connection(qgis_application, signals, api):
+def test_fetch_details_no_connection(qgis_application, signals, loader, api):
     api.details.side_effect = NetworkUnavailableError()
     lost = []
     signals.connection_lost.connect(lambda: lost.append(True))
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     assert dialog.error_label.text() == "No connection to Rana"
     assert lost == [True]
@@ -222,11 +238,11 @@ def test_fetch_details_no_connection(qgis_application, signals, api):
 
 @pytest.mark.parametrize("failing", ["version", "files"])
 def test_fetch_maps_failure_still_populates_general(
-    qgis_application, signals, api, failing
+    qgis_application, signals, loader, api, failing
 ):
     getattr(api, failing).side_effect = fetch_error()
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     assert dialog.error_label.text() == "Failed to load publication maps"
     assert dialog.general_widget.labels["name"].text() == "Publication"
@@ -235,20 +251,20 @@ def test_fetch_maps_failure_still_populates_general(
 
 
 def test_fetch_maps_no_connection_still_populates_general(
-    qgis_application, signals, api
+    qgis_application, signals, loader, api
 ):
     api.files.side_effect = NetworkUnavailableError()
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     assert dialog.error_label.text() == "No connection to Rana while loading maps"
     assert dialog.general_widget.labels["name"].text() == "Publication"
 
 
-def test_refresh_clears_error_after_recovery(qgis_application, signals, api):
+def test_refresh_clears_error_after_recovery(qgis_application, signals, loader, api):
     api.details.side_effect = [fetch_error(), PUBLICATION]
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
     assert not dialog.error_label.isHidden()
     dialog.refresh_button.click()
 
@@ -319,10 +335,24 @@ def test_maps_widget_icons_distinguish_maps_folders_and_layers(qgis_application)
 
 
 def test_dialog_starts_at_initial_width_even_with_short_description(
-    qgis_application, signals, api
+    qgis_application, signals, loader, api
 ):
     api.details.return_value = {"id": "p1", "name": "Publication", "description": "Hi"}
 
-    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
 
     assert dialog.width() == publication_info_dialog.INITIAL_WIDTH
+
+
+def test_creator_avatar_is_shown_and_updated_when_fetched(
+    qgis_application, signals, loader, api
+):
+    api.details.return_value = {**PUBLICATION, "creator": {"id": "u1"}}
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, loader)
+    icon = dialog.general_widget.labels["user_icon"]
+    assert icon.pixmap().width() == 8
+
+    loader.avatar_updated.emit("someone-else", QPixmap(16, 16))
+    assert icon.pixmap().width() == 8
+    loader.avatar_updated.emit("u1", QPixmap(16, 16))
+    assert icon.pixmap().width() == 16

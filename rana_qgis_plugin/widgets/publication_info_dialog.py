@@ -198,11 +198,13 @@ class PublicationInfoDialog(InfoDialog):
     def __init__(self, publication, project, error_signals, loader, parent=None):
         self.publication = publication
         self.project = project
+        self.creator_id: str | None = None
         self.general_widget = None
         self.maps_widget = None
         super().__init__(error_signals, loader, "Publication information", parent)
         # Wrapped text gives a tiny size hint; start at a readable width (not a minimum).
         self.resize(INITIAL_WIDTH, self.height())
+        self.loader.avatar_updated.connect(self.on_avatar_updated)
 
     def setup_boxes(self) -> list[QWidget]:
         """Create the General and Maps sections."""
@@ -255,7 +257,13 @@ class PublicationInfoDialog(InfoDialog):
         """Populate both sections from a publication information model."""
         assert self.general_widget is not None
         assert self.maps_widget is not None
-        self.general_widget.set_general_info(model.get_general_info())
+        general_info = model.get_general_info()
+        creator = general_info.avatar_user
+        self.creator_id = str(creator["id"]) if creator else None
+        self.general_widget.set_general_info(general_info)
+        self.general_widget.set_avatar(
+            self.loader.get_avatar_for_user(creator) if creator else None
+        )
         self.maps_widget.set_map_tree(
             model.get_map_tree(),
             version_available=model.version is not None,
@@ -267,3 +275,8 @@ class PublicationInfoDialog(InfoDialog):
             QSizePolicy.Policy.Expanding if has_rows else QSizePolicy.Policy.Maximum,
         )
         self._container.layout().setStretchFactor(self.maps_widget, int(has_rows))
+
+    def on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
+        """Show the creator's avatar once it has been fetched."""
+        if self.general_widget is not None and user_id == self.creator_id:
+            self.general_widget.set_avatar(avatar)
