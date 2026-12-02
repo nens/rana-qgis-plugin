@@ -160,7 +160,7 @@ patched at the `publication_items` module level).
 - **Description:** `equal()` = default and same path/class. For an already-populated
   item, re-fetches the latest version via `get_publication_version_details(id,
   latest=True)` and compares it to the version the existing tree was built from
-  (`self.built_version`, set only on a fully successful `createChildren()`): keep
+  (`other.built_version`, the existing item (QGIS calls `new.equal(existing)`), set only on a fully successful `createChildren()`): keep
   if the version matches, replace if it changed or the last build failed
   (including "no published version"), and keep (fail-safe) if the check itself
   errors. Unpopulated items are always kept (nothing built to go stale). A

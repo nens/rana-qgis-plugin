@@ -1,6 +1,8 @@
+import time
 from unittest.mock import MagicMock, patch
 
 from qgis.core import Qgis, QgsDataItem
+from qgis.PyQt.QtTest import QTest
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.publication_items import (
@@ -159,12 +161,12 @@ def test_folder_open_all_action_triggers_bar_info(qgis_application):
     assert "Open all" in loader.communication.bar_info.call_args.args[0]
 
 
-def make_publication_item(error_signals=None):
+def make_publication_item(error_signals=None, publication=None):
     return RanaPublicationDataItem(
         make_parent(),
         MagicMock(),
         {"id": "project-id", "slug": "project"},
-        {"id": "publication-id", "name": "Publication"},
+        publication or {"id": "publication-id", "name": "Publication"},
         error_signals or ApiErrorSignals(),
     )
 
@@ -281,46 +283,65 @@ def make_populated_publication_item(built_version=3, signals=None):
     return item
 
 
+def renamed_publication(name="Renamed"):
+    return {"id": "publication-id", "name": name}
+
+
 def test_equal_keeps_identical_unpopulated_item(qgis_application):
-    item = make_publication_item()
+    kept = make_publication_item()
 
-    assert item.equal(make_publication_item()) is True
+    assert make_publication_item().equal(kept) is True
 
 
-def test_equal_keeps_unpopulated_item_on_name_change(qgis_application):
-    item = make_publication_item()
-    other = RanaPublicationDataItem(
-        make_parent(),
-        MagicMock(),
-        {"id": "project-id", "slug": "project"},
-        {"id": "publication-id", "name": "Renamed"},
-        ApiErrorSignals(),
-    )
+def test_equal_renames_kept_unpopulated_item(qgis_application):
+    kept = make_publication_item()
+    fresh = renamed_publication()
+    new = make_publication_item(publication=fresh)
 
-    assert item.equal(other) is True
-    assert item.name() == "Renamed"
+    assert new.equal(kept) is True
+    assert kept.name() == "Renamed"
+    assert kept.publication is fresh
 
 
 def test_equal_keeps_populated_item_when_version_matches(qgis_application):
-    item = make_populated_publication_item(built_version=3)
+    kept = make_populated_publication_item(built_version=3)
 
     with patch(
         "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
         return_value={"version": 3},
     ) as details:
-        assert item.equal(make_publication_item()) is True
+        assert make_publication_item().equal(kept) is True
 
     details.assert_called_once_with("publication-id", latest=True)
 
 
+def test_equal_renames_kept_populated_item_when_version_matches(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+    fresh = renamed_publication()
+    new = make_publication_item(publication=fresh)
+
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        return_value={"version": 3},
+    ):
+        assert new.equal(kept) is True
+
+    assert kept.name() == "Renamed"
+    assert kept.publication is fresh
+
+
 def test_equal_rejects_populated_item_when_version_differs(qgis_application):
-    item = make_populated_publication_item(built_version=3)
+    kept = make_populated_publication_item(built_version=3)
+    fresh = renamed_publication()
+    new = make_publication_item(publication=fresh)
 
     with patch(
         "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
         return_value={"version": 4},
     ):
-        assert item.equal(make_publication_item()) is False
+        assert new.equal(kept) is False
+
+    assert kept.name() == "Publication"
 
 
 def test_equal_rejects_populated_item_after_failed_build(qgis_application):
@@ -330,20 +351,20 @@ def test_equal_rejects_populated_item_after_failed_build(qgis_application):
         "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
         side_effect=error,
     ):
-        item = make_publication_item(signals)
-        item.createChildren()
-        item.setState(Qgis.BrowserItemState.Populated)
-    assert item.built_version is None
+        kept = make_publication_item(signals)
+        kept.createChildren()
+        kept.setState(Qgis.BrowserItemState.Populated)
+    assert kept.built_version is None
 
     with patch(
         "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
         return_value={"version": 1},
     ):
-        assert item.equal(make_publication_item()) is False
+        assert make_publication_item().equal(kept) is False
 
 
 def test_equal_keeps_populated_item_when_version_check_fails(qgis_application):
-    item = make_populated_publication_item(built_version=3)
+    kept = make_populated_publication_item(built_version=3)
 
     for error in (
         NetworkUnavailableError(),
@@ -353,7 +374,7 @@ def test_equal_keeps_populated_item_when_version_check_fails(qgis_application):
             "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
             side_effect=error,
         ):
-            assert item.equal(make_publication_item()) is True
+            assert make_publication_item().equal(kept) is True
 
 
 def test_open_in_rana_action_opens_web_url(qgis_application):

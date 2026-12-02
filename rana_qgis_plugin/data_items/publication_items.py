@@ -249,24 +249,27 @@ class RanaPublicationDataItem(QgsDataItem):
     def equal(self, other: QgsDataItem | None) -> bool:
         """Keep a publication unless its built content is stale.
 
-        A name-only change updates the displayed name in place rather than
-        forcing a rebuild. Staleness is only checked for a populated item:
-        nothing was built yet for an unpopulated one, so there is nothing
-        that can go stale.
+        QGIS calls ``new_child.equal(kept_child)``: ``self`` is the freshly
+        fetched item that will be discarded, ``other`` is the existing item in
+        the tree. Staleness is checked against ``other``'s built tree, and any
+        name-only change is applied to ``other`` (the kept item) using the fresh
+        ``self.publication`` data. Mutating only ``other`` means a call in the
+        reverse direction can at most update a discarded item, never revert a
+        rename on the kept one.
         """
         if not isinstance(other, RanaPublicationDataItem):
             return False
         if not super().equal(other):
             return False
-        unchanged = self.built_tree_unchanged()
+        unchanged = other.built_tree_unchanged()
         if unchanged:
-            if self.publication.get("name") != other.publication.get("name"):
-                self.setName(other.publication["name"])
-            self.publication = other.publication
+            if other.publication.get("name") != self.publication.get("name"):
+                other.setName(self.publication["name"])
+            other.publication = self.publication
         return unchanged
 
     def built_tree_unchanged(self) -> bool:
-        """Return whether the built tree still matches the latest version."""
+        """Return whether this item's built tree still matches the latest version."""
         if self.state() != Qgis.BrowserItemState.Populated:
             return True
         if self.built_version is None:
