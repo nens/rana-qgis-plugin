@@ -1,8 +1,20 @@
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QPixmap
 
+from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils.api import RanaFetchError
+from rana_qgis_plugin.widgets import publication_info_dialog
 from rana_qgis_plugin.widgets.info_models import FieldValue
-from rana_qgis_plugin.widgets.publication_info_dialog import PublicationGeneralWidget
+from rana_qgis_plugin.widgets.publication_info_dialog import (
+    PublicationGeneralWidget,
+    PublicationInfoDialog,
+    PublicationMapsWidget,
+)
 from rana_qgis_plugin.widgets.publication_info_models import (
     MapNode,
     PublicationGeneralInfo,
@@ -69,8 +81,6 @@ def test_general_widget_set_avatar(qgis_application):
 
 
 def test_maps_widget_renders_tree_and_expands_all_nodes(qgis_application):
-    from rana_qgis_plugin.widgets.publication_info_dialog import PublicationMapsWidget
-
     widget = PublicationMapsWidget()
     widget.set_map_tree(
         [
@@ -98,8 +108,6 @@ def test_maps_widget_renders_tree_and_expands_all_nodes(qgis_application):
 
 
 def test_maps_widget_shows_empty_states(qgis_application):
-    from rana_qgis_plugin.widgets.publication_info_dialog import PublicationMapsWidget
-
     widget = PublicationMapsWidget()
     widget.set_map_tree([], version_available=False)
     assert widget.status_label.text() == "No published version"
@@ -111,10 +119,8 @@ def test_maps_widget_shows_empty_states(qgis_application):
 
 
 def test_publication_info_dialog_populates_both_boxes(qgis_application):
-    from rana_qgis_plugin.api_error_signals import ApiErrorSignals
-    from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDialog
-
-    dialog = PublicationInfoDialog({}, None, ApiErrorSignals(), None)
+    with patch.object(PublicationInfoDialog, "fetch", return_value=None):
+        dialog = PublicationInfoDialog({}, None, ApiErrorSignals(), None)
     model = PublicationInfoModel(
         {"name": "Publication", "description": "Details"},
         {"maps": [{"name": "Map", "layers": []}]},
@@ -125,3 +131,125 @@ def test_publication_info_dialog_populates_both_boxes(qgis_application):
 
     assert dialog.general_widget.labels["name"].text() == "Publication"
     assert dialog.maps_widget.tree.topLevelItem(0).text(0) == "Map"
+
+
+PUBLICATION = {"id": "p1", "name": "Publication"}
+VERSION = {"version": 3, "maps": [{"name": "Map", "layers": []}]}
+FILES = {"items": [{"file": {"id": "f1", "data_type": "vector"}}]}
+
+
+@pytest.fixture
+def signals():
+    return ApiErrorSignals()
+
+
+@pytest.fixture
+def api():
+    """Patch the three publication API calls at the dialog's module boundary."""
+    with (
+        patch.object(
+            publication_info_dialog, "get_publication_details", return_value=PUBLICATION
+        ) as details,
+        patch.object(
+            publication_info_dialog,
+            "get_publication_version_details",
+            return_value=VERSION,
+        ) as version,
+        patch.object(
+            publication_info_dialog,
+            "get_publication_version_files",
+            return_value=FILES,
+        ) as files,
+    ):
+        yield SimpleNamespace(details=details, version=version, files=files)
+
+
+def fetch_error(status=500):
+    return RanaFetchError("boom", "url", {}, status)
+
+
+def test_fetch_success_populates_general_and_maps(qgis_application, signals, api):
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    api.version.assert_called_once_with("p1", latest=True)
+    api.files.assert_called_once_with("p1", 3)
+    assert dialog.error_label.isHidden()
+    assert dialog.general_widget.labels["name"].text() == "Publication"
+    assert dialog.maps_widget.tree.topLevelItem(0).text(0) == "Map"
+
+
+def test_fetch_version_404_is_not_an_error(qgis_application, signals, api):
+    api.version.side_effect = fetch_error(404)
+    received = []
+    signals.fetch_error_occurred.connect(lambda msg, flag: received.append(msg))
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    api.files.assert_not_called()
+    assert received == []
+    assert dialog.error_label.isHidden()
+    assert dialog.general_widget.labels["name"].text() == "Publication"
+    assert dialog.maps_widget.status_label.text() == "No published version"
+
+
+def test_fetch_details_failure_aborts(qgis_application, signals, api):
+    error = fetch_error()
+    api.details.side_effect = error
+    received = []
+    signals.fetch_error_occurred.connect(lambda msg, flag: received.append((msg, flag)))
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    api.version.assert_not_called()
+    assert dialog.error_label.text() == (
+        f"Failed to load publication information: {error}"
+    )
+    assert received == [(str(error), False)]
+    assert dialog.refresh_button.isEnabled()
+
+
+def test_fetch_details_no_connection(qgis_application, signals, api):
+    api.details.side_effect = NetworkUnavailableError()
+    lost = []
+    signals.connection_lost.connect(lambda: lost.append(True))
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    assert dialog.error_label.text() == "No connection to Rana"
+    assert lost == [True]
+
+
+@pytest.mark.parametrize("failing", ["version", "files"])
+def test_fetch_maps_failure_still_populates_general(
+    qgis_application, signals, api, failing
+):
+    getattr(api, failing).side_effect = fetch_error()
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    assert dialog.error_label.text() == "Failed to load publication maps"
+    assert dialog.general_widget.labels["name"].text() == "Publication"
+    assert dialog.maps_widget.status_label.text() == "Maps could not be loaded"
+    assert dialog.refresh_button.isEnabled()
+
+
+def test_fetch_maps_no_connection_still_populates_general(
+    qgis_application, signals, api
+):
+    api.files.side_effect = NetworkUnavailableError()
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    assert dialog.error_label.text() == "No connection to Rana while loading maps"
+    assert dialog.general_widget.labels["name"].text() == "Publication"
+
+
+def test_refresh_clears_error_after_recovery(qgis_application, signals, api):
+    api.details.side_effect = [fetch_error(), PUBLICATION]
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+    assert not dialog.error_label.isHidden()
+    dialog.refresh_button.click()
+
+    assert dialog.error_label.isHidden()
+    assert dialog.general_widget.labels["name"].text() == "Publication"

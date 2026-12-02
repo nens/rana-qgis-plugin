@@ -37,7 +37,7 @@ class PublicationInfoModel:
 
     def __init__(
         self,
-        publication: dict,
+        publication: dict | None,
         version: dict | None,
         files_by_id: dict,
         maps_failed: bool = False,

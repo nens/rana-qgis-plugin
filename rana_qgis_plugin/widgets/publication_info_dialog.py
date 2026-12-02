@@ -15,6 +15,13 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils.api import (
+    RanaFetchError,
+    get_publication_details,
+    get_publication_version_details,
+    get_publication_version_files,
+)
 from rana_qgis_plugin.widgets.info_dialog import InfoDialog, update_label
 from rana_qgis_plugin.widgets.info_models import FieldValue
 from rana_qgis_plugin.widgets.publication_info_models import (
@@ -124,11 +131,11 @@ class PublicationMapsWidget(QWidget):
         """Display a map tree or its applicable empty state."""
         self.tree.clear()
         self.status_label.clear()
-        if not version_available:
-            self.status_label.setText("No published version")
-            return
         if maps_failed:
             self.status_label.setText("Maps could not be loaded")
+            return
+        if not version_available:
+            self.status_label.setText("No published version")
             return
         for node in nodes:
             self._add_node(None, node)
@@ -173,8 +180,37 @@ class PublicationInfoDialog(InfoDialog):
         return [self.general_widget, self.maps_widget]
 
     def fetch(self):
-        """Return no model until publication API fetching is implemented."""
-        return None
+        """Fetch publication details and its latest version's maps."""
+        publication_id = self.publication["id"]
+        try:
+            publication = get_publication_details(publication_id)
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            self.show_error("No connection to Rana")
+            return None
+        except RanaFetchError as error:
+            self.error_signals.fetch_error_occurred.emit(str(error), False)
+            self.show_error(f"Failed to load publication information: {error}")
+            return None
+
+        try:
+            try:
+                version = get_publication_version_details(publication_id, latest=True)
+            except RanaFetchError as error:
+                if error.status_code != 404:
+                    raise
+                return PublicationInfoModel(publication, None, {})
+            files = get_publication_version_files(publication_id, version["version"])
+            files_by_id = {item["file"]["id"]: item["file"] for item in files["items"]}
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            self.show_error("No connection to Rana while loading maps")
+            return PublicationInfoModel(publication, None, {}, maps_failed=True)
+        except RanaFetchError as error:
+            self.error_signals.fetch_error_occurred.emit(str(error), False)
+            self.show_error("Failed to load publication maps")
+            return PublicationInfoModel(publication, None, {}, maps_failed=True)
+        return PublicationInfoModel(publication, version, files_by_id)
 
     def populate(self, model: PublicationInfoModel) -> None:
         """Populate both sections from a publication information model."""
