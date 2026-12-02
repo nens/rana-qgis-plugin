@@ -1,9 +1,10 @@
 from unittest.mock import MagicMock
 
-from qgis.PyQt.QtWidgets import QWidget
+from qgis.PyQt.QtWidgets import QLabel, QWidget
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
-from rana_qgis_plugin.widgets.info_dialog import InfoDialog
+from rana_qgis_plugin.widgets.info_dialog import InfoDialog, update_label
+from rana_qgis_plugin.widgets.info_models import FieldValue
 
 
 class StubInfoDialog(InfoDialog):
@@ -59,3 +60,12 @@ def test_refresh_hides_previous_error(qgis_application):
     dialog.refresh()
     assert dialog.error_label.isHidden()
     assert dialog.populated == ["a"]
+
+
+def test_update_label_renders_missing_field_as_red_na(qgis_application):
+    label = QLabel()
+    update_label(label, FieldValue(None, True, "Missing key: name"))
+
+    assert label.text() == "N/A"
+    assert label.styleSheet() == "color: red;"
+    assert label.toolTip() == "Missing key: name"
