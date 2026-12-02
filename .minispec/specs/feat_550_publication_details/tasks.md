@@ -123,7 +123,7 @@ publication widgets, publication dialog and wiring of the "Publication info" con
 - Only new abstraction is `InfoDialog` (decision 20261202-1000). No E2E tests proposed.
 
 ## Progress
-- [ ] Task 1: Extract generic InfoDialog
+- [x] Task 1: Extract generic InfoDialog
 - [ ] Task 2: Publication general info
 - [ ] Task 3: Publication map tree
 - [ ] Task 4: Map tree edge cases
