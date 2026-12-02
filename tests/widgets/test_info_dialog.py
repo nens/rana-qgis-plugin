@@ -69,3 +69,13 @@ def test_update_label_renders_missing_field_as_red_na(qgis_application):
     assert label.text() == "N/A"
     assert label.styleSheet() == "color: red;"
     assert label.toolTip() == "Missing key: name"
+
+
+def test_update_label_keeps_extra_style_next_to_error_color(qgis_application):
+    label = QLabel()
+
+    update_label(label, FieldValue("x"), "font-weight: bold;")
+    assert label.styleSheet() == "font-weight: bold;"
+
+    update_label(label, FieldValue(None, True, "missing"), "font-weight: bold;")
+    assert label.styleSheet() == "font-weight: bold;color: red;"

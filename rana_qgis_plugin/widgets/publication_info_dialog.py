@@ -50,7 +50,6 @@ class PublicationGeneralWidget(QWidget):
 
     def setup_ui(self):
         self.labels["name"] = QLabel()
-        self.labels["name"].setStyleSheet("font-weight: bold;")
         self.labels["name"].setWordWrap(True)
         self.layout().addWidget(self.labels["name"])
 
@@ -60,6 +59,21 @@ class PublicationGeneralWidget(QWidget):
         created_row.addWidget(self.labels["created"])
         created_row.addStretch()
         self.layout().addLayout(created_row)
+
+        updated_row = QHBoxLayout()
+        updated_row.addWidget(QLabel("Updated:"))
+        self.labels["updated"] = QLabel()
+        updated_row.addWidget(self.labels["updated"])
+        updated_row.addStretch()
+        self.layout().addLayout(updated_row)
+
+        creator_row = QHBoxLayout()
+        self.labels["user_icon"] = QLabel()
+        creator_row.addWidget(self.labels["user_icon"])
+        self.labels["creator"] = QLabel()
+        creator_row.addWidget(self.labels["creator"])
+        creator_row.addStretch()
+        self.layout().addLayout(creator_row)
 
         self.labels["description"] = QLabel()
         self.labels["description"].setWordWrap(True)
@@ -72,24 +86,9 @@ class PublicationGeneralWidget(QWidget):
         )
         self.layout().addWidget(self.labels["description"])
 
-        creator_row = QHBoxLayout()
-        self.labels["user_icon"] = QLabel()
-        creator_row.addWidget(self.labels["user_icon"])
-        self.labels["creator"] = QLabel()
-        creator_row.addWidget(self.labels["creator"])
-        creator_row.addStretch()
-        self.layout().addLayout(creator_row)
-
-        updated_row = QHBoxLayout()
-        updated_row.addWidget(QLabel("Updated:"))
-        self.labels["updated"] = QLabel()
-        updated_row.addWidget(self.labels["updated"])
-        updated_row.addStretch()
-        self.layout().addLayout(updated_row)
-
     def set_general_info(self, info: PublicationGeneralInfo):
         """Update the labels from General data."""
-        update_label(self.labels["name"], info.name)
+        update_label(self.labels["name"], info.name, "font-weight: bold;")
         update_label(self.labels["created"], info.created)
         description = info.description
         if not description.value:

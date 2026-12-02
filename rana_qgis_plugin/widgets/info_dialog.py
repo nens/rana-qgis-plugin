@@ -129,10 +129,15 @@ class InfoDialog(QDialog):
         QTimer.singleShot(0, self._fit_to_content)
 
 
-def update_label(label: QLabel, field: FieldValue):
-    """Update a label from a safe model field."""
+def update_label(label: QLabel, field: FieldValue, style: str = ""):
+    """Update a label from a safe model field.
+
+    ``style`` is a stylesheet fragment that is kept on the label. It must go
+    through the stylesheet, as a font set with ``setFont`` is overridden by the
+    application-wide font stylesheet that QGIS applies.
+    """
     label.setText("N/A" if field.value is None else str(field.value))
-    label.setStyleSheet("color: red;" if field.error else "")
+    label.setStyleSheet(style + ("color: red;" if field.error else ""))
     label.setToolTip(field.error_msg if field.error else "")
 
 

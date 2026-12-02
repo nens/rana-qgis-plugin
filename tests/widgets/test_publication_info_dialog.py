@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 from qgis.PyQt.QtCore import QObject, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QPixmap
-from qgis.PyQt.QtWidgets import QHeaderView
+from qgis.PyQt.QtWidgets import QApplication, QHeaderView
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
@@ -43,7 +43,41 @@ def test_general_widget_renders_basic_fields(qgis_application):
     assert widget.labels["created"].text() == "01-01-2026 10:00"
     assert widget.labels["creator"].text() == "Jane Doe"
     assert widget.labels["updated"].text() == "02-01-2026 11:00"
-    assert widget.labels["name"].styleSheet() == ""
+
+
+def test_general_widget_name_stays_bold_under_application_font_stylesheet(
+    qgis_application,
+):
+    app = QApplication.instance()
+    app.setStyleSheet('* { font: 10pt "DejaVu Sans"; }')
+    try:
+        widget = PublicationGeneralWidget()
+        widget.set_general_info(make_info())
+        widget.show()
+        QApplication.processEvents()
+
+        assert widget.labels["name"].fontInfo().bold()
+        assert not widget.labels["created"].fontInfo().bold()
+    finally:
+        app.setStyleSheet("")
+
+
+def test_general_widget_layout_order(qgis_application):
+    widget = PublicationGeneralWidget()
+    layout = widget.layout()
+
+    def row_widgets(index):
+        item = layout.itemAt(index)
+        if item.widget():
+            return [item.widget()]
+        return [item.layout().itemAt(i).widget() for i in range(item.layout().count())]
+
+    assert layout.count() == 5
+    assert row_widgets(0) == [widget.labels["name"]]
+    assert widget.labels["created"] in row_widgets(1)
+    assert widget.labels["updated"] in row_widgets(2)
+    assert widget.labels["creator"] in row_widgets(3)
+    assert row_widgets(4) == [widget.labels["description"]]
 
 
 def test_general_widget_configures_description_as_interactive_rich_text(
