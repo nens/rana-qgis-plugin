@@ -21,6 +21,17 @@ class PublicationGeneralInfo:
     updated: FieldValue
 
 
+@dataclass
+class MapNode:
+    """One map, folder, or layer in a publication map tree."""
+
+    name: str
+    kind: str
+    data_type: str | None = None
+    children: list["MapNode"] | None = None
+    file_missing: bool = False
+
+
 class PublicationInfoModel:
     """Presentation data for a published version of a publication."""
 
@@ -50,3 +61,41 @@ class PublicationInfoModel:
             avatar_user=creator,
             updated=parse_timestamp(self.publication.get("updated_at")),
         )
+
+    def get_map_tree(self) -> list[MapNode]:
+        """Build the nested map, folder, and layer tree for the version."""
+        if self.version is None or self.maps_failed:
+            return []
+
+        return [
+            MapNode(
+                name=map_data["name"],
+                kind="map",
+                children=self._get_layer_nodes(map_data.get("layers", [])),
+            )
+            for map_data in self.version.get("maps", [])
+        ]
+
+    def _get_layer_nodes(self, layers: list[dict]) -> list[MapNode]:
+        nodes = []
+        for layer in layers:
+            kind = layer.get("type")
+            if kind == "folder":
+                nodes.append(
+                    MapNode(
+                        name=layer["name"],
+                        kind=kind,
+                        children=self._get_layer_nodes(layer.get("layers", [])),
+                    )
+                )
+            elif kind == "layer":
+                file = self.files_by_id.get(layer.get("file_path"))
+                nodes.append(
+                    MapNode(
+                        name=layer["name"],
+                        kind=kind,
+                        data_type=file.get("data_type") if file else None,
+                        file_missing=file is None,
+                    )
+                )
+        return nodes

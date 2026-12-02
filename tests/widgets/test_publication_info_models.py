@@ -50,3 +50,43 @@ def test_general_info_missing_updated():
     assert info.updated.value is None
     assert info.updated.error is True
     assert info.created.error is False
+
+
+def test_map_tree_contains_nested_maps_folders_and_layer_types():
+    version = {
+        "maps": [
+            {
+                "name": "Overview",
+                "layers": [
+                    {"name": "Base", "type": "layer", "file_path": "f1"},
+                    {
+                        "name": "Analysis",
+                        "type": "folder",
+                        "layers": [
+                            {
+                                "name": "Results",
+                                "type": "layer",
+                                "file_path": "f2",
+                            }
+                        ],
+                    },
+                ],
+            }
+        ]
+    }
+    files = {
+        "f1": {"data_type": "geopackage"},
+        "f2": {"data_type": "raster"},
+    }
+
+    tree = PublicationInfoModel(PUBLICATION, version, files).get_map_tree()
+
+    assert [(node.name, node.kind) for node in tree] == [("Overview", "map")]
+    assert [(node.name, node.kind) for node in tree[0].children] == [
+        ("Base", "layer"),
+        ("Analysis", "folder"),
+    ]
+    assert tree[0].children[0].data_type == "geopackage"
+    result = tree[0].children[1].children[0]
+    assert result.name == "Results"
+    assert result.data_type == "raster"
