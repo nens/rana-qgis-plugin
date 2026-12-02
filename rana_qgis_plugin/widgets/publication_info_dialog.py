@@ -15,11 +15,12 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from rana_qgis_plugin.widgets.info_dialog import update_label
+from rana_qgis_plugin.widgets.info_dialog import InfoDialog, update_label
 from rana_qgis_plugin.widgets.info_models import FieldValue
 from rana_qgis_plugin.widgets.publication_info_models import (
     MapNode,
     PublicationGeneralInfo,
+    PublicationInfoModel,
 )
 
 
@@ -153,3 +154,35 @@ class PublicationMapsWidget(QWidget):
     @staticmethod
     def _display_type(node: MapNode) -> str:
         return {"map": "Map", "folder": "Folder", "layer": "Layer"}[node.kind]
+
+
+class PublicationInfoDialog(InfoDialog):
+    """Display general publication details and its published maps."""
+
+    def __init__(self, publication, project, error_signals, loader, parent=None):
+        self.publication = publication
+        self.project = project
+        self.general_widget = None
+        self.maps_widget = None
+        super().__init__(error_signals, loader, "Publication information", parent)
+
+    def setup_boxes(self) -> list[QWidget]:
+        """Create the General and Maps sections."""
+        self.general_widget = PublicationGeneralWidget()
+        self.maps_widget = PublicationMapsWidget()
+        return [self.general_widget, self.maps_widget]
+
+    def fetch(self):
+        """Return no model until publication API fetching is implemented."""
+        return None
+
+    def populate(self, model: PublicationInfoModel) -> None:
+        """Populate both sections from a publication information model."""
+        assert self.general_widget is not None
+        assert self.maps_widget is not None
+        self.general_widget.set_general_info(model.get_general_info())
+        self.maps_widget.set_map_tree(
+            model.get_map_tree(),
+            version_available=model.version is not None,
+            maps_failed=model.maps_failed,
+        )

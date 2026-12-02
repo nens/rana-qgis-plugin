@@ -6,6 +6,7 @@ from rana_qgis_plugin.widgets.publication_info_dialog import PublicationGeneralW
 from rana_qgis_plugin.widgets.publication_info_models import (
     MapNode,
     PublicationGeneralInfo,
+    PublicationInfoModel,
 )
 
 
@@ -107,3 +108,20 @@ def test_maps_widget_shows_empty_states(qgis_application):
 
     widget.set_map_tree([MapNode("Missing", "layer", file_missing=True)])
     assert widget.tree.topLevelItem(0).text(1) == "File not found"
+
+
+def test_publication_info_dialog_populates_both_boxes(qgis_application):
+    from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+    from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDialog
+
+    dialog = PublicationInfoDialog({}, None, ApiErrorSignals(), None)
+    model = PublicationInfoModel(
+        {"name": "Publication", "description": "Details"},
+        {"maps": [{"name": "Map", "layers": []}]},
+        {},
+    )
+
+    dialog.populate(model)
+
+    assert dialog.general_widget.labels["name"].text() == "Publication"
+    assert dialog.maps_widget.tree.topLevelItem(0).text(0) == "Map"
