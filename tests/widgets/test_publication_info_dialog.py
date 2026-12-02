@@ -1,0 +1,37 @@
+from qgis.PyQt.QtGui import QPixmap
+
+from rana_qgis_plugin.widgets.info_models import FieldValue
+from rana_qgis_plugin.widgets.publication_info_dialog import PublicationGeneralWidget
+from rana_qgis_plugin.widgets.publication_info_models import PublicationGeneralInfo
+
+
+def make_info(**overrides) -> PublicationGeneralInfo:
+    fields = {
+        "name": FieldValue("My publication"),
+        "created": FieldValue("01-01-2026 10:00"),
+        "description": FieldValue("Text"),
+        "creator": FieldValue("Jane Doe"),
+        "avatar_user": None,
+        "updated": FieldValue("02-01-2026 11:00"),
+    }
+    fields.update(overrides)
+    return PublicationGeneralInfo(**fields)
+
+
+def test_general_widget_renders_basic_fields(qgis_application):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(make_info())
+    assert widget.labels["name"].text() == "My publication"
+    assert widget.labels["created"].text() == "01-01-2026 10:00"
+    assert widget.labels["creator"].text() == "Jane Doe"
+    assert widget.labels["updated"].text() == "02-01-2026 11:00"
+    assert widget.labels["name"].styleSheet() == ""
+
+
+def test_general_widget_set_avatar(qgis_application):
+    widget = PublicationGeneralWidget()
+    avatar = QPixmap(16, 16)
+    widget.set_avatar(avatar)
+    assert widget.labels["user_icon"].pixmap().size().width() == 16
+    widget.set_avatar(None)
+    assert widget.labels["user_icon"].pixmap().isNull()
