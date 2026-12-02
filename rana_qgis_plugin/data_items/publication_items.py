@@ -15,6 +15,7 @@ from rana_qgis_plugin.icons import dir_icon, publications_icon
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
+    get_latest_publication_version_number,
     get_project_publications,
     get_publication_version_details,
     get_publication_version_files,
@@ -96,6 +97,8 @@ def build_layer_items(
                     path,
                 )
             )
+        else:
+            continue
         children[-1].setSortKey(f"{index}:{name.lower()}")
     return children
 
@@ -182,14 +185,26 @@ class RanaPublicationsDataItem(QgsDataItem):
             self.error_signals.fetch_error_occurred.emit(str(error), True)
             return [QgsErrorItem(self, "Failed to load publications", self.path())]
 
-        children = [
-            RanaPublicationDataItem(
-                self, self.loader, self.project, publication, self.error_signals
+        children = []
+        for publication in sorted(publications, key=lambda item: item["name"].lower()):
+            try:
+                latest_version = get_latest_publication_version_number(
+                    publication["id"]
+                )
+            except (NetworkUnavailableError, RanaFetchError):
+                # Unknown: equal() keeps the existing tree rather than wiping
+                # it over a transient error.
+                latest_version = None
+            children.append(
+                RanaPublicationDataItem(
+                    self,
+                    self.loader,
+                    self.project,
+                    publication,
+                    self.error_signals,
+                    latest_version=latest_version,
+                )
             )
-            for publication in sorted(
-                publications, key=lambda item: item["name"].lower()
-            )
-        ]
         return children
 
     def actions(self, parent) -> list:
@@ -224,12 +239,15 @@ class RanaPublicationDataItem(QgsDataItem):
         project: dict,
         publication: dict,
         error_signals: ApiErrorSignals,
+        latest_version: int | None = None,
     ):
         self.loader = loader
         self.project = project
         self.publication = publication
         self.error_signals = error_signals
         self.built_version: int | None = None
+        # Newest version known when this item was created (None = unknown).
+        self.latest_version = latest_version
         super().__init__(
             Qgis.BrowserItemType.Collection,
             parent,
@@ -249,41 +267,42 @@ class RanaPublicationDataItem(QgsDataItem):
     def equal(self, other: QgsDataItem | None) -> bool:
         """Keep a publication unless its built content is stale.
 
-        QGIS calls ``new_child.equal(kept_child)``: ``self`` is the freshly
-        fetched item that will be discarded, ``other`` is the existing item in
-        the tree. Staleness is checked against ``other``'s built tree, and any
-        name-only change is applied to ``other`` (the kept item) using the fresh
-        ``self.publication`` data. Mutating only ``other`` means a call in the
-        reverse direction can at most update a discarded item, never revert a
-        rename on the kept one.
+        QGIS calls ``equal()`` in both directions during a refresh: first
+        ``fresh.equal(existing)`` to decide which existing children to remove,
+        then ``existing.equal(fresh)`` to decide which fresh children to add.
+        The staleness check is therefore symmetric: only an already built item
+        can be stale, and it is compared against the other item's
+        ``latest_version``. No network calls happen here (``equal()`` runs on
+        the GUI thread); ``latest_version`` is fetched in
+        ``RanaPublicationsDataItem.createChildren()``.
+
+        A name-only change is applied to ``other``. In the removal pass that is
+        the kept item; in the add pass it is a fresh item that is discarded
+        anyway.
         """
         if not isinstance(other, RanaPublicationDataItem):
             return False
         if not super().equal(other):
             return False
-        unchanged = other.built_tree_unchanged()
-        if unchanged:
-            if other.publication.get("name") != self.publication.get("name"):
-                other.setName(self.publication["name"])
-            other.publication = self.publication
-        return unchanged
+        if self.is_stale_against(other) or other.is_stale_against(self):
+            return False
+        if other.publication.get("name") != self.publication.get("name"):
+            other.setName(self.publication["name"])
+        other.publication = self.publication
+        return True
 
-    def built_tree_unchanged(self) -> bool:
-        """Return whether this item's built tree still matches the latest version."""
+    def is_stale_against(self, fresh: RanaPublicationDataItem) -> bool:
+        """Return whether this built item is out of date versus ``fresh``."""
         if self.state() != Qgis.BrowserItemState.Populated:
-            return True
+            return False
         if self.built_version is None:
             # The last build failed (including "no published version"); retry
             # rather than keep a stale error item.
-            return False
-        try:
-            latest_version = get_publication_version_details(
-                self.publication["id"], latest=True
-            )
-        except (NetworkUnavailableError, RanaFetchError):
-            # Fail safe: don't wipe a working tree over a transient fetch error.
             return True
-        return latest_version["version"] == self.built_version
+        if fresh.latest_version is None:
+            # Unknown: don't wipe a working tree over a transient fetch error.
+            return False
+        return fresh.latest_version != self.built_version
 
     def createChildren(self) -> list:
         """Fetch the latest version and build its map subtrees."""

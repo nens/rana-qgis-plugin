@@ -74,15 +74,18 @@ Container under the project, sibling of Files (Files sorts first). `Fertile`,
 3. Builds the **entire** subtree eagerly: one folder item per map, recursively folder
    and layer items from `layers[]` in API order.
 
-`equal()` keeps a publication if, for an already populated item, the latest
-published version still matches the version used to build it (checked via a
-fresh `get_publication_version_details(..., latest=True)` call; unpopulated
-items have nothing built to go stale, so they're always kept). A name-only
-change updates the item's displayed name in place instead of forcing a rebuild.
-A publication whose content actually changed on the web is replaced as a whole
-on refresh. If the last build failed (including "no published version"), the
-item is always replaced to retry. If the version check itself fails
-(network/API error), the existing item is kept rather than wiped over a
+`equal()` keeps a publication if, for an already populated item, the newest
+version number (`latest_version`, fetched cheaply by the publications root in
+its background `createChildren()` via `get_latest_publication_version_number`,
+i.e. the versions list with `limit=1`, `order_by=-version`) still matches the
+version used to build it. `equal()` does no I/O (it runs on the GUI thread) and
+is symmetric, because QGIS calls it in both directions during a refresh.
+Unpopulated items have nothing built to go stale, so they're always kept. A
+name-only change updates the displayed name in place instead of forcing a
+rebuild. A publication whose content actually changed on the web is replaced as
+a whole on refresh. If the last build failed (including "no published
+version"), the item is always replaced to retry. If `latest_version` is unknown
+(the cheap fetch failed), the existing item is kept rather than wiped over a
 transient error. Its Refresh action does `depopulate()` + `refresh()` (full
 rebuild).
 
@@ -165,7 +168,7 @@ Same pattern as `RanaFileFolderDataItem.createChildren`:
 - Focus-regain (no new code): root refresh cascades to the publications root, which
   re-fetches the list. Publications that are populated and whose latest version no
   longer matches their built version are replaced and collapse (one extra version
-  check per populated publication); a build that previously failed (including "no
+  check per publication, made in the background); a build that previously failed (including "no
   published version") is also always replaced, to retry. A name-only change
   updates the displayed name in place without a rebuild. Unpopulated or otherwise
   unchanged ones are untouched.
@@ -208,9 +211,9 @@ Manual UI paths:
 - `published_version` vs latest: always latest for now; selection may come later.
 - Resolved: there is no reliable "changed" field on the publication list item.
   `published_version` and `updated_at` both have spec-level caveats (see the
-  amendment below). `equal()` instead re-fetches the latest version and compares
-  it to the version the existing tree was built from, but only when the existing
-  item is already populated.
+  amendment below). `equal()` instead compares the newest version number (fetched in the
+  root's background `createChildren()`) to the version the existing tree was
+  built from, but only when the existing item is already populated.
 - Possible later: a "changed on Rana" marker instead of replacing (needs an icon).
 - Opening (follow-up): version files already include `descriptor.layers`, which may
   allow validating `layer_in_file` without extra descriptor calls.

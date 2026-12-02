@@ -110,11 +110,13 @@ nested folders and layers in API order. Failures are reported as follows:
 - other fetch failures: a `QgsErrorItem` plus `fetch_error_occurred`;
 - no connection: a `QgsErrorItem` plus `connection_lost`.
 
-Refresh of a populated publication is handled by `equal()`. It fetches the latest
-version again and compares it with the version used for the current tree. A changed
+Refresh of a populated publication is handled by `equal()`. The publications root
+fetches each publication's newest version number in the background (versions list,
+`limit=1`), and `equal()` compares it with the version used for the current tree
+without any network call. A changed
 publication is replaced and collapses. A build that previously failed is always
 replaced. A name-only change updates the displayed name in place. If the version
-check itself fails, the existing item is kept. Unpopulated publications are always
+number could not be fetched, the existing item is kept. Unpopulated publications are always
 kept. The Refresh action on a publication depopulates it and rebuilds it fully.
 
 ### Maps, folders and publication layers

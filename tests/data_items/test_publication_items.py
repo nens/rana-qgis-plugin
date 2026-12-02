@@ -161,13 +161,14 @@ def test_folder_open_all_action_triggers_bar_info(qgis_application):
     assert "Open all" in loader.communication.bar_info.call_args.args[0]
 
 
-def make_publication_item(error_signals=None, publication=None):
+def make_publication_item(error_signals=None, publication=None, latest_version=None):
     return RanaPublicationDataItem(
         make_parent(),
         MagicMock(),
         {"id": "project-id", "slug": "project"},
         publication or {"id": "publication-id", "name": "Publication"},
         error_signals or ApiErrorSignals(),
+        latest_version=latest_version,
     )
 
 
@@ -306,42 +307,49 @@ def test_equal_renames_kept_unpopulated_item(qgis_application):
 def test_equal_keeps_populated_item_when_version_matches(qgis_application):
     kept = make_populated_publication_item(built_version=3)
 
-    with patch(
-        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
-        return_value={"version": 3},
-    ) as details:
-        assert make_publication_item().equal(kept) is True
+    assert make_publication_item(latest_version=3).equal(kept) is True
 
-    details.assert_called_once_with("publication-id", latest=True)
+
+def test_equal_does_no_network_calls(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details"
+        ) as details,
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number"
+        ) as latest,
+    ):
+        make_publication_item(latest_version=4).equal(kept)
+
+    details.assert_not_called()
+    latest.assert_not_called()
 
 
 def test_equal_renames_kept_populated_item_when_version_matches(qgis_application):
     kept = make_populated_publication_item(built_version=3)
     fresh = renamed_publication()
-    new = make_publication_item(publication=fresh)
+    new = make_publication_item(publication=fresh, latest_version=3)
 
-    with patch(
-        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
-        return_value={"version": 3},
-    ):
-        assert new.equal(kept) is True
-
+    assert new.equal(kept) is True
     assert kept.name() == "Renamed"
     assert kept.publication is fresh
 
 
 def test_equal_rejects_populated_item_when_version_differs(qgis_application):
     kept = make_populated_publication_item(built_version=3)
-    fresh = renamed_publication()
-    new = make_publication_item(publication=fresh)
+    new = make_publication_item(publication=renamed_publication(), latest_version=4)
 
-    with patch(
-        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
-        return_value={"version": 4},
-    ):
-        assert new.equal(kept) is False
-
+    assert new.equal(kept) is False
     assert kept.name() == "Publication"
+
+
+def test_equal_is_symmetric_when_version_differs(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+    new = make_publication_item(latest_version=4)
+
+    assert kept.equal(new) is False
 
 
 def test_equal_rejects_populated_item_after_failed_build(qgis_application):
@@ -356,25 +364,48 @@ def test_equal_rejects_populated_item_after_failed_build(qgis_application):
         kept.setState(Qgis.BrowserItemState.Populated)
     assert kept.built_version is None
 
-    with patch(
-        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
-        return_value={"version": 1},
-    ):
-        assert make_publication_item().equal(kept) is False
+    assert make_publication_item(latest_version=1).equal(kept) is False
 
 
-def test_equal_keeps_populated_item_when_version_check_fails(qgis_application):
+def test_equal_keeps_populated_item_when_latest_version_unknown(qgis_application):
     kept = make_populated_publication_item(built_version=3)
 
-    for error in (
-        NetworkUnavailableError(),
-        RanaFetchError("Failed", "url", {}, status_code=500),
+    assert make_publication_item(latest_version=None).equal(kept) is True
+
+
+def test_publications_children_carry_latest_version(qgis_application):
+    publications = {"items": [{"id": "1", "name": "A"}, {"id": "2", "name": "B"}]}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+            return_value=publications,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number",
+            side_effect=lambda publication_id: {"1": 5, "2": None}[publication_id],
+        ),
     ):
-        with patch(
-            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
-            side_effect=error,
-        ):
-            assert make_publication_item().equal(kept) is True
+        children = make_publications_item().createChildren()
+
+    assert [child.latest_version for child in children] == [5, None]
+
+
+def test_publications_children_survive_latest_version_failure(qgis_application):
+    publications = {"items": [{"id": "1", "name": "A"}, {"id": "2", "name": "B"}]}
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+            return_value=publications,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number",
+            side_effect=[NetworkUnavailableError(), error],
+        ),
+    ):
+        children = make_publications_item().createChildren()
+
+    assert [child.latest_version for child in children] == [None, None]
 
 
 def test_open_in_rana_action_opens_web_url(qgis_application):
@@ -447,9 +478,15 @@ def test_publications_children_are_sorted_by_name(qgis_application):
             {"id": "1", "name": "Alpha"},
         ]
     }
-    with patch(
-        "rana_qgis_plugin.data_items.publication_items.get_project_publications",
-        return_value=publications,
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+            return_value=publications,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number",
+            return_value=1,
+        ),
     ):
         children = make_publications_item().createChildren()
 

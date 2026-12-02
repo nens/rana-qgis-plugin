@@ -108,3 +108,17 @@ successful `createChildren()`):
 
 This adds one network call per populated publication on each root refresh, in
 exchange for correctly detecting whether the built content is actually stale.
+
+## Amendment, 2026-12-02
+
+`equal()` runs on the GUI thread, so the per-publication
+`get_publication_version_details` call it made could freeze the Browser on slow
+networks. The version check moved to `RanaPublicationsDataItem.createChildren()`
+(worker thread), which fetches only the newest version number per publication
+(`GET .../publications/{id}/versions?limit=1&order_by=-version`, summary items
+without maps/layers) and passes it to the new item as `latest_version`.
+`equal()` is now a pure, symmetric comparison of `built_version` with the other
+item's `latest_version` (QGIS calls it as both `fresh.equal(existing)` and
+`existing.equal(fresh)`). An unknown `latest_version` (failed fetch) keeps the
+existing item. Cost: one small request per publication on each root refresh,
+including unexpanded ones, off the GUI thread.
