@@ -90,3 +90,28 @@ def test_map_tree_contains_nested_maps_folders_and_layer_types():
     result = tree[0].children[1].children[0]
     assert result.name == "Results"
     assert result.data_type == "raster"
+
+
+def test_map_tree_marks_layer_with_missing_file():
+    version = {
+        "maps": [
+            {
+                "name": "Overview",
+                "layers": [
+                    {"name": "Missing", "type": "layer", "file_path": "unknown"}
+                ],
+            }
+        ]
+    }
+
+    layer = PublicationInfoModel(PUBLICATION, version, {}).get_map_tree()[0].children[0]
+
+    assert layer.file_missing is True
+    assert layer.data_type is None
+
+
+def test_map_tree_is_empty_without_version_or_when_maps_failed():
+    assert PublicationInfoModel(PUBLICATION, None, {}).get_map_tree() == []
+    assert (
+        PublicationInfoModel(PUBLICATION, {"maps": []}, {}, True).get_map_tree() == []
+    )
