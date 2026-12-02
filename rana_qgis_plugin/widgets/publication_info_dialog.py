@@ -3,13 +3,24 @@
 import re
 
 import mistune
+from qgis.core import QgsApplication
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QPixmap
-from qgis.PyQt.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from qgis.PyQt.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from rana_qgis_plugin.widgets.info_dialog import update_label
 from rana_qgis_plugin.widgets.info_models import FieldValue
-from rana_qgis_plugin.widgets.publication_info_models import PublicationGeneralInfo
+from rana_qgis_plugin.widgets.publication_info_models import (
+    MapNode,
+    PublicationGeneralInfo,
+)
 
 
 class PublicationGeneralWidget(QWidget):
@@ -86,3 +97,59 @@ class PublicationGeneralWidget(QWidget):
         """Set the creator avatar without fetching it synchronously."""
         pixmap = avatar if avatar is not None else QPixmap()
         self.labels["user_icon"].setPixmap(pixmap)
+
+
+class PublicationMapsWidget(QWidget):
+    """Render the maps, folders, and layers in a publication version."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.status_label = QLabel()
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(2)
+        self.tree.setHeaderLabels(["Name", "Type"])
+        self.tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
+        self.tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.tree)
+
+    def set_map_tree(
+        self,
+        nodes: list[MapNode],
+        version_available: bool = True,
+        maps_failed: bool = False,
+    ) -> None:
+        """Display a map tree or its applicable empty state."""
+        self.tree.clear()
+        self.status_label.clear()
+        if not version_available:
+            self.status_label.setText("No published version")
+            return
+        if maps_failed:
+            self.status_label.setText("Maps could not be loaded")
+            return
+        for node in nodes:
+            self._add_node(None, node)
+        self.tree.expandAll()
+
+    def _add_node(self, parent: QTreeWidgetItem | None, node: MapNode) -> None:
+        item = QTreeWidgetItem(parent or self.tree)
+        item.setText(0, node.name)
+        item.setText(1, node.data_type or self._display_type(node))
+        if node.kind == "map":
+            font = item.font(0)
+            font.setBold(True)
+            item.setFont(0, font)
+        elif node.kind == "folder":
+            item.setIcon(0, QgsApplication.getThemeIcon("mIconFolder.svg"))
+        else:
+            item.setIcon(0, QgsApplication.getThemeIcon("mIconTableLayer.svg"))
+        if node.file_missing:
+            item.setText(1, "File not found")
+        for child in node.children or []:
+            self._add_node(item, child)
+
+    @staticmethod
+    def _display_type(node: MapNode) -> str:
+        return {"map": "Map", "folder": "Folder", "layer": "Layer"}[node.kind]

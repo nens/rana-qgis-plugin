@@ -3,7 +3,10 @@ from qgis.PyQt.QtGui import QPixmap
 
 from rana_qgis_plugin.widgets.info_models import FieldValue
 from rana_qgis_plugin.widgets.publication_info_dialog import PublicationGeneralWidget
-from rana_qgis_plugin.widgets.publication_info_models import PublicationGeneralInfo
+from rana_qgis_plugin.widgets.publication_info_models import (
+    MapNode,
+    PublicationGeneralInfo,
+)
 
 
 def make_info(**overrides) -> PublicationGeneralInfo:
@@ -62,3 +65,45 @@ def test_general_widget_set_avatar(qgis_application):
     assert widget.labels["user_icon"].pixmap().size().width() == 16
     widget.set_avatar(None)
     assert widget.labels["user_icon"].pixmap().isNull()
+
+
+def test_maps_widget_renders_tree_and_expands_all_nodes(qgis_application):
+    from rana_qgis_plugin.widgets.publication_info_dialog import PublicationMapsWidget
+
+    widget = PublicationMapsWidget()
+    widget.set_map_tree(
+        [
+            MapNode(
+                "Overview",
+                "map",
+                children=[
+                    MapNode(
+                        "Sources",
+                        "folder",
+                        children=[MapNode("Roads", "layer", "vector")],
+                    )
+                ],
+            )
+        ]
+    )
+
+    assert [widget.tree.headerItem().text(i) for i in range(2)] == ["Name", "Type"]
+    root = widget.tree.topLevelItem(0)
+    assert root.text(0) == "Overview"
+    assert root.text(1) == "Map"
+    assert root.font(0).bold()
+    assert root.isExpanded()
+    assert root.child(0).child(0).text(1) == "vector"
+
+
+def test_maps_widget_shows_empty_states(qgis_application):
+    from rana_qgis_plugin.widgets.publication_info_dialog import PublicationMapsWidget
+
+    widget = PublicationMapsWidget()
+    widget.set_map_tree([], version_available=False)
+    assert widget.status_label.text() == "No published version"
+    widget.set_map_tree([], maps_failed=True)
+    assert widget.status_label.text() == "Maps could not be loaded"
+
+    widget.set_map_tree([MapNode("Missing", "layer", file_missing=True)])
+    assert widget.tree.topLevelItem(0).text(1) == "File not found"
