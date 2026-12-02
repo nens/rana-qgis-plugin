@@ -8,6 +8,7 @@ superseded_by: null
 impacts:
   - rana_qgis_plugin/widgets/publication_info_dialog.py
   - rana_qgis_plugin/widgets/publication_info_models.py
+  - rana_qgis_plugin/widgets/info_models.py
 tags: [publications, dialogs, api]
 participants: [engineer, implementation-agent]
 ---
@@ -28,8 +29,8 @@ participants: [engineer, implementation-agent]
   auto-linked URLs), creator avatar + name + `updated_at`. Own `PublicationGeneralWidget`.
 - **Maps box**: read-only tree, Name + Type columns only; maps bold, folders folder icon,
   layers type icon; all expanded.
-- **Model**: `PublicationInfoModel` in the style of `FileInfoModel`, reusing `FieldValue`,
-  `parse_timestamp`, `username`. Map tree built separately from the Browser's
+- **Model**: `PublicationInfoModel` in the style of `FileInfoModel`, reusing the shared
+  `widgets/info_models.py` (`FieldValue`, `parse_timestamp`, `parse_username`). Map tree built separately from the Browser's
   `build_layer_items` to avoid coupling dialog and data items.
 - **Code reuse from legacy**: copy (not import) the description rendering and the
   sectioned general layout; legacy may be left as is.

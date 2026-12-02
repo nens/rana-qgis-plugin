@@ -26,14 +26,13 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.generic import get_file_icon_name, get_threedi_api
 from rana_qgis_plugin.widgets.file_info_models import (
-    FieldValue,
     GeneralInfo,
-    InfoSection,
     RelatedFile,
     SchematisationFileInfoModel,
     get_file_info_model_class,
 )
-from rana_qgis_plugin.widgets.info_dialog import InfoDialog
+from rana_qgis_plugin.widgets.info_dialog import InfoDialog, make_item, update_label
+from rana_qgis_plugin.widgets.info_models import FieldValue, InfoSection
 from rana_qgis_plugin.widgets.utils_icons import get_icon_from_theme_as_pixmap
 
 if TYPE_CHECKING:
@@ -257,15 +256,3 @@ class SchematisationFileInfoDialog(FileInfoDialog):
             schematisation_data=schematisation,
             threedi_model_data=threedi_model,
         )
-
-
-def update_label(label: QLabel, field: FieldValue):
-    """Update a label from a safe model field."""
-    label.setText("N/A" if field.value is None else str(field.value))
-    label.setStyleSheet("color: red;" if field.error else "")
-    label.setToolTip(field.error_msg if field.error else "")
-
-
-def make_item(field: FieldValue) -> QStandardItem:
-    """Create a table item from a safe model field."""
-    return QStandardItem("N/A" if field.value is None else str(field.value))

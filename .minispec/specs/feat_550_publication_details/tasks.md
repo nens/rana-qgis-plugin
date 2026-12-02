@@ -3,7 +3,7 @@ feature: feat_550_publication_details
 status: planned
 created: 2026-12-02
 chunk_size: adaptive
-total_tasks: 10
+total_tasks: 11
 estimated_lines: 600
 ---
 
@@ -28,11 +28,20 @@ publication widgets, publication dialog and wiring of the "Publication info" con
 
 ### Model
 
+#### Task 1b: Extract shared `info_models` (behaviour-neutral)
+- **Model:** Haiku 5.5
+- **Estimate:** ~60 lines moved
+- **Files:** `rana_qgis_plugin/widgets/info_models.py` (new), `rana_qgis_plugin/widgets/info_dialog.py` (`update_label`, `make_item` moved in), `rana_qgis_plugin/widgets/file_info_models.py`, `rana_qgis_plugin/widgets/file_info_dialog.py`, `rana_qgis_plugin/widgets/publication_info_models.py`, `tests/widgets/test_info_models.py` (new), `tests/widgets/test_file_info_models.py`
+- **Description:** Move `FieldValue`, `parse_timestamp`, `parse_username` (renamed from `FileInfoModel.username`), `InfoRow`, `InfoSection` into `info_models.py`; move `update_label`, `make_item` into `info_dialog.py`. `file_info_models.py` and `publication_info_models.py` import from `info_models.py`; no re-exports.
+- **Depends on:** Task 1, Task 2
+- **Acceptance:** Behaviour unchanged; file and publication models import the shared names.
+- **Evidence:** Existing tests pass (moved tests now in `test_info_models.py`).
+
 #### Task 2: Publication general info [P]
 - **Model:** Haiku 5.5
 - **Estimate:** ~50 lines incl. tests
 - **Files:** `rana_qgis_plugin/widgets/publication_info_models.py` (new), `tests/widgets/test_publication_info_models.py` (new)
-- **Description:** `PublicationInfoModel` and `PublicationGeneralInfo`; `get_general_info()` using `FieldValue` (missing description/creator -> N/A).
+- **Description:** `PublicationInfoModel` and `PublicationGeneralInfo`; `get_general_info()` using `FieldValue`, `parse_timestamp`, `parse_username` from `widgets/info_models.py` (missing description/creator -> N/A).
 - **Depends on:** None
 - **Acceptance:** Complete and missing-field cases return expected values.
 - **Evidence:** New unit tests pass.
@@ -124,6 +133,7 @@ publication widgets, publication dialog and wiring of the "Publication info" con
 
 ## Progress
 - [x] Task 1: Extract generic InfoDialog
+- [x] Task 1b: Extract shared info_models
 - [ ] Task 2: Publication general info
 - [ ] Task 3: Publication map tree
 - [ ] Task 4: Map tree edge cases

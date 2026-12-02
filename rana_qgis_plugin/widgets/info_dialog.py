@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING
 
 from qgis.PyQt.QtCore import QTimer
-from qgis.PyQt.QtGui import QShowEvent
+from qgis.PyQt.QtGui import QShowEvent, QStandardItem
 from qgis.PyQt.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -15,6 +15,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.widgets.info_models import FieldValue
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
@@ -126,3 +127,15 @@ class InfoDialog(QDialog):
         """Resize to content after the first layout pass completes."""
         super().showEvent(event)
         QTimer.singleShot(0, self._fit_to_content)
+
+
+def update_label(label: QLabel, field: FieldValue):
+    """Update a label from a safe model field."""
+    label.setText("N/A" if field.value is None else str(field.value))
+    label.setStyleSheet("color: red;" if field.error else "")
+    label.setToolTip(field.error_msg if field.error else "")
+
+
+def make_item(field: FieldValue) -> QStandardItem:
+    """Create a table item from a safe model field."""
+    return QStandardItem("N/A" if field.value is None else str(field.value))

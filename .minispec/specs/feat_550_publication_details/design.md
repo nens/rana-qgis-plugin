@@ -26,7 +26,12 @@ button. Shares its shell with `FileInfoDialog` via a new generic `InfoDialog`.
 
 1. `widgets/info_dialog.py` – `InfoDialog(QDialog)`: scroll area + container, Refresh
    button, error label, `show_error`, `_fit_to_content`, `showEvent`, `refresh()`
-   skeleton; abstract `setup_boxes()`, `fetch()`, `populate(model)`.
+   skeleton; abstract `setup_boxes()`, `fetch()`, `populate(model)`. Also holds
+   the `FieldValue` renderers `update_label` and `make_item` (reused by the
+   publication widgets).
+1a. `widgets/info_models.py` – shared display primitives: `FieldValue`,
+   `parse_timestamp`, `parse_username`, `InfoRow`, `InfoSection`. Imported by both
+   `file_info_models.py` and `publication_info_models.py`; imports nothing from them.
 2. `widgets/file_info_dialog.py` – `FileInfoDialog`/`SchematisationFileInfoDialog`
    subclass it, behaviour unchanged.
 3. `widgets/publication_info_dialog.py` – `PublicationInfoDialog`,
@@ -41,7 +46,9 @@ button. Shares its shell with `FileInfoDialog` via a new generic `InfoDialog`.
 `PublicationInfoModel(publication, version | None, files_by_id, maps_failed=False)` ->
 `get_general_info()` (name, created, description, creator, avatar_user, updated) and
 `get_map_tree()` -> `list[MapNode(name, kind: map|folder|layer, data_type, children, file_missing)]`.
-Fields use `FieldValue` so missing data renders as red N/A.
+Fields use `FieldValue` (from `widgets/info_models.py`) so missing data renders as
+red N/A. The model follows the same pattern as `FileInfoModel`, but does not
+subclass or import from it; the shared primitives live in `info_models.py`.
 
 ## InfoDialog skeleton
 
