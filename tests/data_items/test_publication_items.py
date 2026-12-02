@@ -465,15 +465,20 @@ def test_open_in_rana_action_opens_web_url(qgis_application):
     )
 
 
-def test_publication_info_action_triggers_bar_info(qgis_application):
-    loader = MagicMock()
+def test_publication_info_action_opens_publication_info_dialog(qgis_application):
+    parent = make_parent()
     item = make_publication_item()
-    item.loader = loader
-    actions = {a.text(): a for a in item.actions(None)}
+    actions = {a.text(): a for a in item.actions(parent)}
 
-    actions[RanaAction.PUBLICATION_INFO.value].trigger()
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.PublicationInfoDialog"
+    ) as dialog_class:
+        actions[RanaAction.PUBLICATION_INFO.value].trigger()
 
-    loader.communication.bar_info.assert_called_once()
+    dialog_class.assert_called_once_with(
+        item.publication, item.project, item.error_signals, item.loader, parent
+    )
+    dialog_class.return_value.exec.assert_called_once()
 
 
 def open_action(item):

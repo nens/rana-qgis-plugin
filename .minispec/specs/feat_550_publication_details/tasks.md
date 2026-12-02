@@ -142,4 +142,4 @@ publication widgets, publication dialog and wiring of the "Publication info" con
 - [x] Task 7: Maps widget
 - [x] Task 8: Dialog skeleton
 - [x] Task 9: Fetch and error handling
-- [ ] Task 10: Wire PUBLICATION_INFO
+- [x] Task 10: Wire PUBLICATION_INFO
