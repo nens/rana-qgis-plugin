@@ -503,6 +503,7 @@ def test_open_action_populates_in_background_then_opens_once(qgis_application):
         ) as open_items,
     ):
         open_action(item).trigger()
+        open_action(item).trigger()
 
         populate.assert_called_once_with()
         open_items.assert_not_called()
@@ -515,6 +516,7 @@ def test_open_action_populates_in_background_then_opens_once(qgis_application):
         item.setState(Qgis.BrowserItemState.Populated)
 
     open_items.assert_called_once_with(item.loader, [item])
+    assert item.open_pending is False
 
 
 def test_refresh_action_depopulates_then_refreshes(qgis_application):

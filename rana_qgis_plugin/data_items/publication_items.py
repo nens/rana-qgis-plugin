@@ -281,6 +281,7 @@ class RanaPublicationDataItem(QgsDataItem):
         self.publication = publication
         self.error_signals = error_signals
         self.built_version: int | None = None
+        self.open_pending = False
         # Newest version known when this item was created (None = unknown).
         self.latest_version = latest_version
         super().__init__(
@@ -418,13 +419,17 @@ class RanaPublicationDataItem(QgsDataItem):
         if self.state() == Qgis.BrowserItemState.Populated:
             open_publication_items(self.loader, [self])
             return
+        if self.open_pending:
+            return
 
         def open_when_populated(item: QgsDataItem, old_state) -> None:
             if self.state() != Qgis.BrowserItemState.Populated:
                 return
             self.stateChanged.disconnect(open_when_populated)
+            self.open_pending = False
             open_publication_items(self.loader, [self])
 
+        self.open_pending = True
         self.stateChanged.connect(open_when_populated)
         self.populate()
 
