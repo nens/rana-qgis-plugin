@@ -1,9 +1,14 @@
 """Widgets for viewing Rana publication information."""
 
-from qgis.PyQt.QtGui import QPixmap
+import re
+
+import mistune
+from qgis.PyQt.QtCore import Qt, QUrl
+from qgis.PyQt.QtGui import QDesktopServices, QPixmap
 from qgis.PyQt.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from rana_qgis_plugin.widgets.info_dialog import update_label
+from rana_qgis_plugin.widgets.info_models import FieldValue
 from rana_qgis_plugin.widgets.publication_info_models import PublicationGeneralInfo
 
 
@@ -29,6 +34,17 @@ class PublicationGeneralWidget(QWidget):
         created_row.addStretch()
         self.layout().addLayout(created_row)
 
+        self.labels["description"] = QLabel()
+        self.labels["description"].setWordWrap(True)
+        self.labels["description"].setTextFormat(Qt.TextFormat.RichText)
+        self.labels["description"].setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
+        self.labels["description"].linkActivated.connect(
+            lambda url: QDesktopServices.openUrl(QUrl(url))
+        )
+        self.layout().addWidget(self.labels["description"])
+
         creator_row = QHBoxLayout()
         self.labels["user_icon"] = QLabel()
         creator_row.addWidget(self.labels["user_icon"])
@@ -48,6 +64,21 @@ class PublicationGeneralWidget(QWidget):
         """Update the labels from General data."""
         update_label(self.labels["name"], info.name)
         update_label(self.labels["created"], info.created)
+        description = info.description
+        if not description.value:
+            description = FieldValue(
+                None,
+                True,
+                description.error_msg or "Missing description",
+            )
+        update_label(self.labels["description"], description)
+        if description.value is not None:
+            description_with_links = re.sub(
+                r'(?<!\()(?P<url>https?://[^\s<>()"]+)',
+                lambda match: f"[{match.group('url')}]({match.group('url')})",
+                str(description.value),
+            )
+            self.labels["description"].setText(mistune.html(description_with_links))
         update_label(self.labels["creator"], info.creator)
         update_label(self.labels["updated"], info.updated)
 

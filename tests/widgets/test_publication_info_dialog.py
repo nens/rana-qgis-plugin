@@ -1,3 +1,4 @@
+from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QPixmap
 
 from rana_qgis_plugin.widgets.info_models import FieldValue
@@ -26,6 +27,32 @@ def test_general_widget_renders_basic_fields(qgis_application):
     assert widget.labels["creator"].text() == "Jane Doe"
     assert widget.labels["updated"].text() == "02-01-2026 11:00"
     assert widget.labels["name"].styleSheet() == ""
+
+
+def test_general_widget_configures_description_as_interactive_rich_text(
+    qgis_application,
+):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(make_info(description=FieldValue("Description")))
+
+    description = widget.labels["description"]
+    assert description.text() == "<p>Description</p>\n"
+    assert description.textFormat() == Qt.TextFormat.RichText
+    assert description.wordWrap()
+    assert (
+        description.textInteractionFlags()
+        == Qt.TextInteractionFlag.TextBrowserInteraction
+    )
+
+
+def test_general_widget_links_bare_urls_in_description(qgis_application):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(
+        make_info(description=FieldValue("See https://example.com"))
+    )
+
+    html = widget.labels["description"].text()
+    assert 'href="https://example.com"' in html
 
 
 def test_general_widget_set_avatar(qgis_application):
