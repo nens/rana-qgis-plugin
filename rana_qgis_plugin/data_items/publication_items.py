@@ -1,0 +1,448 @@
+"""Rana publication data items for the QGIS Browser."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, cast
+
+from qgis.core import Qgis, QgsDataItem, QgsErrorItem
+from qgis.PyQt.QtCore import QUrl
+from qgis.PyQt.QtGui import QDesktopServices, QIcon
+from qgis.PyQt.QtWidgets import QAction
+
+from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
+from rana_qgis_plugin.icons import dir_icon, publications_icon
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils.api import (
+    RanaFetchError,
+    get_latest_publication_version_number,
+    get_project_publications,
+    get_publication_version_details,
+    get_publication_version_files,
+)
+from rana_qgis_plugin.utils.generic import get_file_icon_name
+from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
+
+if TYPE_CHECKING:
+    from rana_qgis_plugin.loader import Loader
+
+
+def notify_not_available(loader, action: RanaAction) -> None:
+    """Show an info message that a publication action is not available yet."""
+    loader.communication.bar_info(f"{action.value} is not available yet")
+
+
+def collect_publication_layers(
+    items: Sequence[QgsDataItem],
+) -> list[RanaPublicationLayerDataItem]:
+    """Expand maps and folders into their layer items.
+
+    Layers whose file is missing are skipped. Each layer appears once, in
+    selection/tree order, even if it is selected both directly and through a
+    selected ancestor.
+    """
+    layers: list[RanaPublicationLayerDataItem] = []
+    seen: set[int] = set()
+
+    def visit(item: QgsDataItem) -> None:
+        if isinstance(item, RanaPublicationLayerDataItem):
+            if item.file is not None and id(item) not in seen:
+                seen.add(id(item))
+                layers.append(item)
+            return
+        for child in item.children():
+            visit(child)
+
+    for item in items:
+        visit(item)
+    return layers
+
+
+def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
+    """Open the layers under the given publication items.
+
+    Placeholder until the loader can open publication layers: the layers are
+    resolved, but opening shows the not-available message.
+    """
+    collect_publication_layers(items)
+    notify_not_available(loader, RanaAction.OPEN_IN_QGIS)
+
+
+class RanaPublicationLayerDataItem(QgsDataItem):
+    """Leaf item for a layer in a publication map or folder."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        layer: dict,
+        file: dict | None,
+        path: str,
+    ):
+        self.loader = loader
+        self.layer = layer
+        self.file = file
+        super().__init__(
+            Qgis.BrowserItemType.Custom, parent, layer["name"], path, "Rana"
+        )
+        self.setState(Qgis.BrowserItemState.Populated)
+        if file is None:
+            self.setIconName("mIconWarning.svg")
+            self.setToolTip("File not found")
+        else:
+            self.setIconName(get_file_icon_name(file["data_type"]))
+
+    def handleDoubleClick(self) -> bool:
+        """Open this layer in QGIS (placeholder until opening is wired)."""
+        if self.file is None:
+            return False
+        open_publication_items(self.loader, [self])
+        return True
+
+    def actions(self, parent) -> list:
+        """Return the Open action, only when the layer's file exists."""
+        if self.file is None:
+            return []
+        action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
+        action.triggered.connect(lambda: self.handleDoubleClick())
+        return [action]
+
+
+def build_layer_items(
+    parent: QgsDataItem, loader: Loader, layers: list[dict], files_by_id: dict
+) -> list[QgsDataItem]:
+    """Build publication folder and layer children in API order."""
+    children: list[QgsDataItem] = []
+    for index, layer in enumerate(layers):
+        name = layer["name"]
+        path = f"{parent.path()}/{index}:{QgsDataItem.pathComponent(name)}"
+        if layer["type"] == "folder":
+            folder = RanaPublicationFolderDataItem(parent, loader, name, path, [])
+            for child in build_layer_items(
+                folder, loader, layer["layers"], files_by_id
+            ):
+                folder.addChildItem(child)
+            children.append(folder)
+        elif layer["type"] == "layer":
+            children.append(
+                RanaPublicationLayerDataItem(
+                    parent,
+                    loader,
+                    layer,
+                    files_by_id.get(layer["file_path"]),
+                    path,
+                )
+            )
+        else:
+            continue
+        children[-1].setSortKey(f"{index}:{name.lower()}")
+    return children
+
+
+class RanaPublicationFolderDataItem(QgsDataItem):
+    """Populated publication map or folder containing layer items."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        display_name: str,
+        path: str,
+        children: list[QgsDataItem],
+        is_map: bool = False,
+    ):
+        self.loader = loader
+        self.is_map = is_map
+        self._icon_loaded = False
+        super().__init__(
+            Qgis.BrowserItemType.Collection, parent, display_name, path, "Rana"
+        )
+        if is_map:
+            self.setIconName("mLayoutItemMap.svg")
+        for child in children:
+            self.addChildItem(child)
+        self.setState(Qgis.BrowserItemState.Populated)
+
+    def icon(self) -> QIcon:
+        """Create the folder icon lazily on the GUI thread."""
+        if not self.is_map and not self._icon_loaded:
+            self.setIcon(dir_icon)
+            self._icon_loaded = True
+        return super().icon()
+
+    def actions(self, parent) -> list:
+        """Return the Open action, which opens every layer below this item."""
+        action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
+        action.triggered.connect(lambda: open_publication_items(self.loader, [self]))
+        return [action]
+
+
+class RanaPublicationsDataItem(QgsDataItem):
+    """Container for the publications belonging to a Rana project."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        project: dict,
+        error_signals: ApiErrorSignals,
+    ):
+        self.loader = loader
+        self.project = project
+        self.error_signals = error_signals
+        super().__init__(
+            Qgis.BrowserItemType.Collection,
+            parent,
+            "Publications",
+            f"{parent.path()}/publications",
+            "Rana",
+        )
+        self.setIcon(publications_icon)
+        self.setSortKey("2:publications")
+        self.setCapabilitiesV2(
+            cast(
+                Qgis.BrowserItemCapabilities,
+                Qgis.BrowserItemCapability.Fertile
+                | Qgis.BrowserItemCapability.Collapse
+                | Qgis.BrowserItemCapability.RefreshChildrenWhenItemIsRefreshed,
+            )
+        )
+
+    def createChildren(self) -> list:
+        """Fetch and build the project's publication items."""
+        try:
+            publications = get_project_publications(self.project["id"])["items"]
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            return [QgsErrorItem(self, "No connection to Rana", self.path())]
+        except RanaFetchError as error:
+            self.error_signals.fetch_error_occurred.emit(str(error), True)
+            return [QgsErrorItem(self, "Failed to load publications", self.path())]
+
+        children = []
+        for publication in sorted(publications, key=lambda item: item["name"].lower()):
+            try:
+                latest_version = get_latest_publication_version_number(
+                    publication["id"]
+                )
+            except (NetworkUnavailableError, RanaFetchError):
+                # Unknown: equal() keeps the existing tree rather than wiping
+                # it over a transient error.
+                latest_version = None
+            children.append(
+                RanaPublicationDataItem(
+                    self,
+                    self.loader,
+                    self.project,
+                    publication,
+                    self.error_signals,
+                    latest_version=latest_version,
+                )
+            )
+        return children
+
+    def actions(self, parent) -> list:
+        """Return actions for creating and refreshing publications."""
+        actions = []
+        for action in (RanaAction.CREATE_PUBLICATION, RanaAction.REFRESH):
+            q_action = QAction(action.value, parent)
+            if action is RanaAction.CREATE_PUBLICATION:
+                q_action.triggered.connect(
+                    lambda: QDesktopServices.openUrl(QUrl(self.create_url()))
+                )
+            else:
+                q_action.triggered.connect(lambda: self.refresh())
+            actions.append(q_action)
+        return actions
+
+    def create_url(self) -> str:
+        """Return the Rana URL for creating a publication in this project."""
+        return (
+            f"{base_url()}/{get_tenant_id()}/projects/{self.project.get('slug', '')}"
+            "?tab=3&creating=true"
+        )
+
+
+class RanaPublicationDataItem(QgsDataItem):
+    """Publication item that eagerly builds its latest published version."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        loader: Loader,
+        project: dict,
+        publication: dict,
+        error_signals: ApiErrorSignals,
+        latest_version: int | None = None,
+    ):
+        self.loader = loader
+        self.project = project
+        self.publication = publication
+        self.error_signals = error_signals
+        self.built_version: int | None = None
+        self.open_pending = False
+        # Newest version known when this item was created (None = unknown).
+        self.latest_version = latest_version
+        super().__init__(
+            Qgis.BrowserItemType.Collection,
+            parent,
+            publication["name"],
+            f"{parent.path()}/{publication['id']}",
+            "Rana",
+        )
+        self.setIcon(publications_icon)
+        self.setCapabilitiesV2(
+            cast(
+                Qgis.BrowserItemCapabilities,
+                Qgis.BrowserItemCapability.Fertile
+                | Qgis.BrowserItemCapability.Collapse,
+            )
+        )
+
+    def equal(self, other: QgsDataItem | None) -> bool:
+        """Keep a publication unless its built content is stale.
+
+        QGIS calls ``equal()`` in both directions during a refresh: first
+        ``fresh.equal(existing)`` to decide which existing children to remove,
+        then ``existing.equal(fresh)`` to decide which fresh children to add.
+        The staleness check is therefore symmetric: only an already built item
+        can be stale, and it is compared against the other item's
+        ``latest_version``. No network calls happen here (``equal()`` runs on
+        the GUI thread); ``latest_version`` is fetched in
+        ``RanaPublicationsDataItem.createChildren()``.
+
+        A name-only change is applied to ``other``. In the removal pass that is
+        the kept item; in the add pass it is a fresh item that is discarded
+        anyway.
+        """
+        if not isinstance(other, RanaPublicationDataItem):
+            return False
+        if not super().equal(other):
+            return False
+        if self.is_stale_against(other) or other.is_stale_against(self):
+            return False
+        if other.publication.get("name") != self.publication.get("name"):
+            other.setName(self.publication["name"])
+        other.publication = self.publication
+        return True
+
+    def is_stale_against(self, fresh: RanaPublicationDataItem) -> bool:
+        """Return whether this built item is out of date versus ``fresh``."""
+        if self.state() != Qgis.BrowserItemState.Populated:
+            return False
+        if self.built_version is None:
+            # The last build failed (including "no published version"); retry
+            # rather than keep a stale error item.
+            return True
+        if fresh.latest_version is None:
+            # Unknown: don't wipe a working tree over a transient fetch error.
+            return False
+        return fresh.latest_version != self.built_version
+
+    def createChildren(self) -> list:
+        """Fetch the latest version and build its map subtrees."""
+        publication_id = self.publication["id"]
+        try:
+            version = get_publication_version_details(publication_id, latest=True)
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            return [QgsErrorItem(self, "No connection to Rana", self.path())]
+        except RanaFetchError as error:
+            if error.status_code == 404:
+                return [QgsErrorItem(self, "No published version", self.path())]
+            self.error_signals.fetch_error_occurred.emit(str(error), True)
+            return [QgsErrorItem(self, "Failed to load publication", self.path())]
+
+        try:
+            files = get_publication_version_files(publication_id, version["version"])
+        except NetworkUnavailableError:
+            self.error_signals.connection_lost.emit()
+            return [QgsErrorItem(self, "No connection to Rana", self.path())]
+        except RanaFetchError as error:
+            self.error_signals.fetch_error_occurred.emit(str(error), True)
+            return [QgsErrorItem(self, "Failed to load publication", self.path())]
+
+        files_by_id = {item["file"]["id"]: item["file"] for item in files["items"]}
+        maps = []
+        for index, map_data in enumerate(version["maps"]):
+            map_item = RanaPublicationFolderDataItem(
+                self,
+                self.loader,
+                map_data["name"],
+                f"{self.path()}/map:{map_data['map_id']}",
+                [],
+                is_map=True,
+            )
+            for child in build_layer_items(
+                map_item, self.loader, map_data["layers"], files_by_id
+            ):
+                map_item.addChildItem(child)
+            map_item.setSortKey(f"{index}:{map_data['name'].lower()}")
+            maps.append(map_item)
+        self.built_version = version["version"]
+        return maps
+
+    def actions(self, parent) -> list:
+        """Return the publication context-menu actions."""
+        actions = []
+        for action in (
+            RanaAction.PUBLICATION_INFO,
+            RanaAction.OPEN_IN_BROWSER,
+            RanaAction.OPEN_IN_QGIS,
+            RanaAction.REFRESH,
+        ):
+            q_action = QAction(action.value, parent)
+            if action is RanaAction.OPEN_IN_BROWSER:
+                q_action.triggered.connect(
+                    lambda: QDesktopServices.openUrl(QUrl(self.web_url()))
+                )
+            elif action is RanaAction.OPEN_IN_QGIS:
+                q_action.triggered.connect(lambda: self.open_all_layers())
+            elif action is RanaAction.REFRESH:
+                q_action.triggered.connect(lambda: self.full_refresh())
+            else:
+                q_action.triggered.connect(
+                    lambda checked=False, action=action: notify_not_available(
+                        self.loader, action
+                    )
+                )
+            actions.append(q_action)
+        return actions
+
+    def open_all_layers(self) -> None:
+        """Open every layer in the publication, populating it first if needed.
+
+        Populating happens in the background and does not expand the item in
+        the Browser; the open runs once the item reaches the Populated state.
+        """
+        if self.state() == Qgis.BrowserItemState.Populated:
+            open_publication_items(self.loader, [self])
+            return
+        if self.open_pending:
+            return
+
+        def open_when_populated(item: QgsDataItem, old_state) -> None:
+            if self.state() != Qgis.BrowserItemState.Populated:
+                return
+            self.stateChanged.disconnect(open_when_populated)
+            self.open_pending = False
+            open_publication_items(self.loader, [self])
+
+        self.open_pending = True
+        self.stateChanged.connect(open_when_populated)
+        self.populate()
+
+    def web_url(self) -> str:
+        """Return the web URL for viewing this publication in Rana."""
+        tenant = get_tenant_id()
+        slug = self.project.get("slug", "")
+        return (
+            f"{base_url()}/{tenant}/projects/{slug}"
+            f"?tab=3&publication={self.publication['id']}"
+        )
+
+    def full_refresh(self) -> None:
+        """Rebuild the publication's subtree from scratch."""
+        self.depopulate()
+        self.refresh()

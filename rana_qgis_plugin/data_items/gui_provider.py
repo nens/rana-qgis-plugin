@@ -9,14 +9,19 @@ from qgis.core import QgsDataItem
 from qgis.gui import QgsDataItemGuiContext, QgsDataItemGuiProvider
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
+    RanaFileLayerDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
-from rana_qgis_plugin.data_items.layer_item import RanaLayerDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationFolderDataItem,
+    RanaPublicationLayerDataItem,
+    open_publication_items,
+)
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
     OpenFileRequest,
@@ -30,9 +35,9 @@ from rana_qgis_plugin.utils.data_models import (
 )
 
 # Actions permitted for a valid multi-select (files/folders/layers, no root)
-MULTI_SELECT_ACTIONS: list[FileAction] = [
-    FileAction.OPEN_IN_QGIS,
-    FileAction.OPEN_WMS,
+MULTI_SELECT_ACTIONS: list[RanaAction] = [
+    RanaAction.OPEN_IN_QGIS,
+    RanaAction.OPEN_WMS,
 ]
 
 
@@ -54,13 +59,23 @@ def classify_selection(selected_items: Sequence[QgsDataItem]) -> SelectionKind:
         return SelectionKind.INVALID_MULTI
     if any(isinstance(item, RanaFilesDataItem) for item in selected_items):
         return SelectionKind.INVALID_MULTI
+    publication_items = (
+        RanaPublicationFolderDataItem,
+        RanaPublicationLayerDataItem,
+    )
+    if any(isinstance(item, publication_items) for item in selected_items):
+        return (
+            SelectionKind.VALID_MULTI
+            if all(isinstance(item, publication_items) for item in selected_items)
+            else SelectionKind.INVALID_MULTI
+        )
     if all(
         isinstance(
             item,
             (
-                RanaFolderDataItem,
+                RanaFileFolderDataItem,
                 RanaFileDataItem,
-                RanaLayerDataItem,
+                RanaFileLayerDataItem,
                 RanaTableDataItem,
             ),
         )
@@ -73,7 +88,7 @@ def classify_selection(selected_items: Sequence[QgsDataItem]) -> SelectionKind:
 def merge_multi_select_actions(
     primary_actions: Sequence[QAction],
     per_item_action_texts: Sequence[set[str]],
-    whitelist: Sequence[FileAction] = MULTI_SELECT_ACTIONS,
+    whitelist: Sequence[RanaAction] = MULTI_SELECT_ACTIONS,
 ) -> list[QAction]:
     """Return the subset of `primary_actions` valid for a multi-select.
 
@@ -122,6 +137,20 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             menu.clear()
             return
 
+        # Layers whose file is missing can't be opened; ignore them rather than
+        # letting their empty action set blank the menu for the whole selection.
+        selected = [
+            selected_item
+            for selected_item in selected
+            if not (
+                isinstance(selected_item, RanaPublicationLayerDataItem)
+                and selected_item.file is None
+            )
+        ]
+        if not selected:
+            menu.clear()
+            return
+
         actions_by_item = [
             (selected_item, selected_item.actions(menu)) for selected_item in selected
         ]
@@ -138,16 +167,16 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
 
         menu.clear()
         for action in allowed_actions:
-            if action.text() == FileAction.OPEN_IN_QGIS.value:
-                batch_action = QAction(FileAction.OPEN_IN_QGIS.value, menu)
-                batch_action.setIcon(FileAction.OPEN_IN_QGIS.icon)
+            if action.text() == RanaAction.OPEN_IN_QGIS.value:
+                batch_action = QAction(RanaAction.OPEN_IN_QGIS.value, menu)
+                batch_action.setIcon(RanaAction.OPEN_IN_QGIS.icon)
                 batch_action.triggered.connect(
                     lambda: RanaDataItemGuiProvider.open_selected_items(selected)
                 )
                 menu.addAction(batch_action)
-            elif action.text() == FileAction.OPEN_WMS.value:
-                batch_action = QAction(FileAction.OPEN_WMS.value, menu)
-                batch_action.setIcon(FileAction.OPEN_WMS.icon)
+            elif action.text() == RanaAction.OPEN_WMS.value:
+                batch_action = QAction(RanaAction.OPEN_WMS.value, menu)
+                batch_action.setIcon(RanaAction.OPEN_WMS.icon)
                 batch_action.triggered.connect(
                     lambda: RanaDataItemGuiProvider.open_selected_wms(selected)
                 )
@@ -172,12 +201,12 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             tuple[str, str], list[VectorLayerRef | VectorTableRef]
         ] = {}
         for item in items:
-            if isinstance(item, (RanaLayerDataItem, RanaTableDataItem)):
+            if isinstance(item, (RanaFileLayerDataItem, RanaTableDataItem)):
                 parent = item.parent()
                 if isinstance(parent, RanaFileDataItem):
                     key = (parent.project["id"], parent.file_item["id"])
                     child: VectorLayerRef | VectorTableRef
-                    if isinstance(item, RanaLayerDataItem):
+                    if isinstance(item, RanaFileLayerDataItem):
                         child = VectorLayerRef(name=item.name(), id=item.layer_id)
                     else:
                         child = VectorTableRef(name=item.table_id, id=item.table_id)
@@ -204,7 +233,7 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
                         request_type(project=item.project, file_item=item.file_item)
                     )
                     loader = loader or item.loader
-            elif isinstance(item, RanaFolderDataItem):
+            elif isinstance(item, RanaFileFolderDataItem):
                 requests.append(
                     OpenFolderRequest(
                         project=item.project, folder_path=item.folder_path
@@ -223,6 +252,16 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             )
         if requests and loader is not None:
             loader.open_items(requests)
+
+        publication_items = [
+            item
+            for item in items
+            if isinstance(
+                item, (RanaPublicationFolderDataItem, RanaPublicationLayerDataItem)
+            )
+        ]
+        if publication_items:
+            open_publication_items(publication_items[0].loader, publication_items)
 
     @staticmethod
     def open_selected_wms(items: Sequence[QgsDataItem]) -> None:

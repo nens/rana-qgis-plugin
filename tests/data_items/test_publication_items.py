@@ -1,0 +1,632 @@
+import time
+from unittest.mock import MagicMock, patch
+
+from qgis.core import Qgis, QgsDataItem
+from qgis.PyQt.QtTest import QTest
+
+from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationDataItem,
+    RanaPublicationFolderDataItem,
+    RanaPublicationLayerDataItem,
+    RanaPublicationsDataItem,
+    build_layer_items,
+    collect_publication_layers,
+)
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils.api import RanaFetchError
+
+
+def make_parent():
+    return QgsDataItem(Qgis.BrowserItemType.Custom, None, "Rana", "Rana")
+
+
+def make_layer_item(loader, file):
+    layer = {"name": "Layer", "file_path": "file-id"}
+    return RanaPublicationLayerDataItem(
+        make_parent(), loader, layer, file, "map:1/0:Layer"
+    )
+
+
+def test_layer_with_file_offers_open_action(qgis_application):
+    loader = MagicMock()
+    item = make_layer_item(loader, {"id": "file-id", "data_type": "vector"})
+
+    assert item.toolTip() == ""
+    actions = item.actions(None)
+    assert len(actions) == 1
+    assert actions[0].text() == RanaAction.OPEN_IN_QGIS.value
+
+    actions[0].trigger()
+
+    loader.communication.bar_info.assert_called_once()
+    assert "Open" in loader.communication.bar_info.call_args.args[0]
+
+
+def test_layer_without_file_is_marked_not_found(qgis_application):
+    item = make_layer_item(MagicMock(), None)
+
+    assert item.toolTip() == "File not found"
+    assert item.actions(None) == []
+
+
+def test_double_click_with_file_opens_and_returns_true(qgis_application):
+    loader = MagicMock()
+    item = make_layer_item(loader, {"id": "file-id", "data_type": "vector"})
+
+    assert item.handleDoubleClick() is True
+    loader.communication.bar_info.assert_called_once()
+
+
+def test_double_click_without_file_returns_false(qgis_application):
+    loader = MagicMock()
+    item = make_layer_item(loader, None)
+
+    assert item.handleDoubleClick() is False
+    loader.communication.bar_info.assert_not_called()
+
+
+def layer_node(name, file_path="file-id"):
+    return {"type": "layer", "name": name, "file_path": file_path}
+
+
+def folder_node(name, layers):
+    return {"type": "folder", "name": name, "layers": layers}
+
+
+def test_build_layer_items_preserves_api_order(qgis_application):
+    parent = make_parent()
+    layers = [
+        layer_node("Zebra"),
+        folder_node("Middle", []),
+        layer_node("Alpha"),
+    ]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    assert [item.name() for item in items] == ["Zebra", "Middle", "Alpha"]
+    assert isinstance(items[1], RanaPublicationFolderDataItem)
+    assert isinstance(items[0], RanaPublicationLayerDataItem)
+
+
+def test_same_name_folder_and_layer_get_unique_paths(qgis_application):
+    parent = make_parent()
+    layers = [folder_node("Same", []), layer_node("Same")]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    assert items[0].path() != items[1].path()
+
+
+def test_same_name_folders_get_unique_paths(qgis_application):
+    parent = make_parent()
+    layers = [folder_node("Same", []), folder_node("Same", [])]
+
+    items = build_layer_items(parent, MagicMock(), layers, {})
+
+    assert items[0].path() != items[1].path()
+
+
+def test_slash_in_name_does_not_add_path_levels(qgis_application):
+    parent = make_parent()
+    layers = [layer_node("a/b")]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    expected = f"{parent.path()}/0:{QgsDataItem.pathComponent('a/b')}"
+    assert items[0].path() == expected
+
+
+def test_nested_folders_build_child_layers(qgis_application):
+    parent = make_parent()
+    layers = [folder_node("Outer", [folder_node("Inner", [layer_node("Deep")])])]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(parent, MagicMock(), layers, files)
+
+    outer = items[0]
+    assert outer.name() == "Outer"
+    inner = outer.children()[0]
+    assert inner.name() == "Inner"
+    deep = inner.children()[0]
+    assert deep.name() == "Deep"
+    assert deep.file == files["file-id"]
+
+
+def test_layer_with_unknown_file_path_is_missing(qgis_application):
+    parent = make_parent()
+    items = build_layer_items(
+        parent, MagicMock(), [layer_node("Lost", "no-such-file")], {}
+    )
+
+    assert isinstance(items[0], RanaPublicationLayerDataItem)
+    assert items[0].file is None
+    assert items[0].toolTip() == "File not found"
+
+
+def test_folder_open_action_triggers_bar_info(qgis_application):
+    loader = MagicMock()
+    folder = RanaPublicationFolderDataItem(make_parent(), loader, "Map", "map:1", [])
+
+    actions = folder.actions(None)
+    assert len(actions) == 1
+    assert actions[0].text() == RanaAction.OPEN_IN_QGIS.value
+
+    actions[0].trigger()
+
+    loader.communication.bar_info.assert_called_once()
+
+
+def test_collect_layers_expands_folders_and_skips_missing_files(qgis_application):
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), MagicMock(), "Map", "map:1", [], is_map=True
+    )
+    nodes = [
+        layer_node("A"),
+        {"type": "folder", "name": "Sub", "layers": [layer_node("B")]},
+        layer_node("Lost", "no-such-file"),
+    ]
+    for child in build_layer_items(map_item, MagicMock(), nodes, files):
+        map_item.addChildItem(child)
+
+    layers = collect_publication_layers([map_item])
+
+    assert [layer.name() for layer in layers] == ["A", "B"]
+
+
+def test_collect_layers_deduplicates_direct_and_inherited_selection(qgis_application):
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), MagicMock(), "Map", "map:1", [], is_map=True
+    )
+    for child in build_layer_items(map_item, MagicMock(), [layer_node("A")], files):
+        map_item.addChildItem(child)
+    layer = map_item.children()[0]
+
+    assert collect_publication_layers([map_item, layer]) == [layer]
+
+
+def make_publication_item(error_signals=None, publication=None, latest_version=None):
+    return RanaPublicationDataItem(
+        make_parent(),
+        MagicMock(),
+        {"id": "project-id", "slug": "project"},
+        publication or {"id": "publication-id", "name": "Publication"},
+        error_signals or ApiErrorSignals(),
+        latest_version=latest_version,
+    )
+
+
+def test_publication_create_children_builds_maps_and_resolves_files(qgis_application):
+    version = {
+        "version": 3,
+        "maps": [
+            {
+                "map_id": 7,
+                "name": "Map",
+                "layers": [layer_node("Layer", "file-id")],
+            }
+        ],
+    }
+    files = {"items": [{"file": {"id": "file-id", "data_type": "vector"}}]}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value=version,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            return_value=files,
+        ),
+    ):
+        item = make_publication_item()
+        children = item.createChildren()
+
+    assert children[0].path().endswith("/map:7")
+    assert children[0].children()[0].file == files["items"][0]["file"]
+
+
+def test_publication_version_network_error_reports_connection_loss(qgis_application):
+    signals = ApiErrorSignals()
+    connection_lost = MagicMock()
+    signals.connection_lost.connect(connection_lost)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=NetworkUnavailableError(),
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "No connection to Rana"
+    connection_lost.assert_called_once()
+
+
+def test_publication_without_published_version_is_not_an_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Not found", "url", {}, status_code=404)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=error,
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "No published version"
+    fetch_error.assert_not_called()
+
+
+def test_publication_version_error_reports_fetch_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=error,
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "Failed to load publication"
+    fetch_error.assert_called_once()
+
+
+def test_publication_files_error_reports_fetch_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value={"version": 3, "maps": []},
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            side_effect=error,
+        ),
+    ):
+        children = make_publication_item(signals).createChildren()
+
+    assert children[0].name() == "Failed to load publication"
+    fetch_error.assert_called_once()
+
+
+def make_populated_publication_item(built_version=3, signals=None):
+    version = {"version": built_version, "maps": []}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value=version,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            return_value={"items": []},
+        ),
+    ):
+        item = make_publication_item(signals)
+        item.createChildren()
+        item.setState(Qgis.BrowserItemState.Populated)
+    return item
+
+
+def renamed_publication(name="Renamed"):
+    return {"id": "publication-id", "name": name}
+
+
+def test_equal_keeps_identical_unpopulated_item(qgis_application):
+    kept = make_publication_item()
+
+    assert make_publication_item().equal(kept) is True
+
+
+def test_equal_renames_kept_unpopulated_item(qgis_application):
+    kept = make_publication_item()
+    fresh = renamed_publication()
+    new = make_publication_item(publication=fresh)
+
+    assert new.equal(kept) is True
+    assert kept.name() == "Renamed"
+    assert kept.publication is fresh
+
+
+def test_equal_keeps_populated_item_when_version_matches(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+
+    assert make_publication_item(latest_version=3).equal(kept) is True
+
+
+def test_equal_does_no_network_calls(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details"
+        ) as details,
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number"
+        ) as latest,
+    ):
+        make_publication_item(latest_version=4).equal(kept)
+
+    details.assert_not_called()
+    latest.assert_not_called()
+
+
+def test_equal_renames_kept_populated_item_when_version_matches(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+    fresh = renamed_publication()
+    new = make_publication_item(publication=fresh, latest_version=3)
+
+    assert new.equal(kept) is True
+    assert kept.name() == "Renamed"
+    assert kept.publication is fresh
+
+
+def test_equal_rejects_populated_item_when_version_differs(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+    new = make_publication_item(publication=renamed_publication(), latest_version=4)
+
+    assert new.equal(kept) is False
+    assert kept.name() == "Publication"
+
+
+def test_equal_is_symmetric_when_version_differs(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+    new = make_publication_item(latest_version=4)
+
+    assert kept.equal(new) is False
+
+
+def test_equal_rejects_populated_item_after_failed_build(qgis_application):
+    signals = ApiErrorSignals()
+    error = RanaFetchError("Not found", "url", {}, status_code=404)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+        side_effect=error,
+    ):
+        kept = make_publication_item(signals)
+        kept.createChildren()
+        kept.setState(Qgis.BrowserItemState.Populated)
+    assert kept.built_version is None
+
+    assert make_publication_item(latest_version=1).equal(kept) is False
+
+
+def test_equal_keeps_populated_item_when_latest_version_unknown(qgis_application):
+    kept = make_populated_publication_item(built_version=3)
+
+    assert make_publication_item(latest_version=None).equal(kept) is True
+
+
+def test_publications_children_carry_latest_version(qgis_application):
+    publications = {"items": [{"id": "1", "name": "A"}, {"id": "2", "name": "B"}]}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+            return_value=publications,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number",
+            side_effect=lambda publication_id: {"1": 5, "2": None}[publication_id],
+        ),
+    ):
+        children = make_publications_item().createChildren()
+
+    assert [child.latest_version for child in children] == [5, None]
+
+
+def test_publications_children_survive_latest_version_failure(qgis_application):
+    publications = {"items": [{"id": "1", "name": "A"}, {"id": "2", "name": "B"}]}
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+            return_value=publications,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number",
+            side_effect=[NetworkUnavailableError(), error],
+        ),
+    ):
+        children = make_publications_item().createChildren()
+
+    assert [child.latest_version for child in children] == [None, None]
+
+
+def test_open_in_rana_action_opens_web_url(qgis_application):
+    item = make_publication_item()
+    action = next(
+        a for a in item.actions(None) if a.text() == RanaAction.OPEN_IN_BROWSER.value
+    )
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.base_url",
+            return_value="https://rana",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_tenant_id",
+            return_value="tenant",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.QDesktopServices.openUrl"
+        ) as open_url,
+    ):
+        action.trigger()
+
+    open_url.assert_called_once()
+    assert open_url.call_args.args[0].toString() == (
+        "https://rana/tenant/projects/project?tab=3&publication=publication-id"
+    )
+
+
+def test_publication_info_action_triggers_bar_info(qgis_application):
+    loader = MagicMock()
+    item = make_publication_item()
+    item.loader = loader
+    actions = {a.text(): a for a in item.actions(None)}
+
+    actions[RanaAction.PUBLICATION_INFO.value].trigger()
+
+    loader.communication.bar_info.assert_called_once()
+
+
+def open_action(item):
+    return next(
+        a for a in item.actions(None) if a.text() == RanaAction.OPEN_IN_QGIS.value
+    )
+
+
+def test_open_action_opens_immediately_when_populated(qgis_application):
+    item = make_populated_publication_item()
+
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.open_publication_items"
+    ) as open_items:
+        open_action(item).trigger()
+
+    open_items.assert_called_once_with(item.loader, [item])
+
+
+def test_open_action_populates_in_background_then_opens_once(qgis_application):
+    item = make_publication_item()
+
+    with (
+        patch.object(item, "populate") as populate,
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.open_publication_items"
+        ) as open_items,
+    ):
+        open_action(item).trigger()
+        open_action(item).trigger()
+
+        populate.assert_called_once_with()
+        open_items.assert_not_called()
+
+        item.setState(Qgis.BrowserItemState.Populating)
+        open_items.assert_not_called()
+
+        item.setState(Qgis.BrowserItemState.Populated)
+        item.setState(Qgis.BrowserItemState.NotPopulated)
+        item.setState(Qgis.BrowserItemState.Populated)
+
+    open_items.assert_called_once_with(item.loader, [item])
+    assert item.open_pending is False
+
+
+def test_refresh_action_depopulates_then_refreshes(qgis_application):
+    item = make_publication_item()
+    action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
+
+    with (
+        patch.object(item, "depopulate") as depopulate,
+        patch.object(item, "refresh") as refresh,
+    ):
+        action.trigger()
+
+    depopulate.assert_called_once()
+    refresh.assert_called_once()
+
+
+def make_publications_item(error_signals=None):
+    return RanaPublicationsDataItem(
+        make_parent(),
+        MagicMock(),
+        {"id": "project-id", "slug": "project"},
+        error_signals or ApiErrorSignals(),
+    )
+
+
+def test_publications_children_are_sorted_by_name(qgis_application):
+    publications = {
+        "items": [
+            {"id": "2", "name": "beta"},
+            {"id": "3", "name": "Gamma"},
+            {"id": "1", "name": "Alpha"},
+        ]
+    }
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+            return_value=publications,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_latest_publication_version_number",
+            return_value=1,
+        ),
+    ):
+        children = make_publications_item().createChildren()
+
+    assert [child.name() for child in children] == ["Alpha", "beta", "Gamma"]
+    assert all(isinstance(child, RanaPublicationDataItem) for child in children)
+
+
+def test_publications_network_error_reports_connection_loss(qgis_application):
+    signals = ApiErrorSignals()
+    connection_lost = MagicMock()
+    signals.connection_lost.connect(connection_lost)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+        side_effect=NetworkUnavailableError(),
+    ):
+        children = make_publications_item(signals).createChildren()
+
+    assert children[0].name() == "No connection to Rana"
+    connection_lost.assert_called_once()
+
+
+def test_publications_fetch_error_reports_fetch_error(qgis_application):
+    signals = ApiErrorSignals()
+    fetch_error = MagicMock()
+    signals.fetch_error_occurred.connect(fetch_error)
+    error = RanaFetchError("Failed", "url", {}, status_code=500)
+    with patch(
+        "rana_qgis_plugin.data_items.publication_items.get_project_publications",
+        side_effect=error,
+    ):
+        children = make_publications_item(signals).createChildren()
+
+    assert children[0].name() == "Failed to load publications"
+    fetch_error.assert_called_once()
+
+
+def test_create_publication_action_opens_create_url(qgis_application):
+    item = make_publications_item()
+    action = next(
+        a for a in item.actions(None) if a.text() == RanaAction.CREATE_PUBLICATION.value
+    )
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.base_url",
+            return_value="https://rana",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_tenant_id",
+            return_value="tenant",
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.QDesktopServices.openUrl"
+        ) as open_url,
+    ):
+        action.trigger()
+
+    open_url.assert_called_once()
+    assert open_url.call_args.args[0].toString() == (
+        "https://rana/tenant/projects/project?tab=3&creating=true"
+    )
+
+
+def test_publications_refresh_action_calls_refresh(qgis_application):
+    item = make_publications_item()
+    action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
+
+    with patch.object(item, "refresh") as refresh:
+        action.trigger()
+
+    refresh.assert_called_once()

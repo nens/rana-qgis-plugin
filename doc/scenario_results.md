@@ -51,7 +51,7 @@ flowchart TD
 ### Entry points and phases
 
 The Browser routes scenario files to `Loader` through
-`data_items/file_item.py`. The relevant entry points are:
+`data_items/file_items.py`. The relevant entry points are:
 
 - `open_scenario_results()` for one scenario with interactive result
   selection;

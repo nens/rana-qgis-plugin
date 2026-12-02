@@ -804,6 +804,14 @@ def get_publication_version_details(
     return simple_fetch(url)
 
 
+def get_latest_publication_version_number(publication_id: str) -> Optional[int]:
+    """Return the newest version number of a publication, or None if it has none."""
+    tenant = get_tenant_id()
+    url = f"{api_url()}/tenants/{tenant}/publications/{publication_id}/versions"
+    latest = fetch_first(url, {"order_by": "-version"})
+    return latest["version"] if latest else None
+
+
 def upload_publication_version(publication_id: str, publication_version: dict) -> dict:
     tenant = get_tenant_id()
     authcfg_id = get_authcfg_id()

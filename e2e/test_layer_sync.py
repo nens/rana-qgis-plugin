@@ -22,9 +22,9 @@ from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QMenu, QPushButton, QTreeView
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
+from rana_qgis_plugin.data_items.file_items import RanaFileDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.layer_management.close_sync_prompt import (
     CONTINUE_WITHOUT_SYNCING,
     SYNC_NOW,
@@ -316,7 +316,7 @@ def test_open_files(plugin, qtbot, qgis_application, layer_sync_table_setup):
     )
 
     # Open folder items in qgis and test correct items are added to layer panel
-    click_context_menu_action(qtbot, folder_item, FileAction.OPEN_IN_QGIS.value)
+    click_context_menu_action(qtbot, folder_item, RanaAction.OPEN_IN_QGIS.value)
     wait_for_qgis_tasks(qtbot)
     project = QgsProject.instance()
     assert project is not None
@@ -356,7 +356,7 @@ def test_open_files(plugin, qtbot, qgis_application, layer_sync_table_setup):
     initial_layer_count = len(project.mapLayers())
     # Test re-opening a file doesn't add layers
     click_context_menu_action(
-        qtbot, vector_table_file_item, FileAction.OPEN_IN_QGIS.value
+        qtbot, vector_table_file_item, RanaAction.OPEN_IN_QGIS.value
     )
     wait_for_qgis_tasks(qtbot)
     qtbot.waitUntil(
@@ -450,7 +450,7 @@ def open_sync_folder(plugin, qtbot, rana_project, folder_name):
     )
 
     # Open the folder contents into the layer panel.
-    click_context_menu_action(qtbot, folder_item, FileAction.OPEN_IN_QGIS.value)
+    click_context_menu_action(qtbot, folder_item, RanaAction.OPEN_IN_QGIS.value)
     wait_for_qgis_tasks(qtbot)
 
     project = QgsProject.instance()

@@ -6,13 +6,13 @@ from pathlib import Path
 from qgis.PyQt.QtCore import QModelIndex, QPoint, Qt, QTimer
 from qgis.PyQt.QtWidgets import QApplication, QFileDialog, QTreeView
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.widgets.commit_message_dialog import CommitMessageDialog
 from rana_qgis_plugin.widgets.version_history_dialog import RanaHistoryDialog
 
@@ -101,7 +101,7 @@ def test_file_history(plugin, qtbot, qgis_application, rana_project):
                 dialog.reject()
 
         QTimer.singleShot(100, inspect_history)
-        click_context_menu_action(qtbot, item, FileAction.VERSION_HISTORY.value)
+        click_context_menu_action(qtbot, item, RanaAction.VERSION_HISTORY.value)
 
         qtbot.waitUntil(
             lambda: bool(result),
@@ -129,7 +129,7 @@ def test_file_history(plugin, qtbot, qgis_application, rana_project):
     # Find the folder created above.
     qtbot.waitUntil(
         lambda: any(
-            isinstance(child, RanaFolderDataItem) and child.name() == folder_name
+            isinstance(child, RanaFileFolderDataItem) and child.name() == folder_name
             for child in (files_item.children() or [])
         ),
         timeout=30000,
@@ -137,7 +137,7 @@ def test_file_history(plugin, qtbot, qgis_application, rana_project):
     folder_item = next(
         child
         for child in files_item.children()
-        if isinstance(child, RanaFolderDataItem) and child.name() == folder_name
+        if isinstance(child, RanaFileFolderDataItem) and child.name() == folder_name
     )
 
     # Check history for the Files item and the new folder.

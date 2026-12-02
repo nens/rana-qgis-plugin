@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from qgis.core import Qgis, QgsDataItem
 from qgis.PyQt.QtWidgets import QAction
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.utils.data_models import OpenVectorFileRequest, VectorTableRef
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 
@@ -39,13 +39,13 @@ class RanaTableDataItem(QgsDataItem):
 
     def actions(self, parent) -> list:
         """Return the Open in QGIS action."""
-        q_action = QAction(FileAction.OPEN_IN_QGIS.value, parent)
+        q_action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
         q_action.triggered.connect(lambda: self.handleDoubleClick())
         return [q_action]
 
     def handleDoubleClick(self) -> bool:
         """Download the parent vector file and open this table."""
-        from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
+        from rana_qgis_plugin.data_items.file_items import RanaFileDataItem
 
         file_item = self.parent()
         if not isinstance(file_item, RanaFileDataItem):

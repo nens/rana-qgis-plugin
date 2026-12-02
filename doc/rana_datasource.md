@@ -8,16 +8,24 @@ background thread. Leaf items are marked populated and do not issue requests.
 classDiagram
     QgsDataItem <|-- RanaRootDataItem
     QgsDataItem <|-- RanaProjectDataItem
-    QgsDataItem <|-- RanaFolderDataItem
-    RanaFolderDataItem <|-- RanaFilesDataItem
+    QgsDataItem <|-- RanaFileFolderDataItem
+    RanaFileFolderDataItem <|-- RanaFilesDataItem
     QgsDataItem <|-- RanaFileDataItem
-    QgsDataItem <|-- RanaLayerDataItem
+    QgsDataItem <|-- RanaFileLayerDataItem
     RanaDataItemProvider ..> RanaRootDataItem : creates
     RanaRootDataItem --> RanaProjectDataItem : creates projects
     RanaProjectDataItem --> RanaFilesDataItem : creates Files container
-    RanaFilesDataItem --> RanaFolderDataItem : recursively creates folders
-    RanaFolderDataItem --> RanaFileDataItem : creates files
-    RanaFileDataItem --> RanaLayerDataItem : creates vector layers
+    RanaFilesDataItem --> RanaFileFolderDataItem : recursively creates folders
+    RanaFileFolderDataItem --> RanaFileDataItem : creates files
+    RanaFileDataItem --> RanaFileLayerDataItem : creates vector layers
+    RanaProjectDataItem --> RanaPublicationsDataItem : creates Publications container
+    RanaPublicationsDataItem --> RanaPublicationDataItem : creates publications
+    RanaPublicationDataItem --> RanaPublicationFolderDataItem : builds maps and folders
+    RanaPublicationFolderDataItem --> RanaPublicationLayerDataItem : builds layers
+    QgsDataItem <|-- RanaPublicationsDataItem
+    QgsDataItem <|-- RanaPublicationDataItem
+    QgsDataItem <|-- RanaPublicationFolderDataItem
+    QgsDataItem <|-- RanaPublicationLayerDataItem
 ```
 
 ### Root: `RanaRootDataItem`
@@ -49,10 +57,11 @@ reuses the user's 3Di QGIS authentication configuration.
 ### Project: `RanaProjectDataItem`
 
 A project is a fertile collection at `/Rana/projects/{project_id}`. Expanding
-it creates one `RanaFilesDataItem`. Its actions open the project in the web
-application or hide it in tenant settings; hiding refreshes the parent.
+it creates `RanaFilesDataItem` and `RanaPublicationsDataItem` containers. Its
+actions open the project in the web application or hide it in tenant settings;
+hiding refreshes the parent.
 
-### Folders: `RanaFolderDataItem` and `RanaFilesDataItem`
+### Folders: `RanaFileFolderDataItem` and `RanaFilesDataItem`
 
 `RanaFilesDataItem` is the root-folder specialization with an empty folder path
 and display name `Files`. A folder expansion calls
@@ -67,9 +76,9 @@ be deleted).
 Files are custom items. Their icon and actions depend on `data_type`. Vector
 files with a descriptor ID are fertile; raster and other file types are marked
 populated. Expanding a vector file fetches its descriptor and creates one
-`RanaLayerDataItem` per descriptor layer.
+`RanaFileLayerDataItem` per descriptor layer.
 
-### Layers: `RanaLayerDataItem`
+### Layers: `RanaFileLayerDataItem`
 
 A layer is a populated custom leaf. It stores descriptor/layer identifiers,
 uses the geometry type for its icon, and exposes an `Open in QGIS` action.
@@ -79,6 +88,50 @@ Opening files and layers is documented in
 resource and adds linked QGIS layers grouped according to the Browser path.
 Linked layers can subsequently synchronize styles and file data from the
 layer-panel context menu.
+
+### Publications: `RanaPublicationsDataItem`
+
+Each project also has a `Publications` container, a sibling of `Files` that sorts
+after it. Its path is `<project path>/publications`. Expanding it calls
+`get_project_publications(project_id)` and creates one `RanaPublicationDataItem`
+per publication, sorted by name. Its context menu offers Create publication (opens
+the web application) and Refresh.
+
+
+### Publication: `RanaPublicationDataItem`
+
+Expanding a publication makes two requests: `get_publication_version_details(id,
+latest=True)` and `get_publication_version_files(id, version)`. The file response
+is indexed by file ID so that each layer can be resolved to its file. The whole
+subtree is then built eagerly: one `RanaPublicationFolderDataItem` per map, with
+nested folders and layers in API order. Failures are reported as follows:
+
+- no published version (404 on the latest version): an info item, no signal;
+- other fetch failures: a `QgsErrorItem` plus `fetch_error_occurred`;
+- no connection: a `QgsErrorItem` plus `connection_lost`.
+
+Refresh of a populated publication is handled by `equal()`. The publications root
+fetches each publication's newest version number in the background (versions list,
+`limit=1`), and `equal()` compares it with the version used for the current tree
+without any network call. A changed
+publication is replaced and collapses. A build that previously failed is always
+replaced. A name-only change updates the displayed name in place. If the version
+number could not be fetched, the existing item is kept. Unpopulated publications are always
+kept. The Refresh action on a publication depopulates it and rebuilds it fully.
+
+### Maps, folders and publication layers
+
+`RanaPublicationFolderDataItem` is used for maps and folders. It is not fertile: its
+children are created at construction and it is marked populated. Maps use the path
+segment `map:<map_id>`. Folders and layers use `<index>:<name>`, where the name is
+processed with `QgsDataItem.pathComponent()`. The index makes paths unique even
+when sibling names are identical.
+
+`RanaPublicationLayerDataItem` is a leaf. If the layer's `file_path` resolves to a
+file, the item uses the file's icon and offers an Open action. If it does not
+resolve, the item shows a warning icon with the tooltip "File not found" and has
+no Open action.
+
 
 ## Signals and error handling
 

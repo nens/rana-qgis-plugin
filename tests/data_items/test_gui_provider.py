@@ -3,11 +3,11 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
-from rana_qgis_plugin.data_items.file_actions import FileAction
-from rana_qgis_plugin.data_items.file_item import RanaFileDataItem
-from rana_qgis_plugin.data_items.folder_item import (
+from rana_qgis_plugin.data_items.file_items import (
+    RanaFileDataItem,
+    RanaFileFolderDataItem,
+    RanaFileLayerDataItem,
     RanaFilesDataItem,
-    RanaFolderDataItem,
 )
 from rana_qgis_plugin.data_items.gui_provider import (
     RanaDataItemGuiProvider,
@@ -15,8 +15,12 @@ from rana_qgis_plugin.data_items.gui_provider import (
     classify_selection,
     merge_multi_select_actions,
 )
-from rana_qgis_plugin.data_items.layer_item import RanaLayerDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationFolderDataItem,
+    RanaPublicationLayerDataItem,
+)
+from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
 from rana_qgis_plugin.utils.data_models import (
     OpenScenarioRequest,
@@ -35,7 +39,7 @@ def test_open_selected_layers_aggregates_by_file():
     parent.file_item = {"id": "roads.gpkg", "data_type": "vector"}
     layer_items = []
     for name, layer_id in (("roads", "r"), ("buildings", "b")):
-        item = Mock(spec=RanaLayerDataItem)
+        item = Mock(spec=RanaFileLayerDataItem)
         item.parent.return_value = parent
         item.name.return_value = name
         item.layer_id = layer_id
@@ -64,7 +68,7 @@ def test_open_selected_layers_and_table_aggregate_by_file():
     parent = Mock(spec=RanaFileDataItem)
     parent.project = project
     parent.file_item = {"id": "roads.gpkg", "data_type": "vector"}
-    layer = Mock(spec=RanaLayerDataItem)
+    layer = Mock(spec=RanaFileLayerDataItem)
     layer.parent.return_value = parent
     layer.name.return_value = "roads"
     layer.layer_id = "layer-id"
@@ -100,16 +104,28 @@ def fake(cls):
         ([], SelectionKind.SINGLE),
         ([fake(RanaFileDataItem)], SelectionKind.SINGLE),
         (
-            [fake(RanaFileDataItem), fake(RanaFolderDataItem)],
+            [fake(RanaFileDataItem), fake(RanaFileFolderDataItem)],
             SelectionKind.VALID_MULTI,
         ),
         (
-            [fake(RanaFolderDataItem), fake(RanaFolderDataItem)],
+            [fake(RanaFileFolderDataItem), fake(RanaFileFolderDataItem)],
             SelectionKind.VALID_MULTI,
         ),
         (
-            [fake(RanaLayerDataItem), fake(RanaTableDataItem)],
+            [fake(RanaFileLayerDataItem), fake(RanaTableDataItem)],
             SelectionKind.VALID_MULTI,
+        ),
+        (
+            [fake(RanaPublicationFolderDataItem), fake(RanaPublicationFolderDataItem)],
+            SelectionKind.VALID_MULTI,
+        ),
+        (
+            [fake(RanaPublicationFolderDataItem), fake(RanaPublicationLayerDataItem)],
+            SelectionKind.VALID_MULTI,
+        ),
+        (
+            [fake(RanaPublicationLayerDataItem), fake(RanaFileLayerDataItem)],
+            SelectionKind.INVALID_MULTI,
         ),
         (
             [fake(RanaProjectDataItem), fake(RanaProjectDataItem)],
@@ -120,7 +136,7 @@ def fake(cls):
             SelectionKind.INVALID_MULTI,
         ),
         (
-            [fake(RanaFolderDataItem), fake(RanaFilesDataItem)],
+            [fake(RanaFileFolderDataItem), fake(RanaFilesDataItem)],
             SelectionKind.INVALID_MULTI,
         ),
         (
@@ -134,18 +150,18 @@ def test_classify_selection(items, expected):
 
 
 def test_merge_multi_select_actions_keeps_only_common_whitelisted(qgis_application):
-    rename = QAction(FileAction.RENAME.value)
-    delete = QAction(FileAction.DELETE.value)
-    refresh = QAction(FileAction.REFRESH.value)
+    rename = QAction(RanaAction.RENAME.value)
+    delete = QAction(RanaAction.DELETE.value)
+    refresh = QAction(RanaAction.REFRESH.value)
     primary_actions = [rename, delete, refresh]
 
     result = merge_multi_select_actions(
         primary_actions,
         per_item_action_texts=[
-            {FileAction.RENAME.value, FileAction.DELETE.value},  # item A
-            {FileAction.DELETE.value, FileAction.REFRESH.value},  # item B lacks RENAME
+            {RanaAction.RENAME.value, RanaAction.DELETE.value},  # item A
+            {RanaAction.DELETE.value, RanaAction.REFRESH.value},  # item B lacks RENAME
         ],
-        whitelist=[FileAction.DELETE, FileAction.REFRESH],
+        whitelist=[RanaAction.DELETE, RanaAction.REFRESH],
     )
 
     # DELETE is common to both items AND whitelisted -> kept.
@@ -154,13 +170,13 @@ def test_merge_multi_select_actions_keeps_only_common_whitelisted(qgis_applicati
 
 
 def test_merge_multi_select_actions_empty_whitelist_keeps_nothing(qgis_application):
-    primary_actions = [QAction(FileAction.DELETE.value)]
+    primary_actions = [QAction(RanaAction.DELETE.value)]
 
     result = merge_multi_select_actions(
         primary_actions,
         per_item_action_texts=[
-            {FileAction.DELETE.value},
-            {FileAction.DELETE.value},
+            {RanaAction.DELETE.value},
+            {RanaAction.DELETE.value},
         ],
         whitelist=[],
     )
@@ -170,7 +186,7 @@ def test_merge_multi_select_actions_empty_whitelist_keeps_nothing(qgis_applicati
 
 def test_merge_multi_select_actions_no_items_keeps_nothing(qgis_application):
     result = merge_multi_select_actions(
-        [], per_item_action_texts=[], whitelist=[FileAction.DELETE]
+        [], per_item_action_texts=[], whitelist=[RanaAction.DELETE]
     )
 
     assert result == []
@@ -228,13 +244,13 @@ def test_multi_select_menu_keeps_open_in_qgis_for_scenarios(qgis_application):
     second = Mock(spec=RanaFileDataItem)
     for item in (first, second):
         item.data_type = "scenario"
-        item.actions.return_value = [QAction(FileAction.OPEN_IN_QGIS.value)]
+        item.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(first, menu, [first, second], MagicMock())
 
     assert [action.text() for action in menu.actions()] == [
-        FileAction.OPEN_IN_QGIS.value
+        RanaAction.OPEN_IN_QGIS.value
     ]
 
 
@@ -244,9 +260,105 @@ def test_multi_select_menu_keeps_open_wms_for_scenarios(qgis_application):
     second = Mock(spec=RanaFileDataItem)
     for item in (first, second):
         item.data_type = "scenario"
-        item.actions.return_value = [QAction(FileAction.OPEN_WMS.value)]
+        item.actions.return_value = [QAction(RanaAction.OPEN_WMS.value)]
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(first, menu, [first, second], MagicMock())
 
-    assert [action.text() for action in menu.actions()] == [FileAction.OPEN_WMS.value]
+    assert [action.text() for action in menu.actions()] == [RanaAction.OPEN_WMS.value]
+
+
+def make_publication_layer_mock(loader=None, file=None, missing=False):
+    item = Mock(spec=RanaPublicationLayerDataItem)
+    item.loader = loader
+    item.file = None if missing else (file or {"id": "file-id"})
+    item.actions.return_value = (
+        [] if missing else [QAction(RanaAction.OPEN_IN_QGIS.value)]
+    )
+    return item
+
+
+def make_publication_folder_mock(loader=None):
+    item = Mock(spec=RanaPublicationFolderDataItem)
+    item.loader = loader
+    item.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
+    return item
+
+
+def test_multi_select_menu_open_for_publication_folders_shows_not_available(
+    qgis_application,
+):
+    loader = MagicMock()
+    menu = QMenu()
+    first = make_publication_folder_mock(loader)
+    second = make_publication_folder_mock(loader)
+    first.children.return_value = []
+    second.children.return_value = []
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+    menu.actions()[0].trigger()
+    loader.communication.bar_info.assert_called_once_with(
+        f"{RanaAction.OPEN_IN_QGIS.value} is not available yet"
+    )
+
+
+def test_multi_select_menu_open_for_publication_layers_shows_not_available(
+    qgis_application,
+):
+    loader = MagicMock()
+    menu = QMenu()
+    first = make_publication_layer_mock(loader)
+    second = make_publication_layer_mock(loader)
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+    menu.actions()[0].trigger()
+    loader.communication.bar_info.assert_called_once_with(
+        f"{RanaAction.OPEN_IN_QGIS.value} is not available yet"
+    )
+
+
+def test_multi_select_menu_mixed_folder_and_layer_keeps_open(qgis_application):
+    menu = QMenu()
+    folder = make_publication_folder_mock()
+    layer = make_publication_layer_mock()
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(folder, menu, [folder, layer], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+
+
+def test_multi_select_menu_ignores_layers_with_missing_file(qgis_application):
+    menu = QMenu()
+    layer = make_publication_layer_mock()
+    missing = make_publication_layer_mock(missing=True)
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(layer, menu, [layer, missing], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value
+    ]
+
+
+def test_multi_select_menu_is_empty_when_all_layers_miss_their_file(qgis_application):
+    menu = QMenu()
+    first = make_publication_layer_mock(missing=True)
+    second = make_publication_layer_mock(missing=True)
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
+
+    assert menu.actions() == []
