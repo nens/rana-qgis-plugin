@@ -8,13 +8,16 @@ from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QPixmap
 from qgis.PyQt.QtWidgets import (
     QHBoxLayout,
+    QHeaderView,
     QLabel,
+    QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from rana_qgis_plugin.icons import dir_icon
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
@@ -22,6 +25,7 @@ from rana_qgis_plugin.utils.api import (
     get_publication_version_details,
     get_publication_version_files,
 )
+from rana_qgis_plugin.utils.generic import get_file_icon_name
 from rana_qgis_plugin.widgets.info_dialog import InfoDialog, update_label
 from rana_qgis_plugin.widgets.info_models import FieldValue
 from rana_qgis_plugin.widgets.publication_info_models import (
@@ -29,6 +33,8 @@ from rana_qgis_plugin.widgets.publication_info_models import (
     PublicationGeneralInfo,
     PublicationInfoModel,
 )
+
+INITIAL_WIDTH = 500
 
 
 class PublicationGeneralWidget(QWidget):
@@ -38,6 +44,8 @@ class PublicationGeneralWidget(QWidget):
         super().__init__(parent)
         self.labels: dict[str, QLabel] = {}
         self.setLayout(QVBoxLayout(self))
+        self.layout().setContentsMargins(0, 0, 0, 0)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.setup_ui()
 
     def setup_ui(self):
@@ -113,14 +121,23 @@ class PublicationMapsWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.status_label = QLabel()
+        self.status_label.hide()
         self.tree = QTreeWidget()
         self.tree.setColumnCount(2)
         self.tree.setHeaderLabels(["Name", "Type"])
         self.tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
         self.tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
+        self.tree.setSizeAdjustPolicy(QTreeWidget.SizeAdjustPolicy.AdjustToContents)
+        self.tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header = self.tree.header()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setStretchLastSection(False)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.tree)
+        layout.addWidget(self.tree, 1)
 
     def set_map_tree(
         self,
@@ -131,15 +148,21 @@ class PublicationMapsWidget(QWidget):
         """Display a map tree or its applicable empty state."""
         self.tree.clear()
         self.status_label.clear()
+        self.status_label.hide()
+        self.tree.hide()
         if maps_failed:
             self.status_label.setText("Maps could not be loaded")
+            self.status_label.show()
             return
         if not version_available:
             self.status_label.setText("No published version")
+            self.status_label.show()
             return
         for node in nodes:
             self._add_node(None, node)
         self.tree.expandAll()
+        if nodes:
+            self.tree.show()
 
     def _add_node(self, parent: QTreeWidgetItem | None, node: MapNode) -> None:
         item = QTreeWidgetItem(parent or self.tree)
@@ -149,12 +172,18 @@ class PublicationMapsWidget(QWidget):
             font = item.font(0)
             font.setBold(True)
             item.setFont(0, font)
+            item.setIcon(0, QgsApplication.getThemeIcon("mLayoutItemMap.svg"))
         elif node.kind == "folder":
-            item.setIcon(0, QgsApplication.getThemeIcon("mIconFolder.svg"))
+            item.setIcon(0, dir_icon)
+        elif node.file_missing:
+            item.setIcon(0, QgsApplication.getThemeIcon("mIconWarning.svg"))
         else:
-            item.setIcon(0, QgsApplication.getThemeIcon("mIconTableLayer.svg"))
+            item.setIcon(
+                0, QgsApplication.getThemeIcon(get_file_icon_name(node.data_type))
+            )
         if node.file_missing:
             item.setText(1, "File not found")
+            item.setToolTip(0, "File not found")
         for child in node.children or []:
             self._add_node(item, child)
 
@@ -172,12 +201,22 @@ class PublicationInfoDialog(InfoDialog):
         self.general_widget = None
         self.maps_widget = None
         super().__init__(error_signals, loader, "Publication information", parent)
+        # Wrapped text gives a tiny size hint; start at a readable width (not a minimum).
+        self.resize(INITIAL_WIDTH, self.height())
 
     def setup_boxes(self) -> list[QWidget]:
         """Create the General and Maps sections."""
         self.general_widget = PublicationGeneralWidget()
         self.maps_widget = PublicationMapsWidget()
         return [self.general_widget, self.maps_widget]
+
+    def setup_ui(self):
+        """Let the Maps section take the spare height instead of a trailing spacer."""
+        super().setup_ui()
+        layout = self._container.layout()
+        last = layout.itemAt(layout.count() - 1)
+        if last.spacerItem() is not None:
+            layout.takeAt(layout.count() - 1)
 
     def fetch(self):
         """Fetch publication details and its latest version's maps."""
@@ -222,3 +261,9 @@ class PublicationInfoDialog(InfoDialog):
             version_available=model.version is not None,
             maps_failed=model.maps_failed,
         )
+        has_rows = self.maps_widget.tree.topLevelItemCount() > 0
+        self.maps_widget.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Expanding if has_rows else QSizePolicy.Policy.Maximum,
+        )
+        self._container.layout().setStretchFactor(self.maps_widget, int(has_rows))

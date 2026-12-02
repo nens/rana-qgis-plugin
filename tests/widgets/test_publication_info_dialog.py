@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QPixmap
+from qgis.PyQt.QtWidgets import QHeaderView
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
@@ -253,3 +254,75 @@ def test_refresh_clears_error_after_recovery(qgis_application, signals, api):
 
     assert dialog.error_label.isHidden()
     assert dialog.general_widget.labels["name"].text() == "Publication"
+
+
+def test_maps_widget_sizes_type_column_to_contents(qgis_application):
+    widget = PublicationMapsWidget()
+    header = widget.tree.header()
+
+    assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
+    assert header.sectionResizeMode(1) == QHeaderView.ResizeMode.ResizeToContents
+    assert not header.stretchLastSection()
+
+
+def test_maps_widget_hides_status_label_unless_it_has_text(qgis_application):
+    widget = PublicationMapsWidget()
+    assert widget.status_label.isHidden()
+
+    widget.set_map_tree([], version_available=False)
+    assert not widget.status_label.isHidden()
+
+    widget.set_map_tree([MapNode("Map", "map")])
+    assert widget.status_label.isHidden()
+    assert not widget.tree.isHidden()
+
+
+def test_maps_widget_hides_empty_tree_in_empty_states(qgis_application):
+    widget = PublicationMapsWidget()
+    widget.set_map_tree([], maps_failed=True)
+
+    assert widget.tree.isHidden()
+
+
+def test_maps_widget_tree_height_follows_row_count(qgis_application):
+    def tree_hint_height(count):
+        widget = PublicationMapsWidget()
+        widget.set_map_tree([MapNode(f"Map {i}", "map") for i in range(count)])
+        return widget.tree.sizeHint().height()
+
+    assert tree_hint_height(3) < tree_hint_height(12)
+
+
+def test_maps_widget_icons_distinguish_maps_folders_and_layers(qgis_application):
+    widget = PublicationMapsWidget()
+    widget.set_map_tree(
+        [
+            MapNode(
+                "Map",
+                "map",
+                children=[
+                    MapNode("Folder", "folder"),
+                    MapNode("Roads", "layer", "vector"),
+                    MapNode("Missing", "layer", "vector", file_missing=True),
+                ],
+            )
+        ]
+    )
+    map_item = widget.tree.topLevelItem(0)
+    folder, roads, missing = (map_item.child(i) for i in range(3))
+
+    icons = [item.icon(0) for item in (map_item, folder, roads, missing)]
+    assert all(not icon.isNull() for icon in icons)
+    assert len({icon.cacheKey() for icon in icons}) == 4
+    assert missing.toolTip(0) == "File not found"
+    assert missing.text(1) == "File not found"
+
+
+def test_dialog_starts_at_initial_width_even_with_short_description(
+    qgis_application, signals, api
+):
+    api.details.return_value = {"id": "p1", "name": "Publication", "description": "Hi"}
+
+    dialog = PublicationInfoDialog({"id": "p1"}, None, signals, None)
+
+    assert dialog.width() == publication_info_dialog.INITIAL_WIDTH
