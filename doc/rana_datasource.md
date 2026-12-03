@@ -100,13 +100,16 @@ the web application) and Refresh.
 
 ### Publication: `RanaPublicationDataItem`
 
+The publication information action opens `PublicationInfoDialog` with the
+publication, project, error signals, and loader.
+
 Expanding a publication makes two requests: `get_publication_version_details(id,
 latest=True)` and `get_publication_version_files(id, version)`. The file response
 is indexed by file ID so that each layer can be resolved to its file. The whole
 subtree is then built eagerly: one `RanaPublicationFolderDataItem` per map, with
 nested folders and layers in API order. Failures are reported as follows:
 
-- no published version (404 on the latest version): an info item, no signal;
+- no publication version (404 on the latest version): an info item, no signal;
 - other fetch failures: a `QgsErrorItem` plus `fetch_error_occurred`;
 - no connection: a `QgsErrorItem` plus `connection_lost`.
 

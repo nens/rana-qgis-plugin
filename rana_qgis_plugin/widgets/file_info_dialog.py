@@ -3,16 +3,13 @@
 from typing import TYPE_CHECKING
 
 from qgis.gui import QgsCollapsibleGroupBox
-from qgis.PyQt.QtCore import Qt, QTimer
-from qgis.PyQt.QtGui import QPixmap, QShowEvent, QStandardItem, QStandardItemModel
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QPixmap, QStandardItem, QStandardItemModel
 from qgis.PyQt.QtWidgets import (
-    QDialog,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QPushButton,
-    QScrollArea,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -29,13 +26,13 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.generic import get_file_icon_name, get_threedi_api
 from rana_qgis_plugin.widgets.file_info_models import (
-    FieldValue,
     GeneralInfo,
-    InfoSection,
     RelatedFile,
     SchematisationFileInfoModel,
     get_file_info_model_class,
 )
+from rana_qgis_plugin.widgets.info_dialog import InfoDialog, make_item, update_label
+from rana_qgis_plugin.widgets.info_models import FieldValue, InfoSection
 from rana_qgis_plugin.widgets.utils_icons import get_icon_from_theme_as_pixmap
 
 if TYPE_CHECKING:
@@ -143,7 +140,7 @@ class RelatedFilesWidget(QWidget):
         self.table.setMaximumHeight(height + 10)
 
 
-class FileInfoDialog(QDialog):
+class FileInfoDialog(InfoDialog):
     """Display read-only metadata for one Rana file."""
 
     def __init__(
@@ -153,17 +150,16 @@ class FileInfoDialog(QDialog):
         loader: "Loader",
         parent=None,
     ):
-        super().__init__(parent)
         self.file_data = file_data
-        self.error_signals = error_signals
-        self.loader = loader
-        self.setWindowTitle(f"File information - {file_data.get('id', '')}")
-        self.setup_ui()
-        self.loader.avatar_updated.connect(self._on_avatar_updated)
-        self.refresh()
+        super().__init__(
+            error_signals,
+            loader,
+            f"File information - {file_data.get('id', '')}",
+            parent,
+        )
 
-    def setup_ui(self):
-        """Create section widgets and the dialog controls."""
+    def setup_boxes(self) -> list[QWidget]:
+        """Create the General, More information and Related files boxes."""
         self.general_box = QgsCollapsibleGroupBox("General")
         self.general_widget = GeneralInfoWidget(self.general_box)
         QVBoxLayout(self.general_box).addWidget(self.general_widget)
@@ -173,45 +169,29 @@ class FileInfoDialog(QDialog):
         self.files_box = QgsCollapsibleGroupBox("Related files")
         self.files_widget = RelatedFilesWidget(self.files_box)
         QVBoxLayout(self.files_box).addWidget(self.files_widget)
-        self._container = QWidget()
-        container_layout = QVBoxLayout(self._container)
-        container_layout.setContentsMargins(0, 0, 0, 0)
-        for box in (self.general_box, self.more_box, self.files_box):
-            container_layout.addWidget(box)
-        container_layout.addStretch()
-        self._scroll_area = QScrollArea()
-        self._scroll_area.setWidgetResizable(True)
-        self._scroll_area.setWidget(self._container)
+        return [self.general_box, self.more_box, self.files_box]
 
-        self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.clicked.connect(self.refresh)
-        self.error_label = QLabel()
-        self.error_label.setStyleSheet("color: red;")
-        self.error_label.hide()
-        buttons = QHBoxLayout()
-        buttons.addStretch()
-        buttons.addWidget(self.refresh_button)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self._scroll_area)
-        layout.addWidget(self.error_label)
-        layout.addLayout(buttons)
-
-    def _fetch_descriptor(self):
-        """Fetch the descriptor and update all section widgets."""
-        self.error_label.hide()
+    def fetch_descriptor(self):
+        """Fetch the descriptor, or return None after reporting the failure."""
         try:
-            descriptor = get_tenant_file_descriptor(self.file_data["descriptor_id"])
+            return get_tenant_file_descriptor(self.file_data["descriptor_id"])
         except NetworkUnavailableError:
             self.error_signals.connection_lost.emit()
             self.show_error("No connection to Rana")
-            return
         except RanaFetchError as error:
             self.error_signals.fetch_error_occurred.emit(str(error), False)
             self.show_error(f"Failed to load file information: {error}")
-            return
-        return descriptor
+        return None
 
-    def _populate_widgets(self, model):
+    def fetch(self):
+        """Fetch the descriptor and build the file info model."""
+        descriptor = self.fetch_descriptor()
+        if descriptor is None:
+            return None
+        model_class = get_file_info_model_class(self.file_data.get("data_type", ""))
+        return model_class(descriptor, self.file_data)
+
+    def populate(self, model) -> None:
         general_info = model.get_general_info()
         avatar = (
             self.loader.get_avatar_for_user(general_info.avatar_user)
@@ -225,69 +205,21 @@ class FileInfoDialog(QDialog):
         self.files_widget.update_related_files(related_files)
         self.files_box.setVisible(bool(related_files))
 
-    def _on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
+    def on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
+        """Show the uploader's avatar once it has been fetched."""
         user = self.file_data.get("user")
         if user and str(user.get("id")) == user_id:
             self.general_widget.labels["user_icon"].setPixmap(avatar)
-
-    def refresh(self):
-        """Fetch the descriptor and update all section widgets."""
-        self.refresh_button.setEnabled(False)
-        descriptor = self._fetch_descriptor()
-        if descriptor is None:
-            self.refresh_button.setEnabled(True)
-            return
-        model_class = get_file_info_model_class(self.file_data.get("data_type", ""))
-        self._populate_widgets(model_class(descriptor, self.file_data))
-        self.refresh_button.setEnabled(True)
-        if self.isVisible():
-            QTimer.singleShot(0, self._fit_to_content)
-
-    def _fit_to_content(self):
-        """Resize the dialog to show all content without scrolling.
-
-        Uses the vertical scrollbar's overflow (how many pixels are hidden)
-        to determine the extra height needed, and the container's natural
-        sizeHint for the preferred width (before setWidgetResizable squeezes it).
-        """
-        vbar = self._scroll_area.verticalScrollBar()
-        overflow_h = vbar.maximum()
-
-        margins = self.layout().contentsMargins()
-        natural_w = (
-            self._container.sizeHint().width() + margins.left() + margins.right() + 4
-        )
-        target_h = self.height() + overflow_h
-        target_w = max(self.width(), natural_w)
-
-        if screen := self.screen():
-            avail = screen.availableGeometry()
-            target_w = min(target_w, int(avail.width() * 0.85))
-            target_h = min(target_h, int(avail.height() * 0.85))
-
-        self.resize(target_w, target_h)
-
-    def show_error(self, message: str):
-        """Display an error while keeping refresh available."""
-        self.error_label.setText(message)
-        self.error_label.show()
-
-    def showEvent(self, event: QShowEvent):
-        """Resize to content after the first layout pass completes."""
-        super().showEvent(event)
-        QTimer.singleShot(0, self._fit_to_content)
 
 
 class SchematisationFileInfoDialog(FileInfoDialog):
     """Display schematisation metadata with its additional API resources."""
 
-    def refresh(self):
+    def fetch(self):
         """Fetch descriptor, schematisation, and model independently."""
-        self.refresh_button.setEnabled(False)
-        descriptor = self._fetch_descriptor()
+        descriptor = self.fetch_descriptor()
         if descriptor is None:
-            self.refresh_button.setEnabled(True)
-            return
+            return None
         schematisation = None
         try:
             schematisation = get_threedi_schematisation(self.file_data["descriptor_id"])
@@ -318,25 +250,9 @@ class SchematisationFileInfoDialog(FileInfoDialog):
                 self.error_signals.fetch_error_occurred.emit(str(e), False)
                 self.show_error("Failed to load HCC model details")
 
-        model = SchematisationFileInfoModel(
+        return SchematisationFileInfoModel(
             descriptor,
             file_data=self.file_data,
             schematisation_data=schematisation,
             threedi_model_data=threedi_model,
         )
-        self._populate_widgets(model)
-        self.refresh_button.setEnabled(True)
-        if self.isVisible():
-            QTimer.singleShot(0, self._fit_to_content)
-
-
-def update_label(label: QLabel, field: FieldValue):
-    """Update a label from a safe model field."""
-    label.setText("N/A" if field.value is None else str(field.value))
-    label.setStyleSheet("color: red;" if field.error else "")
-    label.setToolTip(field.error_msg if field.error else "")
-
-
-def make_item(field: FieldValue) -> QStandardItem:
-    """Create a table item from a safe model field."""
-    return QStandardItem("N/A" if field.value is None else str(field.value))

@@ -23,6 +23,7 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
+from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDialog
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
@@ -332,7 +333,7 @@ class RanaPublicationDataItem(QgsDataItem):
         if self.state() != Qgis.BrowserItemState.Populated:
             return False
         if self.built_version is None:
-            # The last build failed (including "no published version"); retry
+            # The last build failed (including a missing version); retry
             # rather than keep a stale error item.
             return True
         if fresh.latest_version is None:
@@ -350,7 +351,7 @@ class RanaPublicationDataItem(QgsDataItem):
             return [QgsErrorItem(self, "No connection to Rana", self.path())]
         except RanaFetchError as error:
             if error.status_code == 404:
-                return [QgsErrorItem(self, "No published version", self.path())]
+                return []
             self.error_signals.fetch_error_occurred.emit(str(error), True)
             return [QgsErrorItem(self, "Failed to load publication", self.path())]
 
@@ -401,6 +402,12 @@ class RanaPublicationDataItem(QgsDataItem):
                 q_action.triggered.connect(lambda: self.open_all_layers())
             elif action is RanaAction.REFRESH:
                 q_action.triggered.connect(lambda: self.full_refresh())
+            elif action is RanaAction.PUBLICATION_INFO:
+                q_action.triggered.connect(
+                    lambda checked=False, parent=parent: self.show_publication_info(
+                        parent
+                    )
+                )
             else:
                 q_action.triggered.connect(
                     lambda checked=False, action=action: notify_not_available(
@@ -409,6 +416,12 @@ class RanaPublicationDataItem(QgsDataItem):
                 )
             actions.append(q_action)
         return actions
+
+    def show_publication_info(self, parent) -> None:
+        """Open the publication information dialog."""
+        PublicationInfoDialog(
+            self.publication, self.project, self.error_signals, self.loader, parent
+        ).exec()
 
     def open_all_layers(self) -> None:
         """Open every layer in the publication, populating it first if needed.

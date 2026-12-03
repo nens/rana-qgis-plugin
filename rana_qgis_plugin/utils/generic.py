@@ -87,7 +87,7 @@ def parse_url(url: str) -> Tuple[Dict[Any, Any], Dict[Any, Any]]:
     return path_params, query_params
 
 
-def get_file_icon_name(data_type: str) -> str:
+def get_file_icon_name(data_type: str | None) -> str:
     # Ensure that data_type is a string so we can safely use string operations
     if not data_type:
         data_type = ""
