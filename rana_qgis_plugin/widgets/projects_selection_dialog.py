@@ -529,7 +529,6 @@ class ProjectsSelectionDialog(QDialog):
         self.filter_bar.set_combo_items("who", combo_items)
 
     def accept(self):
-        self.disconnect_avatar_updated()
         set_hidden_projects(
             base_url(),
             get_tenant_id(),
@@ -537,12 +536,13 @@ class ProjectsSelectionDialog(QDialog):
         )
         super().accept()
 
-    def reject(self):
+    def done(self, result: int) -> None:
+        """Stop receiving avatar updates before the dialog closes."""
         self.disconnect_avatar_updated()
-        super().reject()
+        super().done(result)
 
     def disconnect_avatar_updated(self):
         try:
             self.loader.avatar_updated.disconnect(self.on_avatar_updated)
-        except TypeError:
+        except (TypeError, RuntimeError):
             pass
