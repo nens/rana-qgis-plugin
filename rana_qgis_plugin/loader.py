@@ -67,7 +67,11 @@ from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
     finish_raster_upload,
 )
-from rana_qgis_plugin.layer_management.sync_lock import LayerLockRegistry, sync_key
+from rana_qgis_plugin.layer_management.sync_lock import (
+    LayerLockRegistry,
+    SyncKey,
+    sync_key,
+)
 from rana_qgis_plugin.layer_management.upload_lock import FileLock, lock_jobs
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.simulation.model_selection import ModelSelectionDialog
@@ -2843,11 +2847,34 @@ class Loader(QObject):
         self.release_scenario_action()
 
     def resolve_schematisation(self, request: OpenSchematisationRequest) -> None:
+        """Open a schematisation, guarding against concurrent opens of the same file.
+
+        The lock is taken before any interactive dialog (which spins a nested
+        event loop, so repeated clicks would otherwise start a second open) and
+        is held until the download completes or terminates.
+        """
+        key = sync_key(request.project["id"], request.file_item["id"])
+        if not self.layer_lock_registry.acquire(key):
+            self.communication.bar_warn("This schematisation is already being opened.")
+            return
+        submitted = False
+        try:
+            submitted = self.prepare_and_submit_schematisation(request, key)
+        finally:
+            if not submitted:
+                self.layer_lock_registry.release(key)
+
+    def prepare_and_submit_schematisation(
+        self, request: OpenSchematisationRequest, key: SyncKey
+    ) -> bool:
         """Fetch metadata and resolve the local download directory for a schematisation.
 
         Calls the interactive Replace/Store/Cancel decision tree when an
         existing local WIP conflicts with the requested revision.  Does
         nothing (and shows no error) when the user cancels.
+
+        Returns True when a download task was submitted; the lock *key* is then
+        released by the task's completion/termination signals.
         """
         try:
             metadata = get_threedi_schematisation(request.file_item["descriptor_id"])
@@ -2860,7 +2887,7 @@ class Loader(QObject):
                     self.communication.bar_error(
                         "Not authenticated with HCC API — cannot open schematisation."
                     )
-                    return
+                    return False
                 revision = (
                     ThreediCalls(threedi_api)
                     .fetch_schematisation_revision(
@@ -2883,21 +2910,21 @@ class Loader(QObject):
             ApiException,
         ) as exc:
             self.communication.bar_error(f"Invalid schematisation metadata: {exc}")
-            return None
+            return False
 
         threedi_api = get_threedi_api()
         if threedi_api is None:
             self.communication.bar_error(
                 "Not authenticated with HCC API — cannot open schematisation."
             )
-            return
+            return False
 
         working_dir = hcc_working_dir()
         if not working_dir:
             self.communication.bar_error(
                 "No working directory configured — set it in the HCC settings."
             )
-            return
+            return False
 
         result = resolve_schematisation_download_dir(
             self.communication,
@@ -2908,7 +2935,7 @@ class Loader(QObject):
             threedi_api,
         )
         if result is None:
-            return  # user cancelled
+            return False  # user cancelled
 
         target_dir, local_schematisation, wip_replace_requested = result
         writable, error = ensure_writable_directory(target_dir)
@@ -2916,7 +2943,7 @@ class Loader(QObject):
             self.communication.bar_error(
                 f"Cannot write to schematisation directory '{target_dir}': {error}"
             )
-            return
+            return False
         # Build the downloader
         download_context = SchematisationRevisionDownloadContext(Path(target_dir))
         downloader = SchematisationRevisionDownloader(
@@ -2931,7 +2958,7 @@ class Loader(QObject):
         task_manager = QgsApplication.taskManager()
         if task_manager is None:
             self.communication.bar_error("Could not start schematisation download.")
-            return
+            return False
 
         revision_number = int(revision.get("number"))
         project_name = request.project.get("name", "")
@@ -2968,9 +2995,12 @@ class Loader(QObject):
             lambda _: self.communication.bar_info("Schematisation downloaded!", dur=10)
         )
         task.taskCompleted.connect(self.communication.clear_message_bar)
+        task.taskCompleted.connect(lambda: self.layer_lock_registry.release(key))
+        task.taskTerminated.connect(lambda: self.layer_lock_registry.release(key))
         task.taskTerminated.connect(lambda: self.handle_download_terminated(task))
         self._track_task(task)
         task_manager.addTask(task)
+        return True
 
     def open_file(self, local_file_path: str, project: dict, file_item: dict) -> None:
         ref = RanaLayerRef(
