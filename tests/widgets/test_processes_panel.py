@@ -866,3 +866,46 @@ def test_collapsed_log_does_not_fetch_logs(qgis_application, loader):
         panel._refresh_selected_job_logs()
 
     fetch_logs.assert_not_called()
+
+
+def test_avatar_updates_are_connected_only_while_panel_is_shown(
+    qgis_application, loader
+):
+    panel = ProcessesPanel(
+        {"id": "project-1", "slug": "project"}, ApiErrorSignals(), loader
+    )
+    assert loader.receivers(loader.avatar_updated) == 0
+
+    panel.show()
+    assert loader.receivers(loader.avatar_updated) == 1
+
+    panel.hide()
+    assert loader.receivers(loader.avatar_updated) == 0
+
+    panel.show()
+    panel.show()
+    assert loader.receivers(loader.avatar_updated) == 1
+
+    panel.stop_polling()
+    assert loader.receivers(loader.avatar_updated) == 0
+
+
+def test_hiding_panel_discards_in_flight_logs_result(qgis_application, loader):
+    panel = ProcessesPanel(
+        {"id": "project-1", "slug": "project"}, ApiErrorSignals(), loader
+    )
+    panel.model.update_jobs([make_job(1, "Job")])
+    panel._log_box.setCollapsed(False)
+    with patch(
+        "rana_qgis_plugin.workers.rana_jobs.get_job_logs",
+        return_value={"items": [{"timestamp": "t", "log_level": 20, "message": "m"}]},
+    ):
+        select_first_row(panel)
+        task = panel._logs_task
+        panel.hide()
+        panel.hideEvent(None)
+        assert task is not None
+        assert task.run()
+        task.taskCompleted.emit()
+
+    assert panel.logs.toPlainText() == ""
