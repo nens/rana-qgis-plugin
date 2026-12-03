@@ -9,7 +9,6 @@ The file information feature presents read-only metadata for one Rana file in a 
 
 The model layer does not depend on Qt. This keeps API-shape handling, formatting, and missing-data behavior testable independently from the UI.
 
-
 ## Presentation models
 
 
@@ -80,18 +79,28 @@ Widgets render a `None` value as `N/A`; fields marked as errors are displayed in
 2. `MoreInfoWidget` uses a form layout. It reuses existing labels and adds labels only for new row keys.
 3. `RelatedFilesWidget` uses a read-only `QTableView` backed by a `QStandardItemModel` with **Name**, **Type**, and **Size** columns.
 
-The `SchematisationFileInfoDialog` modifies the `refresh` method with extra api calls to retrieve the schematisation and 3Di model.
+The `SchematisationFileInfoDialog` extends the fetch step with extra API calls
+to retrieve the schematisation and 3Di model. Both file and publication
+dialogs share the generic `InfoDialog` shell for the scroll area, refresh
+button, and error display.
+
+`InfoDialog` owns the shared shell; subclasses implement `fetch()` and
+`populate(model)`.
 
 ```mermaid
 classDiagram
+    class InfoDialog {
+        refresh()
+        fetch()
+        populate(model)
+    }
     class FileInfoDialog {
         file_data: FileInfoModel
-        refresh()
-        _fetch_descriptor()
-        _populate_widgets(model)
+        fetch()
+        populate(model)
     }
     class SchematisationFileInfoDialog {
-        refresh()
+        fetch()
     }
     class GeneralInfoWidget {
         update(GeneralInfo)
@@ -102,6 +111,7 @@ classDiagram
     class RelatedFilesWidget {
         update(list~RelatedFile~)
     }
+    InfoDialog <|-- FileInfoDialog
     FileInfoDialog <|-- SchematisationFileInfoDialog
     FileInfoDialog o-- GeneralInfoWidget
     FileInfoDialog o-- MoreInfoWidget
@@ -148,4 +158,3 @@ The dialog must remain usable when individual metadata fields or auxiliary resou
 - Descriptor fetch failures emit `fetch_error_occurred`.
 - Schematisation and 3Di model failures are logged and shown as dialog errors; available sections are still populated.
 - The **Refresh** button remains available after an error so the user can retry.
-
