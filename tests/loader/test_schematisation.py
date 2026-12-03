@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.layer_management.sync_lock import sync_key
 from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.utils.api import RanaPostError
 from rana_qgis_plugin.utils.data_models import (
@@ -17,8 +18,10 @@ from rana_qgis_plugin.utils.data_models import (
 def test_resolve_schematisation_rejects_invalid_metadata():
     communication = MagicMock()
     loader = Loader(communication)
-    request = MagicMock()
-    request.file_item = {"descriptor_id": "descriptor"}
+    request = OpenSchematisationRequest(
+        project={"id": "project"},
+        file_item={"id": "folder/schema.gpkg", "descriptor_id": "descriptor"},
+    )
 
     with (
         patch(
@@ -31,13 +34,18 @@ def test_resolve_schematisation_rejects_invalid_metadata():
 
     communication.bar_error.assert_called_once()
     resolve.assert_not_called()
+    assert not loader.layer_lock_registry.is_locked(
+        sync_key("project", "folder/schema.gpkg")
+    )
 
 
 def test_resolve_schematisation_rejects_unwritable_directory():
     communication = MagicMock()
     loader = Loader(communication)
-    request = MagicMock()
-    request.file_item = {"descriptor_id": "descriptor"}
+    request = OpenSchematisationRequest(
+        project={"id": "project"},
+        file_item={"id": "folder/schema.gpkg", "descriptor_id": "descriptor"},
+    )
     metadata = {
         "schematisation": {"id": 1, "name": "Schema"},
         "latest_revision": {"id": 2, "number": 3, "sqlite": {}, "rasters": []},
@@ -60,6 +68,90 @@ def test_resolve_schematisation_rejects_unwritable_directory():
         loader.resolve_schematisation(request)
 
     communication.bar_error.assert_called_once()
+    assert not loader.layer_lock_registry.is_locked(
+        sync_key("project", "folder/schema.gpkg")
+    )
+
+
+def test_resolve_schematisation_rejects_reopen_while_in_progress():
+    communication = MagicMock()
+    loader = Loader(communication)
+    request = OpenSchematisationRequest(
+        project={"id": "project"},
+        file_item={"id": "folder/schema.gpkg", "descriptor_id": "descriptor"},
+    )
+    key = sync_key("project", "folder/schema.gpkg")
+    loader.layer_lock_registry.acquire(key)
+
+    with patch("rana_qgis_plugin.loader.get_threedi_schematisation") as get_metadata:
+        loader.resolve_schematisation(request)
+
+    get_metadata.assert_not_called()
+    communication.bar_warn.assert_called_once()
+    assert loader.layer_lock_registry.is_locked(key)
+
+
+def test_resolve_schematisation_releases_lock_when_user_cancels():
+    loader = Loader(MagicMock())
+    request = OpenSchematisationRequest(
+        project={"id": "project"},
+        file_item={"id": "folder/schema.gpkg", "descriptor_id": "descriptor"},
+    )
+    metadata = {
+        "schematisation": {"id": 1, "name": "Schema"},
+        "latest_revision": {"id": 2, "number": 3, "sqlite": {}, "rasters": []},
+    }
+    with (
+        patch(
+            "rana_qgis_plugin.loader.get_threedi_schematisation", return_value=metadata
+        ),
+        patch("rana_qgis_plugin.loader.get_threedi_api", return_value=MagicMock()),
+        patch("rana_qgis_plugin.loader.hcc_working_dir", return_value="/tmp"),
+        patch(
+            "rana_qgis_plugin.loader.resolve_schematisation_download_dir",
+            return_value=None,
+        ),
+    ):
+        loader.resolve_schematisation(request)
+
+    assert not loader.layer_lock_registry.is_locked(
+        sync_key("project", "folder/schema.gpkg")
+    )
+
+
+def test_resolve_schematisation_second_open_during_dialog_is_rejected():
+    communication = MagicMock()
+    loader = Loader(communication)
+    request = OpenSchematisationRequest(
+        project={"id": "project"},
+        file_item={"id": "folder/schema.gpkg", "descriptor_id": "descriptor"},
+    )
+    metadata = {
+        "schematisation": {"id": 1, "name": "Schema"},
+        "latest_revision": {"id": 2, "number": 3, "sqlite": {}, "rasters": []},
+    }
+
+    def reenter(*args, **kwargs):
+        # Simulates a repeated click handled by the dialog's nested event loop.
+        loader.resolve_schematisation(request)
+        return None
+
+    with (
+        patch(
+            "rana_qgis_plugin.loader.get_threedi_schematisation", return_value=metadata
+        ) as get_metadata,
+        patch("rana_qgis_plugin.loader.get_threedi_api", return_value=MagicMock()),
+        patch("rana_qgis_plugin.loader.hcc_working_dir", return_value="/tmp"),
+        patch(
+            "rana_qgis_plugin.loader.resolve_schematisation_download_dir",
+            side_effect=reenter,
+        ) as resolve,
+    ):
+        loader.resolve_schematisation(request)
+
+    get_metadata.assert_called_once()
+    resolve.assert_called_once()
+    communication.bar_warn.assert_called_once()
 
 
 def test_save_revision_requires_authenticated_api(step_bar):
