@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 
 from qgis.core import QgsApplication
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QFont
 from qgis.PyQt.QtWidgets import (
-    QApplication,
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -23,6 +21,7 @@ from qgis.PyQt.QtWidgets import (
 
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError, get_tenant_project_files
+from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.widgets.name_input_dialog import (
     NameInputDialog,
     validate_item_name,
@@ -31,15 +30,6 @@ from rana_qgis_plugin.widgets.name_input_dialog import (
 PLACEHOLDER_ROLE = Qt.ItemDataRole.UserRole + 1
 VIRTUAL_ROLE = Qt.ItemDataRole.UserRole + 2
 VIRTUAL_TOOLTIP = "New folder, created when results are uploaded"
-
-
-@contextmanager
-def busy_cursor() -> Iterator[None]:
-    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-    try:
-        yield
-    finally:
-        QApplication.restoreOverrideCursor()
 
 
 def error_message(error: Exception) -> str:

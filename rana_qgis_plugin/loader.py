@@ -24,7 +24,6 @@ from qgis.PyQt.QtCore import (
 )
 from qgis.PyQt.QtGui import QImage, QPixmap
 from qgis.PyQt.QtWidgets import (
-    QApplication,
     QDialog,
     QDockWidget,
     QFileDialog,
@@ -125,6 +124,7 @@ from rana_qgis_plugin.utils.data_models import (
 )
 from rana_qgis_plugin.utils.filesystem import ensure_writable_directory
 from rana_qgis_plugin.utils.generic import (
+    busy_cursor,
     get_editable_layers_for_file,
     get_threedi_api,
     get_threedi_organisations,
@@ -2020,9 +2020,9 @@ class Loader(QObject):
                 return None
         # Preparing converts live layers on the main thread and blocks the UI, so
         # only a wait cursor is shown: a message bar would not repaint before the block.
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            prepared = prepare_style_items(items)
+            with busy_cursor():
+                prepared = prepare_style_items(items)
         except Exception:
             self.communication.log_err(
                 f"Style preparation failed:\n{traceback.format_exc()}"
@@ -2031,8 +2031,6 @@ class Loader(QObject):
             self.release_sync_keys(keys)
             discard_layer_sources(items)
             return None
-        finally:
-            QApplication.restoreOverrideCursor()
         task = StyleUploadTask(prepared)
         task.rana_sync_keys = keys
         task.item_started.connect(
