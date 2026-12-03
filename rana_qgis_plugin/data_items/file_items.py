@@ -444,7 +444,6 @@ class RanaFileDataItem(QgsDataItem):
                         self.file_item,
                         cast(str, self.descriptor_id),
                         self.error_signals,
-                        parent,
                         lambda: self.show_revision_history(parent),
                     )
                 )
@@ -454,7 +453,6 @@ class RanaFileDataItem(QgsDataItem):
                         self.project,
                         self.file_item,
                         cast(str, self.descriptor_id),
-                        parent,
                         self.error_signals,
                     )
                 )

@@ -556,7 +556,7 @@ def test_model_start_notifies_with_returned_job_id_and_signals():
     assert row.metadata["is_generating"] is True
     assert "being generated" in row.metadata["model_tooltip"]
     dialog.loader.create_model_for_revision.assert_called_once_with(
-        dialog.project, 1, "Schematisation", 2, dialog.error_signals, dialog
+        dialog.project, 1, "Schematisation", 2, dialog.error_signals
     )
     assert button.setEnabled.call_args_list == [call(False), call(False)]
 

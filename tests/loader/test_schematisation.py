@@ -211,7 +211,7 @@ def test_commit_opened_revision_cancel_stops_before_save():
         ),
         patch.object(loader, "save_revision") as save_revision,
     ):
-        assert loader.commit_opened_revision(group, None, ApiErrorSignals()) is None
+        assert loader.commit_opened_revision(group, ApiErrorSignals()) is None
 
     save_revision.assert_not_called()
     communication.clear_message_bar.assert_not_called()
@@ -242,7 +242,7 @@ def test_commit_opened_revision_reports_layer_save_failure(step_bar):
         ),
         patch.object(loader, "save_revision") as save_revision,
     ):
-        assert loader.commit_opened_revision(group, None, ApiErrorSignals()) is None
+        assert loader.commit_opened_revision(group, ApiErrorSignals()) is None
 
     save_revision.assert_not_called()
     communication.bar_error.assert_called_once_with(
@@ -264,7 +264,7 @@ def test_commit_opened_revision_locked_stops_before_prompt():
     }.get
 
     with patch("rana_qgis_plugin.loader.get_editable_layers_for_file") as get_editable:
-        assert loader.commit_opened_revision(group, None, ApiErrorSignals()) is None
+        assert loader.commit_opened_revision(group, ApiErrorSignals()) is None
 
     get_editable.assert_not_called()
     communication.custom_ask.assert_not_called()

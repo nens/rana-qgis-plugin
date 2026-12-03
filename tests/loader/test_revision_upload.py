@@ -135,12 +135,7 @@ def test_model_hand_off_points_to_processes_with_given_project(message_bar_loade
 
     start.assert_called_once_with("project", 1, "Model", 7, False)
     get_project.assert_not_called()
-    assert point_user.call_args.args[:4] == (
-        PROJECT,
-        ["job-9"],
-        error_signals,
-        communication.iface.mainWindow(),
-    )
+    assert point_user.call_args.args[:3] == (PROJECT, ["job-9"], error_signals)
     assert message_bar.items() == []
     communication.bar_info.assert_not_called()
 

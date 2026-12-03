@@ -44,5 +44,5 @@ Implements ../design.md: remove `parent` from `Loader` workflow methods so dialo
 
 ## Progress
 - [x] Task 1: Schematisation and upload chain
-- [ ] Task 2: Simulation and revision chain
+- [x] Task 2: Simulation and revision chain
 - [ ] Task 3: Item-owned dialogs and audit

@@ -20,7 +20,7 @@ def test_start_simulation_requires_working_directory():
         patch("rana_qgis_plugin.loader.Path.mkdir") as mkdir,
         patch("rana_qgis_plugin.loader.hcc_working_dir", return_value=""),
     ):
-        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals(), None)
+        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals())
 
     mkdir.assert_not_called()
     communication.show_warn.assert_called_once_with(
@@ -48,7 +48,6 @@ def test_start_simulation_threads_error_signals_to_runner_completion():
             [],
             {"id": "project-id"},
             {"id": "file"},
-            parent="parent",
             error_signals=error_signals,
         )
 
@@ -62,7 +61,7 @@ def test_start_simulation_threads_error_signals_to_runner_completion():
         completion("done", ["simulation"])
 
     start.assert_called_once_with(
-        {"id": "project-id"}, {"id": "file"}, ["simulation"], error_signals, "parent"
+        {"id": "project-id"}, {"id": "file"}, ["simulation"], error_signals
     )
 
 
@@ -78,7 +77,7 @@ def test_start_simulation_requires_organisations():
         patch("rana_qgis_plugin.loader.get_threedi_organisations", return_value=[]),
     ):
         calls.fetch_organisations.return_value = []
-        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals(), None)
+        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals())
 
     communication.show_warn.assert_called_once_with(
         "No organisation available for this simulation"
@@ -98,7 +97,7 @@ def test_start_simulation_requires_valid_model():
     ):
         calls.fetch_organisations.return_value = [MagicMock()]
         calls.fetch_schematisation_revision_3di_models.return_value = []
-        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals(), None)
+        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals())
 
     communication.show_warn.assert_called_once_with(
         "No enabled valid model for this schematisation revision"
@@ -190,7 +189,7 @@ def test_start_simulation_preserves_organisation_uuid_format():
     ):
         calls.fetch_organisations.return_value = [organisation]
         calls.fetch_schematisation_revision_3di_models.return_value = [model]
-        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals(), None)
+        loader.start_simulation({}, {}, 1, 2, ApiErrorSignals())
 
     calls.fetch_organisations.assert_called_once_with(
         ["12345678-1234-1234-1234-123456789abc"]
@@ -245,7 +244,6 @@ def test_start_simulation_tracker_process_starts_trackers_for_simulations():
         {"id": "project-id", "slug": "project-slug"},
         ["job-id"],
         error_signals,
-        None,
     )
     communication.bar_info.assert_called_once_with("1 simulation(s) started.")
 
@@ -292,7 +290,6 @@ def test_start_simulation_tracker_process_continues_after_failure():
         {"id": "project-id", "slug": "project-slug"},
         ["job-id"],
         error_signals,
-        None,
     )
     communication.bar_info.assert_called_once_with("1 simulation(s) started.")
 
@@ -324,10 +321,10 @@ def test_point_user_to_processes_asks_then_opens_and_highlights():
     dock.isFloating.return_value = True
 
     with patch.object(loader, "open_processes_dock", return_value=dock) as open_dock:
-        loader.point_user_to_processes(project, ["job-id"], error_signals, "parent")
+        loader.point_user_to_processes(project, ["job-id"], error_signals)
 
     communication.ask.assert_called_once_with(
-        "parent", "Processes", "Track progress in the Processes window?"
+        None, "Processes", "Track progress in the Processes window?"
     )
     open_dock.assert_called_once_with(project, error_signals)
     dock.widget.return_value.highlight_jobs.assert_called_once_with(["job-id"])
