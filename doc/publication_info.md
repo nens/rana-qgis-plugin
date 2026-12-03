@@ -8,7 +8,7 @@ publication in a Qt dialog. `PublicationInfoDialog` uses the shared
 Refresh button, error display, and content sizing.
 
 The dialog shows the publication's name, description, creator, avatar, and
-dates, followed by the maps, folders, and layers in its latest published
+dates, followed by the maps, folders, and layers in its latest
 version. It is opened from the publication context menu.
 
 ## Presentation models
@@ -67,8 +67,9 @@ clicked. A successful response builds a `PublicationInfoModel` and populates
 both sections.
 
 If the publication details cannot be loaded, the dialog reports the error and
-does not populate. If there is no published version, the general information
-is shown and the maps section indicates that no maps are available. Failures
+does not populate. If the publication has no version (the API returns 404),
+this is not an error: the general information is shown and the maps table is
+simply empty. Failures
 while loading version details or files still show the general information and
 report that the maps could not be loaded.
 

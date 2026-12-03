@@ -141,7 +141,6 @@ class PublicationMapsWidget(QWidget):
     def set_map_tree(
         self,
         nodes: list[MapNode],
-        version_available: bool = True,
         maps_failed: bool = False,
     ) -> None:
         """Display a map tree or its applicable empty state."""
@@ -153,15 +152,10 @@ class PublicationMapsWidget(QWidget):
             self.status_label.setText("Maps could not be loaded")
             self.status_label.show()
             return
-        if not version_available:
-            self.status_label.setText("No published version")
-            self.status_label.show()
-            return
         for node in nodes:
             self._add_node(None, node)
         self.tree.expandAll()
-        if nodes:
-            self.tree.show()
+        self.tree.show()
 
     def _add_node(self, parent: QTreeWidgetItem | None, node: MapNode) -> None:
         item = QTreeWidgetItem(parent or self.tree)
@@ -265,7 +259,6 @@ class PublicationInfoDialog(InfoDialog):
         )
         self.maps_widget.set_map_tree(
             model.get_map_tree(),
-            version_available=model.version is not None,
             maps_failed=model.maps_failed,
         )
         has_rows = self.maps_widget.tree.topLevelItemCount() > 0

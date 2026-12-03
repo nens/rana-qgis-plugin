@@ -144,8 +144,6 @@ def test_maps_widget_renders_tree_and_expands_all_nodes(qgis_application):
 
 def test_maps_widget_shows_empty_states(qgis_application):
     widget = PublicationMapsWidget()
-    widget.set_map_tree([], version_available=False)
-    assert widget.status_label.text() == "No published version"
     widget.set_map_tree([], maps_failed=True)
     assert widget.status_label.text() == "Maps could not be loaded"
 
@@ -240,7 +238,9 @@ def test_fetch_version_404_is_not_an_error(qgis_application, signals, loader, ap
     assert received == []
     assert dialog.error_label.isHidden()
     assert dialog.general_widget.labels["name"].text() == "Publication"
-    assert dialog.maps_widget.status_label.text() == "No published version"
+    assert dialog.maps_widget.status_label.isHidden()
+    assert not dialog.maps_widget.tree.isHidden()
+    assert dialog.maps_widget.tree.topLevelItemCount() == 0
 
 
 def test_fetch_details_failure_aborts(qgis_application, signals, loader, api):
@@ -319,7 +319,7 @@ def test_maps_widget_hides_status_label_unless_it_has_text(qgis_application):
     widget = PublicationMapsWidget()
     assert widget.status_label.isHidden()
 
-    widget.set_map_tree([], version_available=False)
+    widget.set_map_tree([], maps_failed=True)
     assert not widget.status_label.isHidden()
 
     widget.set_map_tree([MapNode("Map", "map")])

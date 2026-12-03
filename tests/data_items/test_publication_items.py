@@ -256,7 +256,7 @@ def test_publication_without_published_version_is_not_an_error(qgis_application)
     ):
         children = make_publication_item(signals).createChildren()
 
-    assert children[0].name() == "No published version"
+    assert children == []
     fetch_error.assert_not_called()
 
 

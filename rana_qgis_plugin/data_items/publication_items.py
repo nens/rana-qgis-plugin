@@ -333,7 +333,7 @@ class RanaPublicationDataItem(QgsDataItem):
         if self.state() != Qgis.BrowserItemState.Populated:
             return False
         if self.built_version is None:
-            # The last build failed (including "no published version"); retry
+            # The last build failed (including a missing version); retry
             # rather than keep a stale error item.
             return True
         if fresh.latest_version is None:
@@ -351,7 +351,7 @@ class RanaPublicationDataItem(QgsDataItem):
             return [QgsErrorItem(self, "No connection to Rana", self.path())]
         except RanaFetchError as error:
             if error.status_code == 404:
-                return [QgsErrorItem(self, "No published version", self.path())]
+                return []
             self.error_signals.fetch_error_occurred.emit(str(error), True)
             return [QgsErrorItem(self, "Failed to load publication", self.path())]
 
