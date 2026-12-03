@@ -3,7 +3,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.widgets.version_history_dialog import (
+    HistoryDialog,
     SchematisationRevisionHistoryDialog,
     get_model_state,
 )
@@ -145,3 +147,16 @@ def test_fetch_page_propagates_generating_model_fetch_error():
     ):
         with pytest.raises(RuntimeError, match="request failed"):
             dialog.fetch_page(None)
+
+
+@pytest.mark.parametrize("close", ["accept", "reject"])
+def test_closing_cancels_in_flight_fetch(qgis_application, close):
+    dialog = HistoryDialog(ApiErrorSignals())
+    task = MagicMock()
+    dialog.current_task = task
+
+    getattr(dialog, close)()
+
+    task.cancel.assert_called_once()
+    assert dialog.current_task is None
+    assert dialog._closed
