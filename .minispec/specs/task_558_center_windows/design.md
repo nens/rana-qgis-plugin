@@ -1,6 +1,6 @@
 ---
 feature: task_558_center_windows
-status: planned
+status: implemented
 created: 2026-12-03
 decisions: [20261203-1500-dialog-parent-centering]
 ---

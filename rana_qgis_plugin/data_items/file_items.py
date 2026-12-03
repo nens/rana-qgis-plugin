@@ -10,6 +10,7 @@ from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction, QMenu, QMessageBox
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.communication import resolve_parent
 from rana_qgis_plugin.data_items.rana_actions import (
     RanaAction,
     create_separator,
@@ -192,17 +193,17 @@ class RanaFileFolderDataItem(QgsDataItem):
                     )
                 )
             elif action is RanaAction.VERSION_HISTORY:
-                q_action.triggered.connect(lambda: self.show_history(parent))
+                q_action.triggered.connect(lambda: self.show_history())
             actions.append(q_action)
         return actions
 
-    def show_history(self, parent) -> None:
+    def show_history(self) -> None:
         """Open generic history for this folder or the Files root."""
         RanaHistoryDialog(
             self.project["id"],
             self.folder_path,
             self.error_signals,
-            parent,
+            resolve_parent(),
         ).exec()
 
     def refresh_if_populated(self) -> None:
@@ -436,7 +437,7 @@ class RanaFileDataItem(QgsDataItem):
             q_action.setIcon(action.icon)
             q_action.setToolTip(get_action_tooltip(action))
             if action is RanaAction.VIEW_FILE_INFO:
-                q_action.triggered.connect(lambda: self.show_file_info(parent))
+                q_action.triggered.connect(lambda: self.show_file_info())
             elif action is RanaAction.START_SIMULATION:
                 q_action.triggered.connect(
                     lambda: self.loader.handle_simulation_request_for_latest_revision(
@@ -444,7 +445,7 @@ class RanaFileDataItem(QgsDataItem):
                         self.file_item,
                         cast(str, self.descriptor_id),
                         self.error_signals,
-                        lambda: self.show_revision_history(parent),
+                        lambda: self.show_revision_history(),
                     )
                 )
             elif action is RanaAction.SAVE_LOCAL_REVISION:
@@ -458,11 +459,9 @@ class RanaFileDataItem(QgsDataItem):
                 )
             elif action is RanaAction.VERSION_HISTORY:
                 if self.data_type == "threedi_schematisation":
-                    q_action.triggered.connect(
-                        lambda: self.show_revision_history(parent)
-                    )
+                    q_action.triggered.connect(lambda: self.show_revision_history())
                 else:
-                    q_action.triggered.connect(lambda: self.show_history(parent))
+                    q_action.triggered.connect(lambda: self.show_history())
             elif action is RanaAction.DELETE:
                 q_action.triggered.connect(lambda: self.delete_file(parent))
             elif action is RanaAction.RENAME:
@@ -488,16 +487,16 @@ class RanaFileDataItem(QgsDataItem):
             actions.append(q_action)
         return actions
 
-    def show_history(self, parent) -> None:
+    def show_history(self) -> None:
         """Open generic history for this file."""
         RanaHistoryDialog(
             self.project_id,
             self.file_item["id"],
             self.error_signals,
-            parent,
+            resolve_parent(),
         ).exec()
 
-    def show_revision_history(self, parent) -> None:
+    def show_revision_history(self) -> None:
         """Open 3Di revision history for a schematisation file."""
         SchematisationRevisionHistoryDialog(
             cast(str, self.descriptor_id),
@@ -505,10 +504,10 @@ class RanaFileDataItem(QgsDataItem):
             self.file_item,
             self.loader,
             self.error_signals,
-            parent,
+            resolve_parent(),
         ).exec()
 
-    def show_file_info(self, parent) -> None:
+    def show_file_info(self) -> None:
         """Fetch current metadata before opening the file information dialog."""
         file_data = get_tenant_project_file(
             self.project_id, {"path": self.file_item["id"]}
@@ -520,7 +519,9 @@ class RanaFileDataItem(QgsDataItem):
             if file_data.get("data_type") == "threedi_schematisation"
             else FileInfoDialog
         )
-        dialog_class(file_data, self.error_signals, self.loader, parent).exec()
+        dialog_class(
+            file_data, self.error_signals, self.loader, resolve_parent()
+        ).exec()
 
     def delete_file(self, parent) -> None:
         """Confirm and delete this file, then refresh its parent item."""

@@ -470,13 +470,21 @@ def test_publication_info_action_opens_publication_info_dialog(qgis_application)
     item = make_publication_item()
     actions = {a.text(): a for a in item.actions(parent)}
 
-    with patch(
-        "rana_qgis_plugin.data_items.publication_items.PublicationInfoDialog"
-    ) as dialog_class:
+    main_window = make_parent()
+
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.PublicationInfoDialog"
+        ) as dialog_class,
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.resolve_parent",
+            return_value=main_window,
+        ),
+    ):
         actions[RanaAction.PUBLICATION_INFO.value].trigger()
 
     dialog_class.assert_called_once_with(
-        item.publication, item.project, item.error_signals, item.loader, parent
+        item.publication, item.project, item.error_signals, item.loader, main_window
     )
     dialog_class.return_value.exec.assert_called_once()
 
