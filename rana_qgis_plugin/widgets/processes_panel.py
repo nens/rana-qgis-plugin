@@ -359,7 +359,6 @@ class ProcessesPanel(QWidget):
             selection_model.selectionChanged.connect(self._on_selection_changed)
         self.model.dataChanged.connect(self._update_row_widgets)
         self.model.rowsInserted.connect(self._update_inserted_row_widgets)
-        self.loader.avatar_updated.connect(self.on_avatar_updated)
 
     def on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
         """Refresh matching process-owner cells and the contributor filter."""
@@ -390,10 +389,19 @@ class ProcessesPanel(QWidget):
         self._request_fetch()
 
     def stop_polling(self) -> None:
-        """Stop future polls and ignore any in-flight result."""
+        """Permanently stop polling and ignore any in-flight result."""
         self._stopped = True
         self._poll_timer.stop()
+        self._highlight_timer.stop()
         self._fetch_requested = False
+        self._logs_task = None
+        self.disconnect_avatar_updated()
+
+    def disconnect_avatar_updated(self) -> None:
+        try:
+            self.loader.avatar_updated.disconnect(self.on_avatar_updated)
+        except (TypeError, RuntimeError):
+            pass
 
     def _on_filters_changed(self, filters: dict) -> None:
         self._filters = self._api_filters(filters)
@@ -853,6 +861,9 @@ class ProcessesPanel(QWidget):
 
     def showEvent(self, a0) -> None:
         super().showEvent(a0)
+        self.disconnect_avatar_updated()
+        if not self._stopped:
+            self.loader.avatar_updated.connect(self.on_avatar_updated)
         if not self._log_initialised:
             self._log_initialised = True
             self._on_log_box_collapsed(True)
@@ -864,4 +875,6 @@ class ProcessesPanel(QWidget):
         self._visible = False
         self._poll_timer.stop()
         self._fetch_requested = False
+        self._logs_task = None
+        self.disconnect_avatar_updated()
         super().hideEvent(a0)
