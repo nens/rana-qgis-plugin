@@ -43,6 +43,6 @@ Implements ../design.md: remove `parent` from `Loader` workflow methods so dialo
 - Suggested model: Sonnet for all tasks (see conversation); Haiku only for a mechanical test-fixup pass if desired.
 
 ## Progress
-- [ ] Task 1: Schematisation and upload chain
+- [x] Task 1: Schematisation and upload chain
 - [ ] Task 2: Simulation and revision chain
 - [ ] Task 3: Item-owned dialogs and audit
