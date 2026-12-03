@@ -38,7 +38,7 @@ from rana_qgis_plugin.utils.api import (
     get_job_logs,
     get_process_id_for_tag,
 )
-from rana_qgis_plugin.utils.generic import get_threedi_api
+from rana_qgis_plugin.utils.generic import busy_cursor, get_threedi_api
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
 from rana_qgis_plugin.utils.time import format_activity_timestamp_str
 from rana_qgis_plugin.widgets.filter_bar import (
@@ -831,9 +831,10 @@ class ProcessesPanel(QWidget):
         if button is not None:
             button.setEnabled(False)
         try:
-            ThreediCalls(get_threedi_api()).create_simulation_action(
-                job.inputs["simulation_id"], name="shutdown"
-            )
+            with busy_cursor():
+                ThreediCalls(get_threedi_api()).create_simulation_action(
+                    job.inputs["simulation_id"], name="shutdown"
+                )
         except Exception as error:
             self.error_signals.fetch_error_occurred.emit(str(error), True)
             if button is not None:

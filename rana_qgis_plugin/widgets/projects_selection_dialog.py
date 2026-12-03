@@ -28,6 +28,7 @@ from rana_qgis_plugin.utils.api import (
     get_tenant_projects,
     get_user_info,
 )
+from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.utils.settings import (
     base_url,
     get_hidden_projects,
@@ -399,7 +400,8 @@ class ProjectsSelectionDialog(QDialog):
     def fetch_and_populate(self):
         """Fetch matching projects from the API and load into the model."""
         try:
-            response = get_tenant_projects(params=self.build_filter_params())
+            with busy_cursor():
+                response = get_tenant_projects(params=self.build_filter_params())
         except NetworkUnavailableError:
             self.error_signals.connection_lost.emit()
             self.reject()

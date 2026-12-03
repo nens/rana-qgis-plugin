@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtGui import QPixmap, QShowEvent, QStandardItem
 from qgis.PyQt.QtWidgets import (
-    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -16,6 +15,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.widgets.info_models import FieldValue
 
 if TYPE_CHECKING:
@@ -91,11 +91,8 @@ class InfoDialog(QDialog):
         self.error_label.hide()
         self.refresh_button.setEnabled(False)
         try:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
+            with busy_cursor():
                 model = self.fetch()
-            finally:
-                QApplication.restoreOverrideCursor()
             if model is not None:
                 self.populate(model)
         finally:

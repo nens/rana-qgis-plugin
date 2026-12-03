@@ -1,5 +1,7 @@
 import math
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -7,6 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from qgis.core import QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import QBuffer, QByteArray, QIODevice, Qt
 from qgis.PyQt.QtGui import QFont, QFontMetrics, QImage, QStandardItem
+from qgis.PyQt.QtWidgets import QApplication
 from threedi_mi_utils import (
     LocalRevision,
     LocalSchematisation,
@@ -23,6 +26,15 @@ from rana_qgis_plugin.utils.settings import (
     get_hcc_url_override,
     get_tenant_id,
 )
+
+
+@contextmanager
+def busy_cursor() -> Iterator[None]:
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
 
 
 def get_threedi_api() -> Any:

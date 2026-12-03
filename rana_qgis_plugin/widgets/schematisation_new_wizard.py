@@ -23,6 +23,7 @@ from rana_qgis_plugin.simulation.utils import (
 )
 from rana_qgis_plugin.simulation.utils_ui import ensure_valid_schema
 from rana_qgis_plugin.utils.api import RanaPostError, create_rana_schematisation
+from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.widgets.new_wizard_pages.explain import (
     SchematisationExplainPage,
 )
@@ -105,11 +106,12 @@ class SchematisationWizardBase(QWizard):
     def _create_schematisation_base(self, name, description):
         """Register the schematisation and create its local WIP structure."""
         path = f"{self.rana_path}{name}" if self.rana_path else name
-        rana_response = create_rana_schematisation(
-            project_id=self.project_id, path=path, description=description
-        )
-        schematisation_id = rana_response["schematisation_id"]
-        schematisation = self.tc.fetch_schematisation(schematisation_id)
+        with busy_cursor():
+            rana_response = create_rana_schematisation(
+                project_id=self.project_id, path=path, description=description
+            )
+            schematisation_id = rana_response["schematisation_id"]
+            schematisation = self.tc.fetch_schematisation(schematisation_id)
         local_schematisation = LocalSchematisation(
             self.working_dir,
             schematisation_id,

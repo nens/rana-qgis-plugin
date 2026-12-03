@@ -35,7 +35,11 @@ from rana_qgis_plugin.utils.data_models import (
     OpenVectorFileRequest,
     VectorLayerRef,
 )
-from rana_qgis_plugin.utils.generic import get_file_icon_name, get_rana_file_url
+from rana_qgis_plugin.utils.generic import (
+    busy_cursor,
+    get_file_icon_name,
+    get_rana_file_url,
+)
 from rana_qgis_plugin.widgets.file_info_dialog import (
     FileInfoDialog,
     SchematisationFileInfoDialog,
@@ -224,7 +228,8 @@ class RanaFileFolderDataItem(QgsDataItem):
         ):
             return
 
-        error = self.loader.delete_folder(self.project["id"], self.folder_path)
+        with busy_cursor():
+            error = self.loader.delete_folder(self.project["id"], self.folder_path)
         if error:
             self.loader.communication.show_error(error, parent=parent)
             return
@@ -234,13 +239,18 @@ class RanaFileFolderDataItem(QgsDataItem):
 
     def create_subfolder(self, parent) -> None:
         """Open a dialog to create a new subfolder inside this folder."""
+
+        def submit(name: str) -> str | None:
+            with busy_cursor():
+                return self.loader.create_folder(
+                    self.project["id"], self.folder_path, name
+                )
+
         dialog = NameInputDialog(
             "Create folder",
             "Folder name:",
             "",
-            lambda name: self.loader.create_folder(
-                self.project["id"], self.folder_path, name
-            ),
+            submit,
             parent,
         )
         if dialog.exec() == NameInputDialog.DialogCode.Accepted:
@@ -249,13 +259,18 @@ class RanaFileFolderDataItem(QgsDataItem):
     def rename_folder(self, parent) -> None:
         """Open a dialog to rename this folder."""
         current_name = self.name()
+
+        def submit(name: str) -> str | None:
+            with busy_cursor():
+                return self.loader.rename_item(
+                    self.project["id"], self.folder_path, name, is_folder=True
+                )
+
         dialog = NameInputDialog(
             "Rename folder",
             "New name:",
             current_name,
-            lambda name: self.loader.rename_item(
-                self.project["id"], self.folder_path, name, is_folder=True
-            ),
+            submit,
             parent,
         )
         if dialog.exec() == NameInputDialog.DialogCode.Accepted:
@@ -527,7 +542,8 @@ class RanaFileDataItem(QgsDataItem):
         ):
             return
 
-        error = self.loader.delete_file(self.project_id, self.file_item["id"])
+        with busy_cursor():
+            error = self.loader.delete_file(self.project_id, self.file_item["id"])
         if error:
             self.loader.communication.show_error(error, parent=parent)
             return
@@ -538,13 +554,18 @@ class RanaFileDataItem(QgsDataItem):
     def rename_file(self, parent) -> None:
         """Open a dialog to rename this file."""
         current_name = self.name()
+
+        def submit(name: str) -> str | None:
+            with busy_cursor():
+                return self.loader.rename_item(
+                    self.project_id, self.file_item["id"], name, is_folder=False
+                )
+
         dialog = NameInputDialog(
             "Rename file",
             "New name:",
             current_name,
-            lambda name: self.loader.rename_item(
-                self.project_id, self.file_item["id"], name, is_folder=False
-            ),
+            submit,
             parent,
         )
         if dialog.exec() == NameInputDialog.DialogCode.Accepted:

@@ -15,6 +15,7 @@ from threedi_api_client.openapi import ApiException
 from rana_qgis_plugin.simulation.threedi_calls import ThreediCalls
 from rana_qgis_plugin.simulation.utils import extract_error_message
 from rana_qgis_plugin.utils.api import RanaFetchError, get_schematisations
+from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.utils.time import (
     format_timestamp,
     parse_timestamp_str,
@@ -189,9 +190,10 @@ class SchematisationBrowser(QDialog):
         self.status_label.clear()
         self.revisions_table.setSortingEnabled(False)
         try:
-            revisions = self.tc.fetch_schematisation_revisions(
-                self.selected_schematisation["id"]
-            )
+            with busy_cursor():
+                revisions = self.tc.fetch_schematisation_revisions(
+                    self.selected_schematisation["id"]
+                )
         except Exception as error:
             self.show_fetch_error(error)
             return

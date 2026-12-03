@@ -72,3 +72,22 @@ def test_has_layer_loaded_from_dir(
     mock_qgs_project.instance.return_value.mapLayers.return_value = {"l1": layer}
     target_dir = tmp_path / check_dir
     assert utils.has_layers_loaded_from_dir(str(target_dir)) is expected_result
+
+
+def test_busy_cursor_sets_and_restores_override_cursor():
+    from qgis.PyQt.QtCore import Qt
+    from qgis.PyQt.QtWidgets import QApplication
+
+    assert QApplication.overrideCursor() is None
+    with utils.busy_cursor():
+        assert QApplication.overrideCursor().shape() == Qt.CursorShape.WaitCursor
+    assert QApplication.overrideCursor() is None
+
+
+def test_busy_cursor_restores_cursor_on_exception():
+    from qgis.PyQt.QtWidgets import QApplication
+
+    with pytest.raises(RuntimeError):
+        with utils.busy_cursor():
+            raise RuntimeError("boom")
+    assert QApplication.overrideCursor() is None
