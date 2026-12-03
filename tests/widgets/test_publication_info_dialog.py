@@ -96,6 +96,27 @@ def test_general_widget_configures_description_as_interactive_rich_text(
     )
 
 
+def test_general_widget_renders_plain_description_text(qgis_application):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(make_info(description=FieldValue("Plain text")))
+
+    assert widget.labels["description"].text() == "<p>Plain text</p>\n"
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ["<b>x</b>", '<img src="https://example.com/a.png">'],
+)
+def test_general_widget_escapes_raw_html_in_description(qgis_application, markdown):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(make_info(description=FieldValue(markdown)))
+
+    html = widget.labels["description"].text()
+    assert "<b>" not in html
+    assert "<img" not in html
+    assert "&lt;" in html
+
+
 def test_general_widget_links_bare_urls_in_description(qgis_application):
     widget = PublicationGeneralWidget()
     widget.set_general_info(
@@ -104,6 +125,42 @@ def test_general_widget_links_bare_urls_in_description(qgis_application):
 
     html = widget.labels["description"].text()
     assert 'href="https://example.com"' in html
+
+
+def test_general_widget_keeps_markdown_link_unnested(qgis_application):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(
+        make_info(description=FieldValue("[https://x.nl](https://x.nl)"))
+    )
+
+    html = widget.labels["description"].text()
+    assert html.count("<a ") == 1
+    assert html.count('href="https://x.nl"') == 1
+    assert "[" not in html
+
+
+def test_general_widget_renders_angle_bracket_autolink(qgis_application):
+    widget = PublicationGeneralWidget()
+    widget.set_general_info(make_info(description=FieldValue("<https://x.nl>")))
+
+    assert 'href="https://x.nl"' in widget.labels["description"].text()
+
+
+@pytest.mark.parametrize(
+    ("url", "opened"),
+    [
+        ("https://example.com", True),
+        ("http://example.com", True),
+        ("HTTPS://example.com", True),
+        ("file:///etc/passwd", False),
+        ("javascript:alert(1)", False),
+    ],
+)
+def test_link_activation_opens_only_web_urls(qgis_application, url, opened):
+    with patch.object(publication_info_dialog.QDesktopServices, "openUrl") as open_url:
+        publication_info_dialog.open_web_link(url)
+
+    assert open_url.called == opened
 
 
 def test_general_widget_set_avatar(qgis_application):

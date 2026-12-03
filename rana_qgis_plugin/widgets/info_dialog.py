@@ -2,9 +2,10 @@
 
 from typing import TYPE_CHECKING
 
-from qgis.PyQt.QtCore import QTimer
-from qgis.PyQt.QtGui import QShowEvent, QStandardItem
+from qgis.PyQt.QtCore import Qt, QTimer
+from qgis.PyQt.QtGui import QPixmap, QShowEvent, QStandardItem
 from qgis.PyQt.QtWidgets import (
+    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -36,10 +37,12 @@ class InfoDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.error_signals = error_signals
         self.loader = loader
         self.setWindowTitle(title)
         self.setup_ui()
+        self.loader.avatar_updated.connect(self.on_avatar_updated)
         self.refresh()
 
     def setup_boxes(self) -> list[QWidget]:
@@ -87,12 +90,29 @@ class InfoDialog(QDialog):
         """Fetch the model and update all section widgets."""
         self.error_label.hide()
         self.refresh_button.setEnabled(False)
-        model = self.fetch()
-        if model is not None:
-            self.populate(model)
-        self.refresh_button.setEnabled(True)
+        try:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                model = self.fetch()
+            finally:
+                QApplication.restoreOverrideCursor()
+            if model is not None:
+                self.populate(model)
+        finally:
+            self.refresh_button.setEnabled(True)
         if self.isVisible():
             QTimer.singleShot(0, self._fit_to_content)
+
+    def on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
+        """Show a fetched user avatar. Subclasses override this to display avatars."""
+
+    def done(self, result: int) -> None:
+        """Stop receiving avatar updates before the dialog closes."""
+        try:
+            self.loader.avatar_updated.disconnect(self.on_avatar_updated)
+        except (TypeError, RuntimeError):
+            pass
+        super().done(result)
 
     def _fit_to_content(self):
         """Resize the dialog to show all content without scrolling.

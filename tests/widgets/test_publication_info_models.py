@@ -1,3 +1,5 @@
+import pytest
+
 from rana_qgis_plugin.widgets.publication_info_models import PublicationInfoModel
 
 CREATOR = {"given_name": "Ada", "family_name": "Lovelace", "id": "u1"}
@@ -26,12 +28,19 @@ def test_general_info_complete():
     assert info.updated.value
 
 
-def test_general_info_missing_description():
-    publication = {k: v for k, v in PUBLICATION.items() if k != "description"}
+@pytest.mark.parametrize(
+    "publication",
+    [
+        {k: v for k, v in PUBLICATION.items() if k != "description"},
+        {**PUBLICATION, "description": ""},
+    ],
+    ids=["missing", "empty"],
+)
+def test_general_info_without_description_shows_no_description(publication):
     info = PublicationInfoModel(publication, None, {}).get_general_info()
 
-    assert info.description.value is None
-    assert info.description.error is True
+    assert info.description.value == "No description"
+    assert info.description.error is False
 
 
 def test_general_info_missing_creator():

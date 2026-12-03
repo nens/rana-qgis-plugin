@@ -157,7 +157,6 @@ class FileInfoDialog(InfoDialog):
             f"File information - {file_data.get('id', '')}",
             parent,
         )
-        self.loader.avatar_updated.connect(self._on_avatar_updated)
 
     def setup_boxes(self) -> list[QWidget]:
         """Create the General, More information and Related files boxes."""
@@ -206,7 +205,8 @@ class FileInfoDialog(InfoDialog):
         self.files_widget.update_related_files(related_files)
         self.files_box.setVisible(bool(related_files))
 
-    def _on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
+    def on_avatar_updated(self, user_id: str, avatar: QPixmap) -> None:
+        """Show the uploader's avatar once it has been fetched."""
         user = self.file_data.get("user")
         if user and str(user.get("id")) == user_id:
             self.general_widget.labels["user_icon"].setPixmap(avatar)

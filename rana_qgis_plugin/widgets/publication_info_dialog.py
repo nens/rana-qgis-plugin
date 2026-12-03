@@ -1,7 +1,5 @@
 """Widgets for viewing Rana publication information."""
 
-import re
-
 import mistune
 from qgis.core import QgsApplication
 from qgis.PyQt.QtCore import Qt, QUrl
@@ -27,7 +25,6 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 from rana_qgis_plugin.widgets.info_dialog import InfoDialog, update_label
-from rana_qgis_plugin.widgets.info_models import FieldValue
 from rana_qgis_plugin.widgets.publication_info_models import (
     MapNode,
     PublicationGeneralInfo,
@@ -35,6 +32,19 @@ from rana_qgis_plugin.widgets.publication_info_models import (
 )
 
 INITIAL_WIDTH = 500
+DESCRIPTION_MARKDOWN = mistune.create_markdown(escape=True, plugins=["url"])
+WEB_SCHEMES = ("http", "https")
+
+
+def description_markdown(text: str) -> str:
+    """Render a user-authored description, escaping any raw HTML."""
+    return DESCRIPTION_MARKDOWN(text)
+
+
+def open_web_link(url: str) -> None:
+    """Open a clicked link in the browser, but only for http(s) URLs."""
+    if QUrl(url).scheme().lower() in WEB_SCHEMES:
+        QDesktopServices.openUrl(QUrl(url))
 
 
 class PublicationGeneralWidget(QWidget):
@@ -81,9 +91,7 @@ class PublicationGeneralWidget(QWidget):
         self.labels["description"].setTextInteractionFlags(
             Qt.TextInteractionFlag.TextBrowserInteraction
         )
-        self.labels["description"].linkActivated.connect(
-            lambda url: QDesktopServices.openUrl(QUrl(url))
-        )
+        self.labels["description"].linkActivated.connect(open_web_link)
         self.layout().addWidget(self.labels["description"])
 
     def set_general_info(self, info: PublicationGeneralInfo):
@@ -91,20 +99,11 @@ class PublicationGeneralWidget(QWidget):
         update_label(self.labels["name"], info.name, "font-weight: bold;")
         update_label(self.labels["created"], info.created)
         description = info.description
-        if not description.value:
-            description = FieldValue(
-                None,
-                True,
-                description.error_msg or "Missing description",
-            )
         update_label(self.labels["description"], description)
         if description.value is not None:
-            description_with_links = re.sub(
-                r'(?<!\()(?P<url>https?://[^\s<>()"]+)',
-                lambda match: f"[{match.group('url')}]({match.group('url')})",
-                str(description.value),
+            self.labels["description"].setText(
+                description_markdown(str(description.value))
             )
-            self.labels["description"].setText(mistune.html(description_with_links))
         update_label(self.labels["creator"], info.creator)
         update_label(self.labels["updated"], info.updated)
 
@@ -197,7 +196,6 @@ class PublicationInfoDialog(InfoDialog):
         super().__init__(error_signals, loader, "Publication information", parent)
         # Wrapped text gives a tiny size hint; start at a readable width (not a minimum).
         self.resize(INITIAL_WIDTH, self.height())
-        self.loader.avatar_updated.connect(self.on_avatar_updated)
 
     def setup_boxes(self) -> list[QWidget]:
         """Create the General and Maps sections."""

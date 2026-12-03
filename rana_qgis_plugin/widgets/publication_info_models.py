@@ -51,7 +51,7 @@ class PublicationInfoModel:
         """Build the General box data for the publication."""
         description = FieldValue.from_dict(self.publication, "description")
         if not description.value:
-            description = FieldValue(None, True, "Missing description")
+            description = FieldValue("No description")
         creator = self.publication.get("creator")
         return PublicationGeneralInfo(
             name=FieldValue.from_dict(self.publication, "name"),
