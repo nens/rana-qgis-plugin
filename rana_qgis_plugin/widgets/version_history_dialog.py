@@ -5,7 +5,6 @@ from datetime import datetime
 from qgis.core import QgsApplication
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import (
-    QCloseEvent,
     QDesktopServices,
     QShowEvent,
     QStandardItem,
@@ -117,13 +116,17 @@ class HistoryDialog(QDialog):
         self.configure_table_columns()
         self.refresh()
 
-    def closeEvent(self, a0: QCloseEvent | None) -> None:
-        """Cancel an in-flight fetch when the dialog closes."""
+    def done(self, a0: int) -> None:
+        """Cancel an in-flight fetch on every close path.
+
+        ``accept()``, ``reject()``, Escape and the title-bar close (via
+        ``closeEvent``) all end up here.
+        """
         self._closed = True
         if self.current_task is not None:
             self.current_task.cancel()
             self.current_task = None
-        super().closeEvent(a0)
+        super().done(a0)
 
     def refresh(self) -> None:
         """Start a background fetch and replace the table when it completes."""
