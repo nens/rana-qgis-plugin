@@ -40,6 +40,7 @@ from threedi_mi_utils import LocalSchematisation
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.communication import (
     finish_progress,
+    resolve_parent,
     update_progress,
     update_step_progress,
 )
@@ -441,7 +442,6 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent,
         refresh_callback: Callable[[], None],
     ) -> None:
         """Copy the selected HCC revision into the invoking project folder."""
@@ -452,7 +452,7 @@ class Loader(QObject):
             )
             return
 
-        dialog = SchematisationBrowser(threedi_api, parent)
+        dialog = SchematisationBrowser(threedi_api, resolve_parent())
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -460,7 +460,7 @@ class Loader(QObject):
         revision = dialog.selected_revision
         if not schematisation or not revision:
             self.communication.show_error(
-                "No schematisation revision was selected for import.", parent=parent
+                "No schematisation revision was selected for import."
             )
             return
 
@@ -473,7 +473,7 @@ class Loader(QObject):
                 path=destination,
             )
         except (NetworkUnavailableError, RanaPostError) as error:
-            self.communication.show_error(str(error), parent=parent)
+            self.communication.show_error(str(error))
             return
 
         self.communication.bar_info("Schematisation imported from HCC.")
@@ -482,7 +482,6 @@ class Loader(QObject):
     def run_new_schematisation_wizard(
         self,
         project: dict,
-        parent,
         refresh_callback: Callable[[], None],
         error_signals: ApiErrorSignals,
         wizard_factory: Callable[[ThreediApi, dict], SchematisationWizardBase],
@@ -494,8 +493,7 @@ class Loader(QObject):
         writable, error = ensure_writable_directory(working_dir)
         if not writable:
             self.communication.show_error(
-                f"Cannot write to working directory '{working_dir}': {error}",
-                parent=parent,
+                f"Cannot write to working directory '{working_dir}': {error}"
             )
             return None
 
@@ -510,14 +508,13 @@ class Loader(QObject):
             organisations = Loader.get_allowed_threedi_organisations(threedi_api)
         except (ApiException, RanaFetchError, NetworkUnavailableError) as error:
             self.communication.show_error(
-                f"Could not retrieve HCC organisations: {error}", parent=parent
+                f"Could not retrieve HCC organisations: {error}"
             )
             return None
 
         if not organisations:
             self.communication.show_error(
-                "No HCC organisations are available for this Rana tenant.",
-                parent=parent,
+                "No HCC organisations are available for this Rana tenant."
             )
             return None
 
@@ -526,8 +523,7 @@ class Loader(QObject):
             return None
         if wizard.new_schematisation is None or wizard.new_local_schematisation is None:
             self.communication.show_error(
-                f"Could not prepare the {schematisation_kind} schematisation for upload.",
-                parent=parent,
+                f"Could not prepare the {schematisation_kind} schematisation for upload."
             )
             return None
 
@@ -546,13 +542,12 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent,
         refresh_callback: Callable[[], None],
         error_signals: ApiErrorSignals,
     ) -> SchematisationUploadTask | None:
         """Run Upload existing and hand its registered result to the upload task."""
         source_path = get_filepath(
-            parent,
+            resolve_parent(),
             dialog_title="Select Schematisation file",
             extension_filter="GeoPackage/SQLite (*.gpkg *.GPKG *.sqlite *.SQLITE)",
         )
@@ -561,7 +556,6 @@ class Loader(QObject):
 
         return self.run_new_schematisation_wizard(
             project,
-            parent,
             refresh_callback,
             error_signals,
             wizard_factory=lambda api, organisations: (
@@ -583,14 +577,12 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent,
         refresh_callback: Callable[[], None],
         error_signals: ApiErrorSignals,
     ) -> SchematisationUploadTask | None:
         """Run the From scratch wizard and upload its initial revision."""
         return self.run_new_schematisation_wizard(
             project,
-            parent,
             refresh_callback,
             error_signals,
             wizard_factory=lambda api, organisations: NewSchematisationWizard(
@@ -1680,13 +1672,12 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent=None,
         refresh_callback: Callable[[], None] | None = None,
     ) -> None:
         """Select, prepare, and submit uploads for a project folder."""
         last_dir = QSettings().value("Rana/last_upload_folder", "")
         local_paths, _ = QFileDialog.getOpenFileNames(
-            parent,
+            resolve_parent(),
             "Open file(s)",
             last_dir,
             "All supported files (*.tif *.tiff *.gpkg *.sqlite *.geojson *.shp);;"
@@ -1698,7 +1689,7 @@ class Loader(QObject):
         QSettings().setValue(
             "Rana/last_upload_folder", str(Path(local_paths[0]).parent)
         )
-        message_dialog = CommitMessageDialog(parent)
+        message_dialog = CommitMessageDialog(resolve_parent())
         message_dialog.exec()
         message = message_dialog.message()
 
@@ -1723,7 +1714,7 @@ class Loader(QObject):
                     if len(local_paths) > 1:
                         conversion_choices.append("Convert all shapefiles")
                     choice = self.communication.custom_ask(
-                        parent,
+                        None,
                         "Shapefile not supported",
                         "Rana does not natively support shapefiles, would you like to convert it before uploading or cancel?",
                         *conversion_choices,
@@ -1754,7 +1745,7 @@ class Loader(QObject):
                 overwrite_choices.append(UploadChoice.ABORT.value)
                 choice = UploadChoice(
                     self.communication.custom_ask(
-                        parent,
+                        None,
                         "File conflict",
                         result.error,
                         *overwrite_choices,

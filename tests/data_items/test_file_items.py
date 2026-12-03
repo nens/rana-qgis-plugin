@@ -46,7 +46,7 @@ def test_add_schematisation_submenu_routes_with_folder_context(
 
     loader.import_schematisation_from_hcc.assert_called_once()
     hcc_call = loader.import_schematisation_from_hcc.call_args
-    assert hcc_call.args == (project, folder_path, parent)
+    assert hcc_call.args == (project, folder_path)
     assert callable(hcc_call.kwargs["refresh_callback"])
     for handler in (
         loader.upload_existing_schematisation,
@@ -54,7 +54,7 @@ def test_add_schematisation_submenu_routes_with_folder_context(
     ):
         handler.assert_called_once()
         route_call = handler.call_args
-        assert route_call.args == (project, folder_path, parent)
+        assert route_call.args == (project, folder_path)
         assert callable(route_call.kwargs["refresh_callback"])
         assert route_call.kwargs["error_signals"] is error_signals
 

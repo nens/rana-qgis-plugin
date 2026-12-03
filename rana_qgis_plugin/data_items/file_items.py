@@ -131,7 +131,6 @@ class RanaFileFolderDataItem(QgsDataItem):
                     lambda: self.loader.upload_files(
                         {"id": self.project["id"]},
                         self.folder_path,
-                        parent,
                         refresh_callback=self.refresh_if_populated,
                     )
                 )
@@ -144,7 +143,6 @@ class RanaFileFolderDataItem(QgsDataItem):
                         lambda: self.loader.import_schematisation_from_hcc(
                             self.project,
                             self.folder_path,
-                            parent,
                             refresh_callback=self.refresh_if_populated,
                         ),
                     ),
@@ -154,7 +152,6 @@ class RanaFileFolderDataItem(QgsDataItem):
                         lambda: self.loader.upload_existing_schematisation(
                             self.project,
                             self.folder_path,
-                            parent,
                             refresh_callback=self.refresh_if_populated,
                             error_signals=self.error_signals,
                         ),
@@ -165,7 +162,6 @@ class RanaFileFolderDataItem(QgsDataItem):
                         lambda: self.loader.create_schematisation_from_scratch(
                             self.project,
                             self.folder_path,
-                            parent,
                             refresh_callback=self.refresh_if_populated,
                             error_signals=self.error_signals,
                         ),

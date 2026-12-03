@@ -276,7 +276,7 @@ def test_import_schematisation_from_hcc_requires_authenticated_api():
 
     with patch("rana_qgis_plugin.loader.get_threedi_api", return_value=None):
         result = loader.import_schematisation_from_hcc(
-            {"id": "project"}, "folder/", None, refresh_callback=MagicMock()
+            {"id": "project"}, "folder/", refresh_callback=MagicMock()
         )
 
     assert result is None
@@ -294,7 +294,7 @@ def test_upload_existing_cancelled_file_picker_stops_before_authentication():
         patch("rana_qgis_plugin.loader.get_threedi_api") as get_api,
     ):
         result = loader.upload_existing_schematisation(
-            {"id": "project"}, "folder/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "folder/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -324,7 +324,7 @@ def test_upload_existing_cancelled_wizard_stops_before_upload():
         wizard_type.return_value.exec.return_value = QDialog.DialogCode.Rejected
 
         result = loader.upload_existing_schematisation(
-            {"id": "project"}, "folder/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "folder/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -357,7 +357,7 @@ def test_upload_existing_preparation_failure_does_not_upload_or_report_success()
         wizard.new_local_schematisation = None
 
         result = loader.upload_existing_schematisation(
-            {"id": "project"}, "folder/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "folder/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -384,7 +384,6 @@ def test_import_schematisation_from_hcc_copies_selected_revision_and_refreshes()
         loader.import_schematisation_from_hcc(
             {"id": "project"},
             "folder/",
-            None,
             refresh_callback=refresh_callback,
         )
 
@@ -419,12 +418,11 @@ def test_import_schematisation_from_hcc_does_not_refresh_when_copy_fails():
         loader.import_schematisation_from_hcc(
             {"id": "project"},
             "folder/",
-            None,
             refresh_callback=refresh_callback,
         )
 
     copy_schema.assert_called_once()
-    communication.show_error.assert_called_once_with(str(error), parent=None)
+    communication.show_error.assert_called_once_with(str(error))
     refresh_callback.assert_not_called()
 
 
@@ -465,7 +463,7 @@ def test_upload_existing_wizard_hands_prepared_result_to_initial_upload():
         wizard.raster_paths = raster_paths
 
         result = loader.upload_existing_schematisation(
-            project, "target/", None, refresh_callback, error_signals
+            project, "target/", refresh_callback, error_signals
         )
 
     assert result is task
@@ -514,7 +512,7 @@ def test_upload_existing_cancel_does_not_start_initial_upload():
         wizard_type.return_value.exec.return_value = 0
 
         result = loader.upload_existing_schematisation(
-            {"id": "project"}, "target/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "target/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -548,7 +546,7 @@ def test_upload_existing_rejected_registration_does_not_start_initial_upload():
         wizard.new_local_schematisation = None
 
         result = loader.upload_existing_schematisation(
-            {"id": "project"}, "target/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "target/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -577,7 +575,7 @@ def test_from_scratch_cancelled_wizard_stops_before_upload():
         wizard_type.return_value.exec.return_value = QDialog.DialogCode.Rejected
 
         result = loader.create_schematisation_from_scratch(
-            {"id": "project"}, "folder/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "folder/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -608,7 +606,7 @@ def test_from_scratch_preparation_failure_does_not_upload_or_report_success():
         wizard.new_local_schematisation = None
 
         result = loader.create_schematisation_from_scratch(
-            {"id": "project"}, "folder/", None, MagicMock(), MagicMock()
+            {"id": "project"}, "folder/", MagicMock(), MagicMock()
         )
 
     assert result is None
@@ -650,7 +648,7 @@ def test_from_scratch_wizard_hands_prepared_result_to_initial_upload():
         wizard.raster_paths = raster_paths
 
         result = loader.create_schematisation_from_scratch(
-            project, "target/", None, refresh_callback, error_signals
+            project, "target/", refresh_callback, error_signals
         )
 
     assert result is task
