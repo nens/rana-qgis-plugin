@@ -405,53 +405,6 @@ def clear_rana_refs(layer: QgsMapLayer) -> None:
     clear_data_sync_state(layer)
 
 
-@dataclass(frozen=True)
-class PublicationLayerRef:
-    """Identify the publication layer node represented by a map layer."""
-
-    project_id: str
-    publication_id: str
-    node_path: str
-    file_id: str
-    descriptor_id: str
-    layer_in_file: str
-
-    PROPERTY_KEYS: ClassVar[dict[str, str]] = {
-        "project_id": "rana/project_id",
-        "publication_id": "rana/publication_id",
-        "node_path": "rana/publication_node_path",
-        "file_id": "rana/file_id",
-        "descriptor_id": "rana/descriptor_id",
-        "layer_in_file": "rana/layer_in_file",
-    }
-
-    @staticmethod
-    def from_layer(layer: QgsMapLayer) -> Optional["PublicationLayerRef"]:
-        """Create a reference from a layer's publication custom properties."""
-        values = {
-            field: layer.customProperty(property_key)
-            for field, property_key in PublicationLayerRef.PROPERTY_KEYS.items()
-        }
-        if not all(isinstance(value, str) and value for value in values.values()):
-            return None
-        return PublicationLayerRef(**values)
-
-    def apply_to(self, layer: QgsMapLayer) -> None:
-        """Store this reference in the layer's publication custom properties."""
-        for field, property_key in self.PROPERTY_KEYS.items():
-            layer.setCustomProperty(property_key, getattr(self, field))
-
-
-def set_publication_ref(layer: QgsMapLayer, ref: PublicationLayerRef) -> None:
-    """Store a publication reference in a map layer."""
-    ref.apply_to(layer)
-
-
-def get_publication_ref(layer: QgsMapLayer) -> Optional[PublicationLayerRef]:
-    """Return the stored publication reference, or None for a non-publication layer."""
-    return PublicationLayerRef.from_layer(layer)
-
-
 def is_rana_linked(layer: QgsMapLayer) -> bool:
     """Return whether a map layer has a complete Rana reference."""
     return get_rana_refs(layer) is not None

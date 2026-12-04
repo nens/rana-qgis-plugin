@@ -31,44 +31,6 @@ def test_rana_refs_round_trip():
     assert lm.is_rana_linked(layer)
 
 
-def test_publication_ref_round_trip():
-    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    ref = lm.PublicationLayerRef(
-        project_id="project",
-        publication_id="publication",
-        node_path="Map/Folder/Roads",
-        file_id="file",
-        descriptor_id="descriptor",
-        layer_in_file="roads",
-    )
-
-    lm.set_publication_ref(layer, ref)
-
-    assert lm.get_publication_ref(layer) == ref
-
-
-@pytest.mark.parametrize(
-    "property_key",
-    [
-        "rana/project_id",
-        "rana/publication_id",
-        "rana/publication_node_path",
-        "rana/file_id",
-        "rana/descriptor_id",
-        "rana/layer_in_file",
-    ],
-)
-def test_publication_ref_missing_property_returns_none(property_key):
-    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    lm.set_publication_ref(
-        layer,
-        lm.PublicationLayerRef("p", "pub", "Map/Roads", "f", "d", "roads"),
-    )
-    layer.removeCustomProperty(property_key)
-
-    assert lm.get_publication_ref(layer) is None
-
-
 def test_unlinked_layer_has_no_rana_refs():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
 
