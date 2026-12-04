@@ -32,7 +32,7 @@ non-Fertile). Publication contents are never merged on refresh: a publication wh
 depopulates and rebuilds.
 
 Opened publication layers live under `<project>/publications/<publication>/...`,
-mirroring the Browser, and carry a `PublicationLayerRef` (publication id, node
+mirroring the Browser, and carry publication metadata (publication id, node
 name path, file refs; the last opened version is kept on the publication group). Which nodes are openable is decided by one
 function, `publication_open_kind`. Publication layers have read-only data and cannot
 be removed, renamed or moved individually. Only the whole publication can be removed.
