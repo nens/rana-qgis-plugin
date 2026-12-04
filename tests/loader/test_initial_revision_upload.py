@@ -273,9 +273,7 @@ def test_model_request_points_user_to_processes_with_job_id(
     project = {"id": "project"}
     schematisation = SimpleNamespace(id=1, name="Model")
     error_signals = MagicMock()
-    main_window = object()
     communication = MagicMock()
-    communication.iface.mainWindow.return_value = main_window
     loader = Loader(communication)
     progress_bar = MagicMock()
 
@@ -297,7 +295,7 @@ def test_model_request_points_user_to_processes_with_job_id(
 
     point_user.assert_called_once()
     args = point_user.call_args.args
-    assert args[:4] == (project, ["job-9"], error_signals, main_window)
+    assert args[:3] == (project, ["job-9"], error_signals)
     assert point_user.call_args.kwargs["question"]
 
 

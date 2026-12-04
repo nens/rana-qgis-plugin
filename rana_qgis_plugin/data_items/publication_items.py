@@ -11,6 +11,7 @@ from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
+from rana_qgis_plugin.communication import resolve_parent
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.icons import dir_icon, publications_icon
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
@@ -404,9 +405,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 q_action.triggered.connect(lambda: self.full_refresh())
             elif action is RanaAction.PUBLICATION_INFO:
                 q_action.triggered.connect(
-                    lambda checked=False, parent=parent: self.show_publication_info(
-                        parent
-                    )
+                    lambda checked=False: self.show_publication_info()
                 )
             else:
                 q_action.triggered.connect(
@@ -417,10 +416,14 @@ class RanaPublicationDataItem(QgsDataItem):
             actions.append(q_action)
         return actions
 
-    def show_publication_info(self, parent) -> None:
+    def show_publication_info(self) -> None:
         """Open the publication information dialog."""
         PublicationInfoDialog(
-            self.publication, self.project, self.error_signals, self.loader, parent
+            self.publication,
+            self.project,
+            self.error_signals,
+            self.loader,
+            resolve_parent(),
         ).exec()
 
     def open_all_layers(self) -> None:

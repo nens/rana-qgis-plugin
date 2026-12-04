@@ -276,9 +276,7 @@ class LayerTreeMenuProvider:
         if self.loader is None or len(groups) != 1:
             return
         group = groups[0]
-        self.loader.commit_opened_revision(
-            group, self.iface.mainWindow(), self.error_signals
-        )
+        self.loader.commit_opened_revision(group, self.error_signals)
 
     @staticmethod
     def file_groups(groups: list[QgsLayerTreeGroup]) -> list[QgsLayerTreeGroup]:

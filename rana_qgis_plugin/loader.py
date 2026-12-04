@@ -40,6 +40,7 @@ from threedi_mi_utils import LocalSchematisation
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.communication import (
     finish_progress,
+    resolve_parent,
     update_progress,
     update_step_progress,
 )
@@ -299,14 +300,13 @@ class Loader(QObject):
         project: dict,
         job_ids: list[str],
         error_signals: ApiErrorSignals,
-        parent=None,
         question: str = "Track progress in the Processes window?",
         info_message: str = "See the Processes panel for progress.",
     ) -> None:
         """Raise or offer the project's Processes dock and highlight jobs."""
         dock = self.process_docks.get(str(project["id"]))
         if dock is None or not dock.isVisible():
-            if not self.communication.ask(parent, "Processes", question):
+            if not self.communication.ask(None, "Processes", question):
                 return
             if dock is None:
                 dock = self.open_processes_dock(project, error_signals)
@@ -342,7 +342,6 @@ class Loader(QObject):
         simulations_to_run: list,
         project: dict | None = None,
         file_item: dict | None = None,
-        parent=None,
         *,
         error_signals: ApiErrorSignals,
     ) -> SimulationRunner | None:
@@ -375,7 +374,7 @@ class Loader(QObject):
         if project is not None and file_item is not None:
             task.signals.initializing_simulations_finished.connect(
                 lambda _message, simulations: self.start_simulation_tracker_process(
-                    project, file_item, simulations, error_signals, parent
+                    project, file_item, simulations, error_signals
                 )
             )
         task_manager.addTask(task)
@@ -425,7 +424,6 @@ class Loader(QObject):
         project: dict,
         file_item: dict,
         error_signals: ApiErrorSignals,
-        parent,
     ) -> None:
         """Submit simulations prepared by the wizard to the task manager."""
         self.start_simulations(
@@ -433,7 +431,6 @@ class Loader(QObject):
             simulations,
             project,
             file_item,
-            parent=parent,
             error_signals=error_signals,
         )
 
@@ -441,7 +438,6 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent,
         refresh_callback: Callable[[], None],
     ) -> None:
         """Copy the selected HCC revision into the invoking project folder."""
@@ -452,7 +448,7 @@ class Loader(QObject):
             )
             return
 
-        dialog = SchematisationBrowser(threedi_api, parent)
+        dialog = SchematisationBrowser(threedi_api, resolve_parent())
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -460,7 +456,7 @@ class Loader(QObject):
         revision = dialog.selected_revision
         if not schematisation or not revision:
             self.communication.show_error(
-                "No schematisation revision was selected for import.", parent=parent
+                "No schematisation revision was selected for import."
             )
             return
 
@@ -473,7 +469,7 @@ class Loader(QObject):
                 path=destination,
             )
         except (NetworkUnavailableError, RanaPostError) as error:
-            self.communication.show_error(str(error), parent=parent)
+            self.communication.show_error(str(error))
             return
 
         self.communication.bar_info("Schematisation imported from HCC.")
@@ -482,7 +478,6 @@ class Loader(QObject):
     def run_new_schematisation_wizard(
         self,
         project: dict,
-        parent,
         refresh_callback: Callable[[], None],
         error_signals: ApiErrorSignals,
         wizard_factory: Callable[[ThreediApi, dict], SchematisationWizardBase],
@@ -494,8 +489,7 @@ class Loader(QObject):
         writable, error = ensure_writable_directory(working_dir)
         if not writable:
             self.communication.show_error(
-                f"Cannot write to working directory '{working_dir}': {error}",
-                parent=parent,
+                f"Cannot write to working directory '{working_dir}': {error}"
             )
             return None
 
@@ -510,14 +504,13 @@ class Loader(QObject):
             organisations = Loader.get_allowed_threedi_organisations(threedi_api)
         except (ApiException, RanaFetchError, NetworkUnavailableError) as error:
             self.communication.show_error(
-                f"Could not retrieve HCC organisations: {error}", parent=parent
+                f"Could not retrieve HCC organisations: {error}"
             )
             return None
 
         if not organisations:
             self.communication.show_error(
-                "No HCC organisations are available for this Rana tenant.",
-                parent=parent,
+                "No HCC organisations are available for this Rana tenant."
             )
             return None
 
@@ -526,8 +519,7 @@ class Loader(QObject):
             return None
         if wizard.new_schematisation is None or wizard.new_local_schematisation is None:
             self.communication.show_error(
-                f"Could not prepare the {schematisation_kind} schematisation for upload.",
-                parent=parent,
+                f"Could not prepare the {schematisation_kind} schematisation for upload."
             )
             return None
 
@@ -546,13 +538,12 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent,
         refresh_callback: Callable[[], None],
         error_signals: ApiErrorSignals,
     ) -> SchematisationUploadTask | None:
         """Run Upload existing and hand its registered result to the upload task."""
         source_path = get_filepath(
-            parent,
+            resolve_parent(),
             dialog_title="Select Schematisation file",
             extension_filter="GeoPackage/SQLite (*.gpkg *.GPKG *.sqlite *.SQLITE)",
         )
@@ -561,7 +552,6 @@ class Loader(QObject):
 
         return self.run_new_schematisation_wizard(
             project,
-            parent,
             refresh_callback,
             error_signals,
             wizard_factory=lambda api, organisations: (
@@ -583,14 +573,12 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent,
         refresh_callback: Callable[[], None],
         error_signals: ApiErrorSignals,
     ) -> SchematisationUploadTask | None:
         """Run the From scratch wizard and upload its initial revision."""
         return self.run_new_schematisation_wizard(
             project,
-            parent,
             refresh_callback,
             error_signals,
             wizard_factory=lambda api, organisations: NewSchematisationWizard(
@@ -612,7 +600,6 @@ class Loader(QObject):
         schematisation_id: int,
         revision_id: int,
         error_signals: ApiErrorSignals,
-        parent,
     ) -> None:
         """Open the simulation setup dialogs after validating prerequisites."""
         if not hcc_working_dir():
@@ -674,7 +661,7 @@ class Loader(QObject):
                 threedi_api,
                 organisations,
                 schematisation_id,
-                parent,
+                resolve_parent(),
             )
             if template_dialog.exec() == QDialog.DialogCode.Rejected:
                 return
@@ -690,7 +677,7 @@ class Loader(QObject):
                 template_data.lizard_post_processing_overview,
                 organisation,
                 api=tc,
-                parent=parent,
+                parent=resolve_parent(),
             )
             if simulation_init.exec() == QDialog.DialogCode.Rejected:
                 return
@@ -707,7 +694,7 @@ class Loader(QObject):
                 simulation_init,
                 project,
                 file_item["id"].rpartition("/")[0] + file_item["id"].rpartition("/")[1],
-                parent,
+                resolve_parent(),
             )
             if template_data.simulation is not None:
                 simulation_wizard.load_template_parameters(
@@ -723,7 +710,6 @@ class Loader(QObject):
                     project,
                     file_item,
                     error_signals,
-                    parent,
                 )
             )
             simulation_wizard.exec()
@@ -741,7 +727,6 @@ class Loader(QObject):
         schematisation_name: str,
         revision_id: int,
         error_signals: ApiErrorSignals,
-        parent=None,
     ) -> str:
         """Start model creation and return its outcome."""
         try:
@@ -752,7 +737,6 @@ class Loader(QObject):
                     project,
                     [],
                     error_signals,
-                    parent,
                     "A Rana model is being generated for this revision. Open the Processes window?",
                     "A Rana model is being generated. See the Processes panel for progress.",
                 )
@@ -767,7 +751,7 @@ class Loader(QObject):
             return "failed"
         job_id = response.get("job_id") or response.get("id")
         if job_id:
-            self.point_user_to_processes(project, [str(job_id)], error_signals, parent)
+            self.point_user_to_processes(project, [str(job_id)], error_signals)
         return "started"
 
     def fetch_latest_revision_simulation_prerequisites(
@@ -812,7 +796,6 @@ class Loader(QObject):
         file_item: dict,
         descriptor_id: str,
         error_signals: ApiErrorSignals,
-        parent=None,
         open_version_history=None,
     ) -> None:
         """Start simulation for the latest revision, creating a model if needed."""
@@ -860,7 +843,6 @@ class Loader(QObject):
                 schematisation_id,
                 revision_id,
                 error_signals,
-                parent,
             )
             return
         if prerequisites["model_is_generating"]:
@@ -868,14 +850,13 @@ class Loader(QObject):
                 project,
                 [],
                 error_signals,
-                parent,
                 "A Rana model is being generated for the latest revision. Open the Processes window?",
                 "A Rana model is being generated. See the Processes panel for progress.",
             )
             return
         if not prerequisites["can_create_model"]:
             choice = self.communication.custom_ask(
-                parent,
+                None,
                 "Start simulation",
                 "No model exists and no model can be generated. Manage models in Version history.",
                 "Open version history",
@@ -885,7 +866,7 @@ class Loader(QObject):
                 open_version_history()
             return
         if self.communication.ask(
-            parent,
+            None,
             "Start simulation",
             "No model exists for the latest revision. Create one?",
         ):
@@ -895,7 +876,6 @@ class Loader(QObject):
                 schematisation["name"],
                 revision_id,
                 error_signals,
-                parent,
             )
 
     def start_simulation_tracker_process(
@@ -904,7 +884,6 @@ class Loader(QObject):
         file_item: dict,
         simulations: list,
         error_signals: ApiErrorSignals,
-        parent=None,
     ) -> None:
         """Start a Rana tracker process for each initialized simulation."""
         try:
@@ -953,7 +932,7 @@ class Loader(QObject):
 
         if job_ids:
             self.communication.bar_info(f"{len(job_ids)} simulation(s) started.")
-            self.point_user_to_processes(project, job_ids, error_signals, parent)
+            self.point_user_to_processes(project, job_ids, error_signals)
 
     def begin_scenario_action(self, count: int) -> bool:
         if self.scenario_action_busy:
@@ -1013,7 +992,6 @@ class Loader(QObject):
         schematisation_id: int,
         revision_number: int,
         schematisation_db_filepath: str,
-        parent: object,
         error_signals: ApiErrorSignals,
         project: dict | None = None,
     ) -> SchematisationUploadTask | None:
@@ -1068,7 +1046,7 @@ class Loader(QObject):
                 organisation,
                 self.communication,
                 tc,
-                parent,
+                resolve_parent(),
             )
             finish_progress(self.communication.iface, progress_bar)
             if upload.exec() == QDialog.DialogCode.Accepted and upload.new_upload:
@@ -1128,7 +1106,6 @@ class Loader(QObject):
     def commit_opened_revision(
         self,
         group,
-        parent,
         error_signals: ApiErrorSignals,
         project: dict | None = None,
     ) -> SchematisationUploadTask | None:
@@ -1149,7 +1126,7 @@ class Loader(QObject):
             editable = get_editable_layers_for_file(filepath)
             if editable:
                 choice = self.communication.custom_ask(
-                    parent,
+                    None,
                     "Unsaved Changes Detected",
                     "There are unsaved changes in the revision layers. What would you like to do?",
                     "Save Changes",
@@ -1180,7 +1157,6 @@ class Loader(QObject):
             schematisation_id,
             revision_number,
             filepath,
-            parent,
             error_signals,
             project,
         )
@@ -1191,7 +1167,6 @@ class Loader(QObject):
         project: dict,
         file_item: dict,
         descriptor_id: str,
-        parent,
         error_signals: ApiErrorSignals,
     ) -> SchematisationUploadTask | None:
         """Find and upload a local WIP revision without opening it first."""
@@ -1240,7 +1215,7 @@ class Loader(QObject):
         except ValueError:
             display_path = str(wip_path)
         if not self.communication.ask(
-            parent,
+            None,
             "Upload local revision",
             f"Upload local work in progress from {display_path} as a new revision?",
             QMessageBox.Icon.Question,
@@ -1248,13 +1223,12 @@ class Loader(QObject):
             return None
         group = find_schematisation_group(db_filepath)
         if group is not None:
-            return self.commit_opened_revision(group, parent, error_signals, project)
+            return self.commit_opened_revision(group, error_signals, project)
         return self.save_revision(
             project["id"],
             schematisation_id,
             wip_revision.number,
             db_filepath,
-            parent,
             error_signals,
             project,
         )
@@ -1446,7 +1420,6 @@ class Loader(QObject):
             project,
             [str(job_id)],
             error_signals,
-            self.communication.iface.mainWindow(),
             question=f"Track model creation for {display_name} in the Processes window?",
         )
 
@@ -1680,13 +1653,12 @@ class Loader(QObject):
         self,
         project: dict,
         folder_path: str,
-        parent=None,
         refresh_callback: Callable[[], None] | None = None,
     ) -> None:
         """Select, prepare, and submit uploads for a project folder."""
         last_dir = QSettings().value("Rana/last_upload_folder", "")
         local_paths, _ = QFileDialog.getOpenFileNames(
-            parent,
+            resolve_parent(),
             "Open file(s)",
             last_dir,
             "All supported files (*.tif *.tiff *.gpkg *.sqlite *.geojson *.shp);;"
@@ -1698,7 +1670,7 @@ class Loader(QObject):
         QSettings().setValue(
             "Rana/last_upload_folder", str(Path(local_paths[0]).parent)
         )
-        message_dialog = CommitMessageDialog(parent)
+        message_dialog = CommitMessageDialog(resolve_parent())
         message_dialog.exec()
         message = message_dialog.message()
 
@@ -1723,7 +1695,7 @@ class Loader(QObject):
                     if len(local_paths) > 1:
                         conversion_choices.append("Convert all shapefiles")
                     choice = self.communication.custom_ask(
-                        parent,
+                        None,
                         "Shapefile not supported",
                         "Rana does not natively support shapefiles, would you like to convert it before uploading or cancel?",
                         *conversion_choices,
@@ -1754,7 +1726,7 @@ class Loader(QObject):
                 overwrite_choices.append(UploadChoice.ABORT.value)
                 choice = UploadChoice(
                     self.communication.custom_ask(
-                        parent,
+                        None,
                         "File conflict",
                         result.error,
                         *overwrite_choices,

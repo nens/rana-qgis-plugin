@@ -670,7 +670,6 @@ class SchematisationRevisionHistoryDialog(HistoryDialog):
                 row.metadata["schematisation_id"],
                 row.metadata["revision_id"],
                 self.error_signals,
-                self,
             )
         finally:
             button.setEnabled(True)
@@ -683,7 +682,6 @@ class SchematisationRevisionHistoryDialog(HistoryDialog):
             row.metadata["schematisation_name"],
             row.metadata["revision_id"],
             self.error_signals,
-            self,
         )
         if outcome != "started":
             if outcome == "generating":
