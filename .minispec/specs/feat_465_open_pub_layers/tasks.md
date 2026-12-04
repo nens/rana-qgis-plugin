@@ -281,7 +281,7 @@ its tests are part of Task 7. Number kept to avoid renumbering.
 - [x] Task 1: `publication_open_kind`
 - [x] Task 2: Layer item Open state
 - [x] Task 3: Group Open state
-- [ ] Task 4: `PublicationLayerRef`
+- [x] Task 4: `PublicationLayerRef`
 - [ ] Task 5: `is_publication_linked` for the style badge
 - [ ] Task 6: `find_or_create_publication_groups`
 - [ ] Task 7: Open vector sub-layer
