@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from enum import Enum
 from typing import TYPE_CHECKING, cast
 
 from qgis.core import Qgis, QgsDataItem, QgsErrorItem
@@ -28,6 +29,26 @@ from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDial
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
+
+
+class PublicationOpenKind(Enum):
+    VECTOR_LAYER = "vector_layer"
+    RASTER = "raster"
+    SCENARIO_WMS = "scenario_wms"
+
+
+def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:
+    """Return how a publication layer can be opened, if it can be opened."""
+    data_type = file.get("data_type")
+    if data_type == "raster":
+        return PublicationOpenKind.RASTER
+    if not layer.get("layer_in_file"):
+        return None
+    if data_type == "vector":
+        return PublicationOpenKind.VECTOR_LAYER
+    if data_type == "scenario":
+        return PublicationOpenKind.SCENARIO_WMS
+    return None
 
 
 def notify_not_available(loader, action: RanaAction) -> None:

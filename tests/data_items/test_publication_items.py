@@ -1,21 +1,44 @@
 import time
 from unittest.mock import MagicMock, patch
 
+import pytest
 from qgis.core import Qgis, QgsDataItem
 from qgis.PyQt.QtTest import QTest
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.publication_items import (
+    PublicationOpenKind,
     RanaPublicationDataItem,
     RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
     RanaPublicationsDataItem,
     build_layer_items,
     collect_publication_layers,
+    publication_open_kind,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError
+
+
+@pytest.mark.parametrize(
+    ("data_type", "layer_in_file", "expected"),
+    [
+        ("vector", "roads", PublicationOpenKind.VECTOR_LAYER),
+        ("vector", None, None),
+        ("raster", None, PublicationOpenKind.RASTER),
+        ("raster", "band", PublicationOpenKind.RASTER),
+        ("scenario", "result", PublicationOpenKind.SCENARIO_WMS),
+        ("scenario", None, None),
+        ("threedi_schematisation", "model", None),
+        ("other", "layer", None),
+    ],
+)
+def test_publication_open_kind(data_type, layer_in_file, expected):
+    layer = {"layer_in_file": layer_in_file} if layer_in_file else {}
+    file = {"data_type": data_type}
+
+    assert publication_open_kind(layer, file) is expected
 
 
 def make_parent():
