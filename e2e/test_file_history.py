@@ -164,7 +164,6 @@ def test_file_history(plugin, qtbot, qgis_application, rana_project):
     plugin.loader.upload_files(
         rana_project,
         folder_name,
-        parent=tree,
         refresh_callback=folder_item.refresh_if_populated,
     )
     # Wait for the uploaded file to appear in the Browser.
