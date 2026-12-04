@@ -31,6 +31,15 @@ non-Fertile). Publication contents are never merged on refresh: a publication wh
 `updated_at`/name changed is replaced as a whole; manual publication refresh
 depopulates and rebuilds.
 
+Opened publication layers live under `<project>/publications/<publication>/...`,
+mirroring the Browser, and carry a `PublicationLayerRef` (publication id, node
+name path, file refs; the last opened version is kept on the publication group). Which nodes are openable is decided by one
+function, `publication_open_kind`. Publication layers have read-only data and cannot
+be removed, renamed or moved individually. Only the whole publication can be removed.
+They share style-dirty tracking, the badge, `SyncDialog` and the close prompt with
+files. Style sync, however, uploads publication styles and creates one new publication
+version per publication, copied from the last opened version.
+
 ## File and revision history
 
 File Browser history is exposed through the `FileAction.VERSION_HISTORY`
