@@ -116,19 +116,35 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         else:
             self.setIconName(get_file_icon_name(file["data_type"]))
 
+    def is_openable(self) -> bool:
+        """Return whether this layer can be opened from the publication."""
+        return self.file is not None and (
+            publication_open_kind(self.layer, self.file) is not None
+        )
+
     def handleDoubleClick(self) -> bool:
         """Open this layer in QGIS (placeholder until opening is wired)."""
-        if self.file is None:
+        if not self.is_openable():
             return False
         open_publication_items(self.loader, [self])
         return True
 
     def actions(self, parent) -> list:
-        """Return the Open action, only when the layer's file exists."""
+        """Return the Open action, only when the layer's file exists.
+
+        The action is disabled, with an explanatory tooltip, when the file's
+        data type cannot be opened from a publication.
+        """
         if self.file is None:
             return []
         action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
-        action.triggered.connect(lambda: self.handleDoubleClick())
+        if self.is_openable():
+            action.triggered.connect(lambda: self.handleDoubleClick())
+        else:
+            action.setEnabled(False)
+            action.setToolTip(
+                f"Opening {self.file['data_type']} from a publication is not supported"
+            )
         return [action]
 
 

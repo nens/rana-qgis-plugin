@@ -1,9 +1,7 @@
-import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 from qgis.core import Qgis, QgsDataItem
-from qgis.PyQt.QtTest import QTest
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.publication_items import (
@@ -45,14 +43,16 @@ def make_parent():
     return QgsDataItem(Qgis.BrowserItemType.Custom, None, "Rana", "Rana")
 
 
-def make_layer_item(loader, file):
+def make_layer_item(loader, file, layer_in_file="roads"):
     layer = {"name": "Layer", "file_path": "file-id"}
+    if layer_in_file is not None:
+        layer["layer_in_file"] = layer_in_file
     return RanaPublicationLayerDataItem(
         make_parent(), loader, layer, file, "map:1/0:Layer"
     )
 
 
-def test_layer_with_file_offers_open_action(qgis_application):
+def test_layer_with_openable_file_offers_enabled_open_action(qgis_application):
     loader = MagicMock()
     item = make_layer_item(loader, {"id": "file-id", "data_type": "vector"})
 
@@ -60,11 +60,38 @@ def test_layer_with_file_offers_open_action(qgis_application):
     actions = item.actions(None)
     assert len(actions) == 1
     assert actions[0].text() == RanaAction.OPEN_IN_QGIS.value
+    assert actions[0].isEnabled()
 
     actions[0].trigger()
 
     loader.communication.bar_info.assert_called_once()
     assert "Open" in loader.communication.bar_info.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    ("data_type", "layer_in_file"),
+    [
+        ("vector", None),
+        ("threedi_schematisation", "model"),
+    ],
+)
+def test_layer_with_unsupported_file_offers_disabled_open_action(
+    qgis_application, data_type, layer_in_file
+):
+    loader = MagicMock()
+    item = make_layer_item(
+        loader,
+        {"id": "file-id", "data_type": data_type},
+        layer_in_file=layer_in_file,
+    )
+
+    actions = item.actions(None)
+    assert len(actions) == 1
+    assert actions[0].text() == RanaAction.OPEN_IN_QGIS.value
+    assert not actions[0].isEnabled()
+    assert actions[0].toolTip() == (
+        f"Opening {data_type} from a publication is not supported"
+    )
 
 
 def test_layer_without_file_is_marked_not_found(qgis_application):
@@ -74,12 +101,22 @@ def test_layer_without_file_is_marked_not_found(qgis_application):
     assert item.actions(None) == []
 
 
-def test_double_click_with_file_opens_and_returns_true(qgis_application):
+def test_double_click_with_openable_file_opens_and_returns_true(qgis_application):
     loader = MagicMock()
     item = make_layer_item(loader, {"id": "file-id", "data_type": "vector"})
 
     assert item.handleDoubleClick() is True
     loader.communication.bar_info.assert_called_once()
+
+
+def test_double_click_with_unsupported_file_is_noop(qgis_application):
+    loader = MagicMock()
+    item = make_layer_item(
+        loader, {"id": "file-id", "data_type": "threedi_schematisation"}
+    )
+
+    assert item.handleDoubleClick() is False
+    loader.communication.bar_info.assert_not_called()
 
 
 def test_double_click_without_file_returns_false(qgis_application):

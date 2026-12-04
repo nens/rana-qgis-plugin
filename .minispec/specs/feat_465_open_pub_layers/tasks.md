@@ -279,7 +279,7 @@ its tests are part of Task 7. Number kept to avoid renumbering.
 
 ## Progress
 - [x] Task 1: `publication_open_kind`
-- [ ] Task 2: Layer item Open state
+- [x] Task 2: Layer item Open state
 - [ ] Task 3: Group Open state
 - [ ] Task 4: `PublicationLayerRef`
 - [ ] Task 5: `is_publication_linked` for the style badge
