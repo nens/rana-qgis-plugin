@@ -208,17 +208,86 @@ def test_layer_with_unknown_file_path_is_missing(qgis_application):
     assert items[0].toolTip() == "File not found"
 
 
+def openable_layer_node(name):
+    return {**layer_node(name), "layer_in_file": "roads"}
+
+
+def make_folder_with_nodes(nodes, files, is_map=False):
+    folder = RanaPublicationFolderDataItem(
+        make_parent(), MagicMock(), "Map", "map:1", [], is_map=is_map
+    )
+    for child in build_layer_items(folder, MagicMock(), nodes, files):
+        folder.addChildItem(child)
+    return folder
+
+
 def test_folder_open_action_triggers_bar_info(qgis_application):
     loader = MagicMock()
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
     folder = RanaPublicationFolderDataItem(make_parent(), loader, "Map", "map:1", [])
+    folder.addChildItem(make_layer_item(loader, files["file-id"]))
 
     actions = folder.actions(None)
     assert len(actions) == 1
     assert actions[0].text() == RanaAction.OPEN_IN_QGIS.value
+    assert actions[0].isEnabled()
 
     actions[0].trigger()
 
     loader.communication.bar_info.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("nodes", "files", "expected"),
+    [
+        (
+            [openable_layer_node("A")],
+            {"file-id": {"id": "file-id", "data_type": "vector"}},
+            True,
+        ),
+        (
+            [folder_node("Sub", [openable_layer_node("Deep")])],
+            {"file-id": {"id": "file-id", "data_type": "raster"}},
+            True,
+        ),
+        (
+            [layer_node("Schema")],
+            {"file-id": {"id": "file-id", "data_type": "threedi_schematisation"}},
+            False,
+        ),
+        ([layer_node("Lost", "no-such-file")], {}, False),
+        ([folder_node("Empty", [])], {}, False),
+    ],
+)
+def test_folder_open_enabled_only_with_openable_descendant(
+    qgis_application, nodes, files, expected
+):
+    folder = make_folder_with_nodes(nodes, files, is_map=True)
+
+    assert open_action(folder).isEnabled() is expected
+
+
+def test_publication_open_enabled_while_children_unfetched(qgis_application):
+    item = make_publication_item()
+
+    assert item.state() != Qgis.BrowserItemState.Populated
+    assert open_action(item).isEnabled()
+
+
+def test_populated_publication_open_disabled_without_openable_layers(qgis_application):
+    item = make_populated_publication_item()
+
+    assert not open_action(item).isEnabled()
+
+
+def test_populated_publication_open_enabled_with_openable_layer(qgis_application):
+    item = make_populated_publication_item()
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    item.addChildItem(
+        make_folder_with_nodes([openable_layer_node("A")], files, is_map=True)
+    )
+
+    assert open_action(item).isEnabled()
 
 
 def test_collect_layers_expands_folders_and_skips_missing_files(qgis_application):
@@ -557,6 +626,10 @@ def open_action(item):
 
 def test_open_action_opens_immediately_when_populated(qgis_application):
     item = make_populated_publication_item()
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    item.addChildItem(
+        make_folder_with_nodes([openable_layer_node("A")], files, is_map=True)
+    )
 
     with patch(
         "rana_qgis_plugin.data_items.publication_items.open_publication_items"

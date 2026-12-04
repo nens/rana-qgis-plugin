@@ -51,6 +51,13 @@ def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None
     return None
 
 
+def has_openable_descendant(item: QgsDataItem) -> bool:
+    """Return whether any layer below ``item`` can be opened from the publication."""
+    if isinstance(item, RanaPublicationLayerDataItem):
+        return item.is_openable()
+    return any(has_openable_descendant(child) for child in item.children())
+
+
 def notify_not_available(loader, action: RanaAction) -> None:
     """Show an info message that a publication action is not available yet."""
     loader.communication.bar_info(f"{action.value} is not available yet")
@@ -211,9 +218,10 @@ class RanaPublicationFolderDataItem(QgsDataItem):
         return super().icon()
 
     def actions(self, parent) -> list:
-        """Return the Open action, which opens every layer below this item."""
+        """Return the Open action, enabled when a layer below this item can be opened."""
         action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
         action.triggered.connect(lambda: open_publication_items(self.loader, [self]))
+        action.setEnabled(has_openable_descendant(self))
         return [action]
 
 
@@ -438,6 +446,11 @@ class RanaPublicationDataItem(QgsDataItem):
                 )
             elif action is RanaAction.OPEN_IN_QGIS:
                 q_action.triggered.connect(lambda: self.open_all_layers())
+                # Unfetched children cannot be judged yet; bulk open fetches them.
+                q_action.setEnabled(
+                    self.state() != Qgis.BrowserItemState.Populated
+                    or has_openable_descendant(self)
+                )
             elif action is RanaAction.REFRESH:
                 q_action.triggered.connect(lambda: self.full_refresh())
             elif action is RanaAction.PUBLICATION_INFO:
