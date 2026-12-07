@@ -484,6 +484,37 @@ def find_or_create_rana_group(
     return group
 
 
+_CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
+
+
+def add_group_in_canonical_order(
+    parent: QgsLayerTreeGroup, segment: str
+) -> QgsLayerTreeGroup:
+    """Add a child group, placing well-known siblings in canonical order.
+
+    Groups named ``files`` come before ``publications`` regardless of which
+    was opened first. Other segments are appended as usual.
+    """
+    rank = _CANONICAL_GROUP_ORDER.get(segment)
+    if rank is None:
+        group = parent.addGroup(segment)
+    else:
+        insert_index = len(parent.children())
+        for index, child in enumerate(parent.children()):
+            if not isinstance(child, QgsLayerTreeGroup):
+                continue
+            child_segment = (
+                child.customProperty(_GROUP_PATH_SEGMENT_KEY) or child.name()
+            )
+            child_rank = _CANONICAL_GROUP_ORDER.get(child_segment)
+            if child_rank is not None and child_rank > rank:
+                insert_index = index
+                break
+        group = parent.insertGroup(insert_index, segment)
+    assert group is not None
+    return group
+
+
 def find_or_create_groups(
     parents: list[str],
     identity_metadata: dict[str, str],
@@ -530,7 +561,7 @@ def find_or_create_groups(
             if not identity_metadata and child.name() == segment:
                 untagged_match = child
         if match is None:
-            match = untagged_match or current.addGroup(segment)
+            match = untagged_match or add_group_in_canonical_order(current, segment)
             assert match is not None
             match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment)
             for key, value in identity_metadata.items():

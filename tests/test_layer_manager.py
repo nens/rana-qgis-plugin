@@ -279,6 +279,33 @@ class TestFindOrCreateGroups:
         assert group.customProperty("rana/status") == "current"
 
 
+class TestCanonicalProjectChildOrder:
+    def _project_children(self):
+        project_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+        assert project_group is not None
+        return [child.name() for child in project_group.children()]
+
+    def test_publication_opened_first_then_file_puts_files_first(self):
+        lm.find_or_create_publication_groups(
+            ["Project A", "publications", "Publication A", "map:map-1"],
+            "proj-1",
+            "pub-a",
+            1,
+        )
+        lm.find_or_create_rana_file_group(PARENTS, "proj-1")
+        assert self._project_children() == ["files", "publications"]
+
+    def test_file_opened_first_then_publication_keeps_files_first(self):
+        lm.find_or_create_rana_file_group(PARENTS, "proj-1")
+        lm.find_or_create_publication_groups(
+            ["Project A", "publications", "Publication A", "map:map-1"],
+            "proj-1",
+            "pub-a",
+            1,
+        )
+        assert self._project_children() == ["files", "publications"]
+
+
 class TestFindOrCreateRanaFileGroup:
     def test_applies_project_identity(self):
         group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
