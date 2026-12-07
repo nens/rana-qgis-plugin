@@ -58,11 +58,12 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     get_vector_layer_names,
     open_rana_file_raster,
     open_rana_file_vector_layer,
+    open_rana_file_wms,
     open_rana_publication_raster,
     open_rana_publication_vector_layer,
+    open_rana_publication_wms,
     open_rana_schematisation,
     open_rana_vector_layers,
-    open_rana_wms,
     open_scenario_results_in_results_analysis,
 )
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
@@ -2507,10 +2508,45 @@ class Loader(QObject):
             )
 
     def _open_scenario_wms(self, request: OpenScenarioWmsRequest) -> bool:
+        fetched = self._fetch_scenario_wms(request)
+        if fetched is None:
+            return False
+        descriptor, _wms_link, layers = fetched
+        parents = (
+            [request.project["name"], "files"]
+            + list(PurePosixPath(request.file_item["id"]).parts)
+            + ["wms"]
+        )
+        try:
+            return bool(
+                open_rana_file_wms(
+                    descriptor,
+                    layers,
+                    parents,
+                    request.project["id"],
+                )
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            scenario_name = PurePosixPath(request.file_item["id"]).name
+            self.communication.log_err(
+                f"Could not open WMS layers for scenario {scenario_name}: {error}"
+            )
+            self.communication.bar_error(
+                f"Could not open WMS for scenario {scenario_name}."
+            )
+            return False
+
+    def _fetch_scenario_wms(
+        self, request: OpenScenarioWmsRequest
+    ) -> tuple[dict, dict, list[dict]] | None:
+        """Return the descriptor, its WMS link and its valid WMS layers.
+
+        Returns None, after reporting why, when the scenario has no usable WMS.
+        """
         descriptor_id = request.file_item.get("descriptor_id")
         if not descriptor_id:
             self.communication.bar_error("Scenario descriptor is missing.")
-            return False
+            return None
         try:
             descriptor = get_tenant_file_descriptor(descriptor_id)
         except (NetworkUnavailableError, RanaFetchError) as error:
@@ -2521,7 +2557,7 @@ class Loader(QObject):
             self.communication.bar_error(
                 f"Could not open WMS for scenario {scenario_name}."
             )
-            return False
+            return None
         if not descriptor:
             self.communication.bar_error(
                 "Could not open WMS: scenario metadata is unavailable."
@@ -2529,7 +2565,7 @@ class Loader(QObject):
             self.communication.log_warn(
                 f"No metadata returned for scenario {PurePosixPath(request.file_item['id']).name}."
             )
-            return False
+            return None
         links = descriptor.get("links")
         wms_link = next(
             (
@@ -2559,30 +2595,65 @@ class Loader(QObject):
             self.communication.bar_warn(
                 f"No WMS layers available for {PurePosixPath(request.file_item['id']).name}."
             )
+            return None
+        return descriptor, wms_link, layers
+
+    def open_publication_scenario_wms(
+        self,
+        project: dict,
+        publication: dict,
+        publication_version: dict,
+        file_data: RanaPublicationFileData,
+    ) -> bool:
+        """Open the publication scenario's WMS layer matching its layer name.
+
+        Nothing is downloaded. The descriptor layer whose code equals
+        ``layer_in_file`` is added read-only to its publication group.
+        """
+        layer_in_file = file_data.layer_in_file
+        file_item = file_data.file
+        if not layer_in_file:
+            self.communication.bar_warn(
+                f"Could not open WMS for {file_data.display_name}: no layer name."
+            )
             return False
-        parents = (
-            [request.project["name"], "files"]
-            + list(PurePosixPath(request.file_item["id"]).parts)
-            + ["wms"]
+        fetched = self._fetch_scenario_wms(
+            OpenScenarioWmsRequest(project=project, file_item=file_item)
         )
-        try:
-            return bool(
-                open_rana_wms(
-                    descriptor,
-                    layers,
-                    parents,
-                    request.project["id"],
-                )
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            scenario_name = PurePosixPath(request.file_item["id"]).name
-            self.communication.log_err(
-                f"Could not open WMS layers for scenario {scenario_name}: {error}"
-            )
-            self.communication.bar_error(
-                f"Could not open WMS for scenario {scenario_name}."
+        if fetched is None:
+            return False
+        _descriptor, wms_link, layers = fetched
+        layer_info = next(
+            (layer for layer in layers if layer["code"] == layer_in_file), None
+        )
+        if layer_info is None:
+            self.communication.bar_warn(
+                f"No WMS layer {layer_in_file} found for {file_data.display_name}."
             )
             return False
+        ref = RanaPublicationLayerRef(
+            project_id=project["id"],
+            publication_id=publication["id"],
+            file_id=file_item["id"],
+            node_path="/".join([*file_data.file_tree, file_data.display_name]),
+            descriptor_id=file_item.get("descriptor_id") or "",
+            layer_in_file=layer_in_file,
+        )
+        parents = [project["name"], "publications", publication["name"]]
+        parents.extend(file_data.file_tree)
+        layer = open_rana_publication_wms(
+            wms_link["href"],
+            layer_info,
+            parents,
+            publication_version["version"],
+            ref,
+        )
+        if layer is None:
+            self.communication.bar_error(
+                f"Could not open WMS for {file_data.display_name}."
+            )
+            return False
+        return True
 
     def open_scenario_results_batch(self, request: OpenScenarioRequest) -> None:
         """Open one scenario from a batch using fixed result defaults."""

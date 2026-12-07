@@ -16,7 +16,7 @@ the active loader and are only referenced by unreachable legacy code.
 
 ## Decision
 
-Implement a new module-level `open_rana_wms` function. Reuse the legacy WMS
+Implement a new module-level `open_rana_file_wms` function. Reuse the legacy WMS
 URI construction, but use current Rana group helpers to add layers. WMS
 layers remain plain `QgsRasterLayer` instances and do not receive
 `RanaLayerRef` metadata or dirty tracking.

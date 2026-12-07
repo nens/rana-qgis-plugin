@@ -679,7 +679,48 @@ def open_rana_file_raster(
     return layer
 
 
-def open_rana_wms(
+def build_wms_layer(href: str, layer_info: dict) -> QgsRasterLayer:
+    """Construct a WMS raster layer for one descriptor layer, without adding it."""
+    quri = QgsDataSourceUri()
+    quri.setParam("layers", layer_info["code"])
+    quri.setParam("styles", "")
+    quri.setParam("format", "image/png")
+    quri.setParam("url", href)
+    quri.setAuthConfigId(get_authcfg_id())
+    return QgsRasterLayer(
+        bytes(quri.encodedUri()).decode(),
+        f"{layer_info['name']} ({layer_info['label']})",
+        "wms",
+    )
+
+
+def open_rana_publication_wms(
+    href: str,
+    layer_info: dict,
+    parents: list[str],
+    publication_version: int | str,
+    ref: RanaPublicationLayerRef,
+) -> Optional[QgsRasterLayer]:
+    """Open one scenario WMS layer read-only into its publication group.
+
+    Nothing is downloaded: the layer streams from the WMS endpoint.
+    """
+    group = find_or_create_publication_groups(
+        parents, ref.project_id, ref.publication_id, publication_version
+    )
+    layer = build_wms_layer(href, layer_info)
+    if not layer.isValid():
+        if not group.children() and isinstance(
+            parent := group.parent(), QgsLayerTreeGroup
+        ):
+            parent.removeChildNode(group)
+        return None
+    add_layer_to_group(layer, group)
+    ref.apply_to(layer)
+    return layer
+
+
+def open_rana_file_wms(
     descriptor: dict,
     layers: list[dict] | None,
     parents: list[str],
@@ -705,17 +746,7 @@ def open_rana_wms(
             layer_info.get(key) for key in ("code", "name", "label")
         ):
             continue
-        quri = QgsDataSourceUri()
-        quri.setParam("layers", layer_info["code"])
-        quri.setParam("styles", "")
-        quri.setParam("format", "image/png")
-        quri.setParam("url", wms_link["href"])
-        quri.setAuthConfigId(get_authcfg_id())
-        layer = QgsRasterLayer(
-            bytes(quri.encodedUri()).decode(),
-            f"{layer_info['name']} ({layer_info['label']})",
-            "wms",
-        )
+        layer = build_wms_layer(wms_link["href"], layer_info)
         if layer.isValid():
             add_layer_to_group(layer, group)
             opened_layers.append(layer)

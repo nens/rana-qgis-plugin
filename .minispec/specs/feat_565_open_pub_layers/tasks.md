@@ -85,7 +85,7 @@ it carries the open pipeline.
 - **Files:** `layer_management/layer_manager.py`, tests
 - **Description:** Opening a node already in the group (same name path) replaces it at the same index.
 - **Depends on:** Task 5
-- **Evidence:** unit test: one layer after two opens.
+- **Evidence:** none needed: no code change. The publication cache path has no version, so a re-open yields the same name and source and `add_layer_to_group` already replaces the layer at its index (as for file layers).
 
 #### Task 8: Scenario as WMS
 - **Estimate:** ~50 lines
@@ -143,8 +143,8 @@ it carries the open pipeline.
 - [x] Task 4: `find_or_create_publication_groups`
 - [x] Task 5: Open vector sub-layer
 - [x] Task 6: Open raster
-- [ ] Task 7: Re-open replaces the layer
-- [ ] Task 8: Scenario as WMS
+- [x] Task 7: Re-open replaces the layer (no change needed)
+- [x] Task 8: Scenario as WMS
 - [ ] Task 9: Wire leaf double-click and Open
 - [ ] Task 10: Bulk open
 - [ ] Task 11: Confirm above 10 files

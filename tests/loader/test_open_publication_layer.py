@@ -1,14 +1,19 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from qgis.core import QgsMapLayerType, QgsProject
+from qgis.core import QgsMapLayerType, QgsProject, QgsRasterLayer
 
-from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    RanaPublicationLayerRef,
+)
 from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.utils.data_models import DataType, RanaPublicationFileData
 from rana_qgis_plugin.utils.qgis import get_qml_path_for_raster
 from rana_qgis_plugin.workers.download import PublicationFileDownloadContext
 from tests.loader.test_open import create_test_raster, create_test_vector
+
+from .helpers import make_loader
 
 PROJECT = {"id": "project", "name": "Project", "slug": "project-slug"}
 PUBLICATION = {"id": "pub-1", "name": "Pub"}
@@ -163,4 +168,113 @@ def test_open_publication_raster_applies_style_before_metadata(
     assert layer.renderer().type() == "singlebandgray"
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/publication_id") == "pub-1"
+    project.clear()
+
+
+SCENARIO_FILE_ITEM = {
+    "id": "scenarios/run-1",
+    "data_type": "scenario",
+    "descriptor_id": "desc-1",
+}
+SCENARIO_DESCRIPTOR = {
+    "links": [{"rel": "wms", "href": "https://example.test/wms"}],
+    "meta": {
+        "layers": [
+            {"code": "depth", "name": "Depth", "label": "Max depth"},
+            {"code": "velocity", "name": "Velocity", "label": "Max velocity"},
+        ]
+    },
+}
+
+
+def make_scenario_file_data(
+    layer_in_file: str | None = "velocity",
+) -> RanaPublicationFileData:
+    return RanaPublicationFileData(
+        file=SCENARIO_FILE_ITEM,
+        data_type=DataType.scenario,
+        file_tree=["Map", "Folder"],
+        display_name="Run 1",
+        layer_in_file=layer_in_file,
+    )
+
+
+def test_open_publication_scenario_wms(tmp_path: Path, qgis_application):
+    project = QgsProject.instance()
+    project.clear()
+    loader, communication = make_loader()
+    built = []
+
+    def fake_build_wms_layer(href, layer_info):
+        built.append((href, layer_info["code"]))
+        raster_path = tmp_path / f"{layer_info['code']}.tif"
+        create_test_raster(raster_path)
+        return QgsRasterLayer(
+            str(raster_path), f"{layer_info['name']} ({layer_info['label']})"
+        )
+
+    with (
+        patch(
+            "rana_qgis_plugin.loader.get_tenant_file_descriptor",
+            return_value=SCENARIO_DESCRIPTOR,
+        ),
+        patch(
+            "rana_qgis_plugin.layer_management.layer_manager.build_wms_layer",
+            side_effect=fake_build_wms_layer,
+        ),
+        patch.object(loader, "download_and_open") as download,
+    ):
+        assert (
+            loader.open_publication_scenario_wms(
+                PROJECT,
+                PUBLICATION,
+                PUBLICATION_VERSION,
+                make_scenario_file_data(),
+            )
+            is True
+        )
+
+    download.assert_not_called()
+    assert built == [("https://example.test/wms", "velocity")]
+    layer = project.mapLayersByName("Velocity (Max velocity)")[0]
+    assert RanaPublicationLayerRef.from_layer(layer) == RanaPublicationLayerRef(
+        project_id="project",
+        publication_id="pub-1",
+        file_id="scenarios/run-1",
+        node_path="Map/Folder/Run 1",
+        descriptor_id="desc-1",
+        layer_in_file="velocity",
+    )
+    publication_group = project.layerTreeRoot().findGroup("Pub")
+    assert publication_group is not None
+    assert publication_group.findLayer(layer.id()) is not None
+    communication.bar_error.assert_not_called()
+    project.clear()
+
+
+def test_open_publication_scenario_wms_does_not_open_unknown_layer(
+    qgis_application,
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, communication = make_loader()
+
+    with patch(
+        "rana_qgis_plugin.loader.get_tenant_file_descriptor",
+        return_value=SCENARIO_DESCRIPTOR,
+    ):
+        assert (
+            loader.open_publication_scenario_wms(
+                PROJECT,
+                PUBLICATION,
+                PUBLICATION_VERSION,
+                make_scenario_file_data("missing"),
+            )
+            is False
+        )
+
+    communication.bar_warn.assert_called_once_with(
+        "No WMS layer missing found for Run 1."
+    )
+    assert project.mapLayers() == {}
     project.clear()

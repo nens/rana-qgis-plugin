@@ -381,7 +381,7 @@ def test_open_raster_invalid(tmp_path):
     assert layer is None
 
 
-def test_open_rana_wms():
+def test_open_rana_file_wms():
     descriptor = {
         "links": [{"rel": "wms", "href": "https://example.test/wms"}],
     }
@@ -390,7 +390,9 @@ def test_open_rana_wms():
     with patch.object(lm, "QgsRasterLayer") as raster_layer:
         with patch.object(lm, "add_layer_to_group") as add_layer:
             raster_layer.return_value.isValid.return_value = True
-            opened = lm.open_rana_wms(descriptor, layers, PARENTS + ["wms"], "proj-1")
+            opened = lm.open_rana_file_wms(
+                descriptor, layers, PARENTS + ["wms"], "proj-1"
+            )
 
     raster_layer.assert_called_once()
     uri, name, provider = raster_layer.call_args.args
@@ -411,8 +413,8 @@ def test_open_rana_wms():
         ({"links": [{"rel": "wms", "href": "https://example.test/wms"}]}, []),
     ],
 )
-def test_open_rana_wms_without_openable_layers(descriptor, layers):
-    assert lm.open_rana_wms(descriptor, layers, PARENTS, "proj-1") == []
+def test_open_rana_file_wms_without_openable_layers(descriptor, layers):
+    assert lm.open_rana_file_wms(descriptor, layers, PARENTS, "proj-1") == []
 
 
 @pytest.mark.parametrize(
