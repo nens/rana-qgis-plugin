@@ -17,6 +17,7 @@ from rana_qgis_plugin.data_items.publication_items import (
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError
+from rana_qgis_plugin.utils.data_models import DataType
 
 
 @pytest.mark.parametrize(
@@ -43,12 +44,35 @@ def make_parent():
     return QgsDataItem(Qgis.BrowserItemType.Custom, None, "Rana", "Rana")
 
 
-def make_layer_item(loader, file, layer_in_file="roads"):
+PROJECT = {"id": "project-id", "name": "Project", "slug": "project"}
+PUBLICATION = {"id": "publication-id", "name": "Publication"}
+PUBLICATION_VERSION = 3
+
+
+def make_built_publication(loader=None, built_version=PUBLICATION_VERSION):
+    publication = RanaPublicationDataItem(
+        make_parent(), loader or MagicMock(), PROJECT, PUBLICATION, ApiErrorSignals()
+    )
+    publication.built_version = built_version
+    return publication
+
+
+def make_layer_item(
+    loader, file, layer_in_file="roads", style_id=None, publication=None
+):
     layer = {"name": "Layer", "file_path": "file-id"}
     if layer_in_file is not None:
         layer["layer_in_file"] = layer_in_file
+    if style_id is not None:
+        layer["style_id"] = style_id
     return RanaPublicationLayerDataItem(
-        make_parent(), loader, layer, file, "map:1/0:Layer"
+        make_parent(),
+        loader,
+        layer,
+        file,
+        "map:1/0:Layer",
+        publication or make_built_publication(loader),
+        ["Map"],
     )
 
 
@@ -64,8 +88,7 @@ def test_layer_with_openable_file_offers_enabled_open_action(qgis_application):
 
     actions[0].trigger()
 
-    loader.communication.bar_info.assert_called_once()
-    assert "Open" in loader.communication.bar_info.call_args.args[0]
+    loader.open_publication_layer.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -106,7 +129,7 @@ def test_double_click_with_openable_file_opens_and_returns_true(qgis_application
     item = make_layer_item(loader, {"id": "file-id", "data_type": "vector"})
 
     assert item.handleDoubleClick() is True
-    loader.communication.bar_info.assert_called_once()
+    loader.open_publication_layer.assert_called_once()
 
 
 def test_double_click_with_unsupported_file_is_noop(qgis_application):
@@ -116,7 +139,8 @@ def test_double_click_with_unsupported_file_is_noop(qgis_application):
     )
 
     assert item.handleDoubleClick() is False
-    loader.communication.bar_info.assert_not_called()
+    loader.open_publication_layer.assert_not_called()
+    loader.open_publication_scenario_wms.assert_not_called()
 
 
 def test_double_click_without_file_returns_false(qgis_application):
@@ -124,7 +148,8 @@ def test_double_click_without_file_returns_false(qgis_application):
     item = make_layer_item(loader, None)
 
     assert item.handleDoubleClick() is False
-    loader.communication.bar_info.assert_not_called()
+    loader.open_publication_layer.assert_not_called()
+    loader.open_publication_scenario_wms.assert_not_called()
 
 
 def layer_node(name, file_path="file-id"):
@@ -144,7 +169,9 @@ def test_build_layer_items_preserves_api_order(qgis_application):
     ]
     files = {"file-id": {"id": "file-id", "data_type": "vector"}}
 
-    items = build_layer_items(parent, MagicMock(), layers, files)
+    items = build_layer_items(
+        parent, MagicMock(), layers, files, make_built_publication(), []
+    )
 
     assert [item.name() for item in items] == ["Zebra", "Middle", "Alpha"]
     assert isinstance(items[1], RanaPublicationFolderDataItem)
@@ -156,7 +183,9 @@ def test_same_name_folder_and_layer_get_unique_paths(qgis_application):
     layers = [folder_node("Same", []), layer_node("Same")]
     files = {"file-id": {"id": "file-id", "data_type": "vector"}}
 
-    items = build_layer_items(parent, MagicMock(), layers, files)
+    items = build_layer_items(
+        parent, MagicMock(), layers, files, make_built_publication(), []
+    )
 
     assert items[0].path() != items[1].path()
 
@@ -165,7 +194,9 @@ def test_same_name_folders_get_unique_paths(qgis_application):
     parent = make_parent()
     layers = [folder_node("Same", []), folder_node("Same", [])]
 
-    items = build_layer_items(parent, MagicMock(), layers, {})
+    items = build_layer_items(
+        parent, MagicMock(), layers, {}, make_built_publication(), []
+    )
 
     assert items[0].path() != items[1].path()
 
@@ -175,7 +206,9 @@ def test_slash_in_name_does_not_add_path_levels(qgis_application):
     layers = [layer_node("a/b")]
     files = {"file-id": {"id": "file-id", "data_type": "vector"}}
 
-    items = build_layer_items(parent, MagicMock(), layers, files)
+    items = build_layer_items(
+        parent, MagicMock(), layers, files, make_built_publication(), []
+    )
 
     expected = f"{parent.path()}/0:{QgsDataItem.pathComponent('a/b')}"
     assert items[0].path() == expected
@@ -186,7 +219,9 @@ def test_nested_folders_build_child_layers(qgis_application):
     layers = [folder_node("Outer", [folder_node("Inner", [layer_node("Deep")])])]
     files = {"file-id": {"id": "file-id", "data_type": "vector"}}
 
-    items = build_layer_items(parent, MagicMock(), layers, files)
+    items = build_layer_items(
+        parent, MagicMock(), layers, files, make_built_publication(), []
+    )
 
     outer = items[0]
     assert outer.name() == "Outer"
@@ -200,7 +235,12 @@ def test_nested_folders_build_child_layers(qgis_application):
 def test_layer_with_unknown_file_path_is_missing(qgis_application):
     parent = make_parent()
     items = build_layer_items(
-        parent, MagicMock(), [layer_node("Lost", "no-such-file")], {}
+        parent,
+        MagicMock(),
+        [layer_node("Lost", "no-such-file")],
+        {},
+        make_built_publication(),
+        [],
     )
 
     assert isinstance(items[0], RanaPublicationLayerDataItem)
@@ -216,7 +256,9 @@ def make_folder_with_nodes(nodes, files, is_map=False):
     folder = RanaPublicationFolderDataItem(
         make_parent(), MagicMock(), "Map", "map:1", [], is_map=is_map
     )
-    for child in build_layer_items(folder, MagicMock(), nodes, files):
+    for child in build_layer_items(
+        folder, MagicMock(), nodes, files, make_built_publication(), []
+    ):
         folder.addChildItem(child)
     return folder
 
@@ -300,7 +342,9 @@ def test_collect_layers_expands_folders_and_skips_missing_files(qgis_application
         {"type": "folder", "name": "Sub", "layers": [layer_node("B")]},
         layer_node("Lost", "no-such-file"),
     ]
-    for child in build_layer_items(map_item, MagicMock(), nodes, files):
+    for child in build_layer_items(
+        map_item, MagicMock(), nodes, files, make_built_publication(), []
+    ):
         map_item.addChildItem(child)
 
     layers = collect_publication_layers([map_item])
@@ -313,7 +357,9 @@ def test_collect_layers_deduplicates_direct_and_inherited_selection(qgis_applica
     map_item = RanaPublicationFolderDataItem(
         make_parent(), MagicMock(), "Map", "map:1", [], is_map=True
     )
-    for child in build_layer_items(map_item, MagicMock(), [layer_node("A")], files):
+    for child in build_layer_items(
+        map_item, MagicMock(), [layer_node("A")], files, make_built_publication(), []
+    ):
         map_item.addChildItem(child)
     layer = map_item.children()[0]
 
@@ -776,3 +822,93 @@ def test_publications_refresh_action_calls_refresh(qgis_application):
         action.trigger()
 
     refresh.assert_called_once()
+
+
+def test_double_click_vector_calls_open_publication_layer(qgis_application):
+    loader = MagicMock()
+    file = {"id": "file-id", "data_type": "vector"}
+    item = make_layer_item(loader, file, style_id="style-1")
+
+    item.handleDoubleClick()
+
+    loader.open_publication_layer.assert_called_once()
+    project, publication, version, file_data = (
+        loader.open_publication_layer.call_args.args
+    )
+    assert project == PROJECT
+    assert publication == PUBLICATION
+    assert version == {"publication_id": "publication-id", "version": 3}
+    assert file_data.file == file
+    assert file_data.data_type is DataType.vector
+    assert file_data.file_tree == ["Map"]
+    assert file_data.display_name == "Layer"
+    assert file_data.style_id == "style-1"
+    assert file_data.layer_in_file == "roads"
+    loader.open_publication_scenario_wms.assert_not_called()
+
+
+def test_double_click_raster_calls_open_publication_layer(qgis_application):
+    loader = MagicMock()
+    item = make_layer_item(loader, {"id": "file-id", "data_type": "raster"}, None)
+
+    item.handleDoubleClick()
+
+    loader.open_publication_layer.assert_called_once()
+    assert loader.open_publication_layer.call_args.args[3].data_type is DataType.raster
+
+
+def test_double_click_scenario_calls_open_publication_scenario_wms(qgis_application):
+    loader = MagicMock()
+    file = {"id": "file-id", "data_type": "scenario"}
+    item = make_layer_item(loader, file, layer_in_file="result")
+
+    assert item.handleDoubleClick() is True
+
+    loader.open_publication_layer.assert_not_called()
+    loader.open_publication_scenario_wms.assert_called_once()
+    project, publication, version, file_data = (
+        loader.open_publication_scenario_wms.call_args.args
+    )
+    assert project == PROJECT
+    assert publication == PUBLICATION
+    assert version == {"publication_id": "publication-id", "version": 3}
+    assert file_data.file == file
+    assert file_data.data_type is DataType.scenario
+    assert file_data.layer_in_file == "result"
+
+
+def test_double_click_nested_layer_passes_folder_names_in_file_tree(qgis_application):
+    loader = MagicMock()
+    publication = make_built_publication(loader)
+    map_item = RanaPublicationFolderDataItem(
+        publication, loader, "Map", "map:1", [], is_map=True
+    )
+    folder = RanaPublicationFolderDataItem(map_item, loader, "Inner", "f:1", [])
+    layer = RanaPublicationLayerDataItem(
+        folder,
+        loader,
+        {"name": "Layer", "file_path": "file-id", "layer_in_file": "roads"},
+        {"id": "file-id", "data_type": "vector"},
+        "f:1/0:Layer",
+        publication,
+        ["Map", "Inner"],
+    )
+
+    layer.handleDoubleClick()
+
+    file_data = loader.open_publication_layer.call_args.args[3]
+    assert file_data.file_tree == ["Map", "Inner"]
+
+
+def test_double_click_without_built_publication_warns(qgis_application):
+    loader = MagicMock()
+    item = make_layer_item(
+        loader,
+        {"id": "file-id", "data_type": "vector"},
+        publication=make_built_publication(loader, built_version=None),
+    )
+
+    assert item.handleDoubleClick() is True
+
+    loader.open_publication_layer.assert_not_called()
+    loader.communication.bar_warn.assert_called_once()

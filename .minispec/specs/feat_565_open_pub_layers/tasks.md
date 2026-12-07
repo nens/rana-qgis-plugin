@@ -145,6 +145,6 @@ it carries the open pipeline.
 - [x] Task 6: Open raster
 - [x] Task 7: Re-open replaces the layer (no change needed)
 - [x] Task 8: Scenario as WMS
-- [ ] Task 9: Wire leaf double-click and Open
+- [x] Task 9: Wire leaf double-click and Open
 - [ ] Task 10: Bulk open
 - [ ] Task 11: Confirm above 10 files

@@ -337,6 +337,8 @@ _GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 _GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
 _GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
 _GROUP_PUBLICATION_VERSION_KEY = "rana/publication_version"
+# Project group and "publications" group, shared by all publications of a project.
+_PUBLICATION_SHARED_DEPTH = 2
 
 
 _RanaLayerRefT = TypeVar("_RanaLayerRefT", bound="RanaLayerRef")
@@ -555,22 +557,31 @@ def find_or_create_publication_groups(
 ) -> QgsLayerTreeGroup:
     """Walk the publication tree, reusing groups with matching metadata.
 
+    The project and ``publications`` groups are shared by every publication
+    of the project, so they are identified by ``project_id`` alone. The groups
+    below them are identified by ``publication_id`` as well.
+
     Args:
-        parents: Complete path, starting with the project group.
+        parents: Complete path: project group, ``publications``, then the
+            publication's own groups.
         project_id: Rana project owning the publication.
-        publication_id: Publication identifying the groups in this path.
+        publication_id: Publication identifying the groups below the shared root.
         publication_version: Version stamp written when the path is opened.
 
     Returns:
         The final group in the publication path.
     """
+    shared_root = find_or_create_groups(
+        parents[:_PUBLICATION_SHARED_DEPTH], {_GROUP_PROJECT_ID_KEY: project_id}
+    )
     return find_or_create_groups(
-        parents,
+        parents[_PUBLICATION_SHARED_DEPTH:],
         {
             _GROUP_PROJECT_ID_KEY: project_id,
             _GROUP_PUBLICATION_ID_KEY: publication_id,
         },
         {_GROUP_PUBLICATION_VERSION_KEY: publication_version},
+        parent=shared_root,
     )
 
 

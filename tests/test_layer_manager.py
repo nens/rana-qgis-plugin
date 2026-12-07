@@ -298,6 +298,48 @@ class TestFindOrCreatePublicationGroups:
         assert group.customProperty("rana/publication_id") == "pub-1"
         assert group.customProperty("rana/publication_version") == 3
 
+    def test_publications_share_project_and_publications_root(self):
+        first = lm.find_or_create_publication_groups(
+            ["Project A", "publications", "Publication A", "map:map-1"],
+            "proj-1",
+            "pub-a",
+            1,
+        )
+        second = lm.find_or_create_publication_groups(
+            ["Project A", "publications", "Publication B", "map:map-1"],
+            "proj-1",
+            "pub-b",
+            2,
+        )
+        root = QgsProject.instance().layerTreeRoot()
+        project_groups = [g for g in root.children() if g.name() == "Project A"]
+        assert len(project_groups) == 1
+        publications_groups = [
+            g for g in project_groups[0].children() if g.name() == "publications"
+        ]
+        assert len(publications_groups) == 1
+        assert first.parent().parent() is publications_groups[0]
+        assert second.parent().parent() is publications_groups[0]
+        assert first is not second
+
+    def test_same_publication_reuses_group(self):
+        first = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        second = lm.find_or_create_publication_groups(
+            self.parents, "proj-1", "pub-1", 4
+        )
+        assert first is second
+        assert second.customProperty("rana/publication_id") == "pub-1"
+        assert second.customProperty("rana/publication_version") == 4
+
+    def test_publications_with_same_name_stay_separate(self):
+        first = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        second = lm.find_or_create_publication_groups(
+            self.parents, "proj-1", "pub-2", 3
+        )
+        assert first is not second
+        assert first.customProperty("rana/publication_id") == "pub-1"
+        assert second.customProperty("rana/publication_id") == "pub-2"
+
 
 def test_open_vector_layer(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "test.gpkg", "points")

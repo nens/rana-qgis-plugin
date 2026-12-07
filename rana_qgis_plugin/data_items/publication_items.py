@@ -23,6 +23,7 @@ from rana_qgis_plugin.utils.api import (
     get_publication_version_details,
     get_publication_version_files,
 )
+from rana_qgis_plugin.utils.data_models import DataType, RanaPublicationFileData
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
 from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDialog
@@ -109,10 +110,14 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         layer: dict,
         file: dict | None,
         path: str,
+        publication: RanaPublicationDataItem,
+        file_tree: list[str],
     ):
         self.loader = loader
         self.layer = layer
         self.file = file
+        self.publication = publication
+        self.file_tree = file_tree
         super().__init__(
             Qgis.BrowserItemType.Custom, parent, layer["name"], path, "Rana"
         )
@@ -130,11 +135,46 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         )
 
     def handleDoubleClick(self) -> bool:
-        """Open this layer in QGIS (placeholder until opening is wired)."""
+        """Open this layer in QGIS through the loader."""
         if not self.is_openable():
             return False
-        open_publication_items(self.loader, [self])
+        self.open_layer()
         return True
+
+    def open_layer(self) -> None:
+        """Open this layer via the loader path matching its open kind."""
+        file = self.file
+        data_type = DataType.from_value(file["data_type"]) if file else None
+        if file is None or data_type is None:
+            return
+        publication = self.publication
+        if publication.built_version is None:
+            self.loader.communication.bar_warn(
+                f"Could not open {self.layer['name']}: publication not loaded."
+            )
+            return
+        file_data = RanaPublicationFileData(
+            file=file,
+            data_type=data_type,
+            file_tree=self.file_tree,
+            display_name=self.layer["name"],
+            style_id=self.layer.get("style_id"),
+            layer_in_file=self.layer.get("layer_in_file"),
+        )
+        version = {
+            "publication_id": publication.publication["id"],
+            "version": publication.built_version,
+        }
+        if publication_open_kind(self.layer, file) == (
+            PublicationOpenKind.SCENARIO_WMS
+        ):
+            self.loader.open_publication_scenario_wms(
+                publication.project, publication.publication, version, file_data
+            )
+        else:
+            self.loader.open_publication_layer(
+                publication.project, publication.publication, version, file_data
+            )
 
     def actions(self, parent) -> list:
         """Return the Open action, only when the layer's file exists.
@@ -156,9 +196,18 @@ class RanaPublicationLayerDataItem(QgsDataItem):
 
 
 def build_layer_items(
-    parent: QgsDataItem, loader: Loader, layers: list[dict], files_by_id: dict
+    parent: QgsDataItem,
+    loader: Loader,
+    layers: list[dict],
+    files_by_id: dict,
+    publication: RanaPublicationDataItem,
+    file_tree: list[str],
 ) -> list[QgsDataItem]:
-    """Build publication folder and layer children in API order."""
+    """Build publication folder and layer children in API order.
+
+    ``file_tree`` holds the map and folder names above ``parent``; each leaf
+    keeps a copy together with its owning publication.
+    """
     children: list[QgsDataItem] = []
     for index, layer in enumerate(layers):
         name = layer["name"]
@@ -166,7 +215,12 @@ def build_layer_items(
         if layer["type"] == "folder":
             folder = RanaPublicationFolderDataItem(parent, loader, name, path, [])
             for child in build_layer_items(
-                folder, loader, layer["layers"], files_by_id
+                folder,
+                loader,
+                layer["layers"],
+                files_by_id,
+                publication,
+                [*file_tree, name],
             ):
                 folder.addChildItem(child)
             children.append(folder)
@@ -178,6 +232,8 @@ def build_layer_items(
                     layer,
                     files_by_id.get(layer["file_path"]),
                     path,
+                    publication,
+                    file_tree,
                 )
             )
         else:
@@ -422,7 +478,12 @@ class RanaPublicationDataItem(QgsDataItem):
                 is_map=True,
             )
             for child in build_layer_items(
-                map_item, self.loader, map_data["layers"], files_by_id
+                map_item,
+                self.loader,
+                map_data["layers"],
+                files_by_id,
+                self,
+                [map_data["name"]],
             ):
                 map_item.addChildItem(child)
             map_item.setSortKey(f"{index}:{map_data['name'].lower()}")
