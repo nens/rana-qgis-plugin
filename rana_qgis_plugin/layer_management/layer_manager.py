@@ -335,6 +335,8 @@ _GROUP_PROJECT_ID_KEY = "rana/project_id"
 _GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
 _GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 _GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
+_GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
+_GROUP_PUBLICATION_VERSION_KEY = "rana/publication_version"
 
 
 @dataclass(frozen=True)
@@ -437,18 +439,96 @@ def find_or_create_rana_group(
     return group
 
 
-def find_or_create_rana_groups(
-    parents: list[str], project_id: str
+def find_or_create_groups(
+    parents: list[str],
+    identity_metadata: dict[str, str],
+    update_metadata: Optional[dict[str, str | int]] = None,
+    parent: Optional[QgsLayerTreeGroup] = None,
 ) -> QgsLayerTreeGroup:
-    """Walk *parents* segments, creating Rana-tagged groups as needed."""
+    """Find or create a tagged layer-tree path.
+
+    Each segment is matched by its ``rana/path_segment`` property and every
+    key/value pair in ``identity_metadata``. New groups receive both the path
+    property and identity metadata. ``update_metadata`` is applied to the
+    final group after the path has been found, which is useful for mutable
+    values such as a publication version. When ``parent`` is omitted, the
+    path starts at the current QGIS project's layer-tree root.
+
+    Args:
+        parents: Ordered group names forming the path to create or find.
+        identity_metadata: Properties that identify the path's owner.
+        update_metadata: Properties to write on the final group after lookup.
+        parent: Existing group below which to resolve ``parents``.
+
+    Returns:
+        The final group in the resolved path.
+    """
     project = QgsProject.instance()
     assert project is not None
     root = project.layerTreeRoot()
     assert root is not None
-    current: QgsLayerTreeGroup = root
+    current: QgsLayerTreeGroup = parent or root
     for segment in parents:
-        current = find_or_create_rana_group(current, segment, project_id)
+        match = None
+        untagged_match = None
+        for child in current.children():
+            if not isinstance(child, QgsLayerTreeGroup):
+                continue
+            if child.customProperty(_GROUP_PATH_SEGMENT_KEY) != segment:
+                continue
+            if all(
+                child.customProperty(key) == value
+                for key, value in identity_metadata.items()
+            ):
+                match = child
+                break
+            if not identity_metadata and child.name() == segment:
+                untagged_match = child
+        if match is None:
+            match = untagged_match or current.addGroup(segment)
+            assert match is not None
+            match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment)
+            for key, value in identity_metadata.items():
+                match.setCustomProperty(key, value)
+        current = match
+    if update_metadata:
+        for update_key, update_value in update_metadata.items():
+            current.setCustomProperty(update_key, update_value)
     return current
+
+
+def find_or_create_rana_file_group(
+    parents: list[str], project_id: str
+) -> QgsLayerTreeGroup:
+    """Walk *parents* segments, creating Rana file groups as needed."""
+    return find_or_create_groups(parents, {"rana/project_id": project_id})
+
+
+def find_or_create_publication_groups(
+    parents: list[str],
+    project_id: str,
+    publication_id: str,
+    publication_version: int | str,
+) -> QgsLayerTreeGroup:
+    """Walk the publication tree, reusing groups with matching metadata.
+
+    Args:
+        parents: Complete path, starting with the project group.
+        project_id: Rana project owning the publication.
+        publication_id: Publication identifying the groups in this path.
+        publication_version: Version stamp written when the path is opened.
+
+    Returns:
+        The final group in the publication path.
+    """
+    return find_or_create_groups(
+        parents,
+        {
+            _GROUP_PROJECT_ID_KEY: project_id,
+            _GROUP_PUBLICATION_ID_KEY: publication_id,
+        },
+        {_GROUP_PUBLICATION_VERSION_KEY: publication_version},
+    )
 
 
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
@@ -518,7 +598,7 @@ def open_rana_raster(
     layer = QgsRasterLayer(local_file_path, display_name)
     if not layer.isValid():
         return None
-    group = find_or_create_rana_groups(parents, ref.project_id)
+    group = find_or_create_rana_file_group(parents, ref.project_id)
     qml_path = get_qml_path_for_raster(local_file_path)
     if qml_path.exists():
         # The download already strips freshly fetched styles. This repeat is
@@ -555,7 +635,7 @@ def open_rana_wms(
 
     if not layers:
         return []
-    group = find_or_create_rana_groups(parents, project_id)
+    group = find_or_create_rana_file_group(parents, project_id)
     opened_layers = []
     for layer_info in layers:
         if not isinstance(layer_info, dict) or not all(
@@ -590,7 +670,7 @@ def open_rana_vector_layer(
     layer = QgsVectorLayer(layer_uri, layer_name, "ogr")
     if not layer.isValid():
         return None
-    group = find_or_create_rana_groups(parents, ref.project_id)
+    group = find_or_create_rana_file_group(parents, ref.project_id)
     qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_name)
     if qml_path.exists():
         strip_rana_properties_from_qml(qml_path)
@@ -663,7 +743,7 @@ def open_rana_schematisation(
         else local_schematisation.revisions[revision_number]
     )
     if group_name is not None:
-        group = find_or_create_rana_groups(group_parents + [group_name], project_id)
+        group = find_or_create_rana_file_group(group_parents + [group_name], project_id)
         group.setCustomProperty(_GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
         group.setCustomProperty(_GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(

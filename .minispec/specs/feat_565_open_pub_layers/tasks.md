@@ -54,9 +54,9 @@ it carries the open pipeline.
 
 #### Task 4: `find_or_create_publication_groups`
 - **Estimate:** ~60 lines
-- **Model:** Luna 5.6 · medium — adapts `find_or_create_rana_groups`; tag/matching details matter
+- **Model:** Luna 5.6 · medium — adapts `find_or_create_rana_file_group`; tag/matching details matter
 - **Files:** `layer_management/layer_manager.py`, tests
-- **Description:** `<project>/publications/<publication>/<map>/<folder…>` groups matched by tag + `rana/path_segment` (as `find_or_create_rana_groups`). Publication group carries `rana/publication_id` and `rana/publication_version` (version overwritten on each open). Project id is not part of this task; the metadata model is finalised in feat_566 Task 1.
+- **Description:** `<project>/publications/<publication>/<map>/<folder…>` groups matched by tag + `rana/path_segment` (as `find_or_create_rana_file_group`). All groups carry `rana/project_id` and `rana/publication_id`; the publication group carries `rana/publication_version` (version overwritten on each open).
 - **Depends on:** None
 - **Acceptance:** second call reuses groups; version updated.
 - **Evidence:** unit tests on a `QgsProject` tree pass.
@@ -140,7 +140,7 @@ it carries the open pipeline.
 - [x] Task 1: `publication_open_kind`
 - [x] Task 2: Layer item Open state
 - [x] Task 3: Group Open state
-- [ ] Task 4: `find_or_create_publication_groups`
+- [x] Task 4: `find_or_create_publication_groups`
 - [ ] Task 5: Open vector sub-layer
 - [ ] Task 6: Open raster
 - [ ] Task 7: Re-open replaces the layer

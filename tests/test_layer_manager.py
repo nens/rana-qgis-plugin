@@ -148,27 +148,55 @@ REF = lm.RanaLayerRef(
 PARENTS = ["Project A", "files", "folder", "sub", "data.gpkg"]
 
 
-class TestFindOrCreateRanaGroups:
+class TestFindOrCreateGroups:
     def test_creates_nested_groups(self):
-        group = lm.find_or_create_rana_groups(PARENTS, "proj-1")
-        assert group.name() == "data.gpkg"
-        root = QgsProject.instance().layerTreeRoot()
-        top = root.findGroup("Project A")
-        assert top is not None
-        assert top.customProperty("rana/project_id") == "proj-1"
-        assert top.customProperty("rana/path_segment") == "Project A"
+        group = lm.find_or_create_groups(
+            ["Project A", "files", "folder"], {"rana/project_id": "proj-1"}
+        )
+        assert group.name() == "folder"
+        root_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+        assert root_group.customProperty("rana/project_id") == "proj-1"
 
     def test_reuses_existing_groups(self):
-        group1 = lm.find_or_create_rana_groups(PARENTS, "proj-1")
-        group2 = lm.find_or_create_rana_groups(PARENTS, "proj-1")
-        assert group1 is group2
+        first = lm.find_or_create_groups(PARENTS, {"rana/project_id": "proj-1"})
+        second = lm.find_or_create_groups(PARENTS, {"rana/project_id": "proj-1"})
+        assert first is second
 
-    def test_different_project_creates_separate_groups(self):
-        group1 = lm.find_or_create_rana_groups(["Project A"], "proj-1")
-        group2 = lm.find_or_create_rana_groups(["Project A"], "proj-2")
-        assert group1 is not group2
-        root = QgsProject.instance().layerTreeRoot()
-        assert len([c for c in root.children() if c.name() == "Project A"]) == 2
+    def test_different_identity_creates_separate_groups(self):
+        first = lm.find_or_create_groups(["Project A"], {"rana/id": "one"})
+        second = lm.find_or_create_groups(["Project A"], {"rana/id": "two"})
+        assert first is not second
+
+    def test_creates_and_updates_metadata(self):
+        group = lm.find_or_create_groups(
+            ["Project A", "files"],
+            {"rana/project_id": "proj-1"},
+            {"rana/status": "current"},
+        )
+        assert group.name() == "files"
+        assert group.customProperty("rana/path_segment") == "files"
+        assert group.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/status") == "current"
+
+
+class TestFindOrCreateRanaFileGroup:
+    def test_applies_project_identity(self):
+        group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
+        assert group.name() == "data.gpkg"
+        assert group.customProperty("rana/project_id") == "proj-1"
+
+
+class TestFindOrCreatePublicationGroups:
+    parents = ["Project A", "publications", "Publication", "map:map-1", "0:folder"]
+
+    def test_applies_publication_identity_and_version(self):
+        group = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        assert group.name() == "0:folder"
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        assert publication is not None
+        assert group.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/publication_id") == "pub-1"
+        assert group.customProperty("rana/publication_version") == 3
 
 
 def test_open_vector_layer(tmp_path):
@@ -179,14 +207,14 @@ def test_open_vector_layer(tmp_path):
     assert layer.name() == "points"
     refs = lm.get_rana_refs(layer)
     assert refs == REF
-    group = lm.find_or_create_rana_groups(PARENTS, "proj-1")
+    group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
     child_names = [
         c.layer().name() for c in group.children() if hasattr(c, "layer") and c.layer()
     ]
     assert ["points"] == child_names
     # check repeat open does not create a new layer
     lm.open_rana_vector_layer(str(gpkg), "points", PARENTS, REF)
-    group = lm.find_or_create_rana_groups(PARENTS, "proj-1")
+    group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
     child_names = [
         c.layer().name() for c in group.children() if hasattr(c, "layer") and c.layer()
     ]
@@ -271,7 +299,7 @@ def test_open_rana_wms():
     assert name == "Depth (Maximum depth)"
     assert provider == "wms"
     assert opened == [raster_layer.return_value]
-    group = lm.find_or_create_rana_groups(PARENTS + ["wms"], "proj-1")
+    group = lm.find_or_create_rana_file_group(PARENTS + ["wms"], "proj-1")
     add_layer.assert_called_once_with(raster_layer.return_value, group)
 
 
@@ -327,7 +355,9 @@ def test_open_rana_schematisation_tags_loaded_group(
             group_name="schema",
         )
 
-    group = lm.find_or_create_rana_groups(["Project", "files", "folder"], "project-id")
+    group = lm.find_or_create_rana_file_group(
+        ["Project", "files", "folder"], "project-id"
+    )
     group = group.findGroup("Rana schematisation: schema")
     assert group is not None
     assert group.customProperty("rana/schematisation_id") == 42

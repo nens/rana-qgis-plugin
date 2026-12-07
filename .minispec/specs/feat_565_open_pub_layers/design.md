@@ -73,7 +73,7 @@ check. Only scenario results prompt "Download again / Continue / Cancel". Kept a
             └─ <layer>  vector sub-layer | raster | WMS layer
 ```
 
-- Groups found/created by tag + path segment (as `find_or_create_rana_groups`).
+- Groups found/created by tag + path segment (as `find_or_create_rana_file_group`).
 - Re-opening an open node replaces the layer (same node name path, same index).
 - Publication group version stamp: on each open, `rana/publication_version` on the
   publication group is set to the version shown in the Browser. No version check
