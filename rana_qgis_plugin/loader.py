@@ -56,9 +56,10 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     find_schematisation_group,
     get_rana_refs,
     get_vector_layer_names,
+    open_rana_file_vector_layer,
+    open_rana_publication_vector_layer,
     open_rana_raster,
     open_rana_schematisation,
-    open_rana_vector_layer,
     open_rana_vector_layers,
     open_rana_wms,
     open_scenario_results_in_results_analysis,
@@ -112,12 +113,14 @@ from rana_qgis_plugin.utils.api import (
     start_tenant_process,
 )
 from rana_qgis_plugin.utils.data_models import (
+    DataType,
     OpenFileRequest,
     OpenFolderRequest,
     OpenScenarioRequest,
     OpenScenarioWmsRequest,
     OpenSchematisationRequest,
     OpenVectorFileRequest,
+    RanaPublicationFileData,
     StyleUploadItem,
     UploadableLayerItem,
     VectorLayerRef,
@@ -145,9 +148,11 @@ from rana_qgis_plugin.widgets.schematisation_new_wizard import (
 from rana_qgis_plugin.widgets.utils_avatars import AvatarCache
 from rana_qgis_plugin.workers.avatars import AvatarWorker
 from rana_qgis_plugin.workers.download import (
+    AbstractDownloadContext,
     BaseDownloader,
     DownloadTask,
     FileDownloadContext,
+    PublicationFileDownloadContext,
     RanaFileDownloader,
     RanaRawResultsDownloader,
     RanaResultDownloader,
@@ -2320,7 +2325,15 @@ class Loader(QObject):
         return result
 
     def download_and_open_file(self, request: OpenFileRequest) -> None:
-        self.download_and_open(request, self.open_file)
+        project = request.project
+        file_item = request.file_item
+        context = FileDownloadContext(
+            project_slug=project.get("slug", ""),
+            file_id=file_item["id"],
+            file_descriptor_id=file_item.get("descriptor_id") or "",
+            file_data_type=file_item.get("data_type", ""),
+        )
+        self.download_and_open(request, self.open_file, context)
 
     def download_and_open_vector_file(self, request: OpenVectorFileRequest) -> None:
         def open_children(local_path, project, file_item):
@@ -2334,9 +2347,6 @@ class Loader(QObject):
                         local_path, project, file_item, child.name, child.id
                     )
 
-        self.download_and_open(request, open_children)
-
-    def download_and_open(self, request, callback) -> None:
         project = request.project
         file_item = request.file_item
         context = FileDownloadContext(
@@ -2345,6 +2355,16 @@ class Loader(QObject):
             file_descriptor_id=file_item.get("descriptor_id") or "",
             file_data_type=file_item.get("data_type", ""),
         )
+        self.download_and_open(request, open_children, context)
+
+    def download_and_open(
+        self,
+        request,
+        callback,
+        context: AbstractDownloadContext,
+    ) -> None:
+        project = request.project
+        file_item = request.file_item
         try:
             downloader = RanaFileDownloader(project, file_item, context)
             downloader.resolve_url()
@@ -2396,6 +2416,63 @@ class Loader(QObject):
         except Exception:
             download_lock.release()
             raise
+
+    def open_publication_layer(
+        self,
+        project: dict,
+        publication: dict,
+        publication_version: dict,
+        file_data: RanaPublicationFileData,
+    ) -> None:
+        """Download a publication vector layer's file and open it read-only.
+
+        The file is downloaded into the publication cache layout and the
+        publication style is applied during download. Opening adds the layer
+        to its publication group and stamps the minimum open metadata.
+        """
+        if file_data.data_type is not DataType.vector or not file_data.layer_in_file:
+            self.communication.bar_warn(
+                f"Opening {file_data.display_name} from a publication is not supported."
+            )
+            return
+        layer_in_file = file_data.layer_in_file
+        file_item = file_data.file
+        context = PublicationFileDownloadContext(
+            project.get("slug", ""), publication_version, file_data
+        )
+        parents = [
+            project["name"],
+            "publications",
+            publication["name"],
+            *file_data.file_tree,
+        ]
+        metadata = {
+            "rana/publication_id": publication["id"],
+            "rana/publication_node_path": "/".join(
+                [*file_data.file_tree, file_data.display_name]
+            ),
+            "rana/file_id": file_item["id"],
+            "rana/descriptor_id": file_item.get("descriptor_id") or "",
+            "rana/layer_in_file": layer_in_file,
+        }
+
+        def open_layer(local_path, project, file_item) -> None:
+            open_rana_publication_vector_layer(
+                local_path,
+                layer_in_file,
+                file_data.display_name,
+                parents,
+                project["id"],
+                publication["id"],
+                publication_version["version"],
+                metadata,
+            )
+
+        self.download_and_open(
+            OpenFileRequest(project=project, file_item=file_item),
+            open_layer,
+            context=context,
+        )
 
     def open_scenario_results(self, request: OpenScenarioRequest) -> None:
         """Open one scenario with interactive result selection."""
@@ -3007,7 +3084,7 @@ class Loader(QObject):
             project_name=project["name"],
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
-        open_rana_vector_layer(local_file_path, layer_name, parents, ref)
+        open_rana_file_vector_layer(local_file_path, layer_name, parents, ref)
         self._store_server_timestamp(project["name"], file_item)
 
     def open_table(
@@ -3027,7 +3104,7 @@ class Loader(QObject):
             project_name=project["name"],
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
-        open_rana_vector_layer(local_file_path, table_name, parents, ref)
+        open_rana_file_vector_layer(local_file_path, table_name, parents, ref)
         self._store_server_timestamp(project["name"], file_item)
 
     @staticmethod

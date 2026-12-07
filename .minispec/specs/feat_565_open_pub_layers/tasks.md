@@ -141,7 +141,7 @@ it carries the open pipeline.
 - [x] Task 2: Layer item Open state
 - [x] Task 3: Group Open state
 - [x] Task 4: `find_or_create_publication_groups`
-- [ ] Task 5: Open vector sub-layer
+- [x] Task 5: Open vector sub-layer
 - [ ] Task 6: Open raster
 - [ ] Task 7: Re-open replaces the layer
 - [ ] Task 8: Scenario as WMS

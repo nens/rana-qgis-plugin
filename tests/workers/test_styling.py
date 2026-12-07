@@ -7,7 +7,7 @@ from qgis.core import QgsProject, QgsRasterLayer
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaLayerRef,
-    open_rana_vector_layer,
+    open_rana_file_vector_layer,
 )
 from rana_qgis_plugin.utils.data_models import DataType
 from rana_qgis_plugin.workers.style_layers import (
@@ -61,8 +61,8 @@ def project_layers_for(source: Path) -> list:
 def open_two_vector_layers(source: Path) -> list:
     create_geopackage(source, ["roads", "water"])
     ref = RanaLayerRef("project", "layers.gpkg", "descriptor")
-    open_rana_vector_layer(str(source), "roads", ["Project", "layers.gpkg"], ref)
-    open_rana_vector_layer(str(source), "water", ["Project", "layers.gpkg"], ref)
+    open_rana_file_vector_layer(str(source), "roads", ["Project", "layers.gpkg"], ref)
+    open_rana_file_vector_layer(str(source), "water", ["Project", "layers.gpkg"], ref)
     return project_layers_for(source)
 
 

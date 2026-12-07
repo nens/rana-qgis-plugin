@@ -12,7 +12,7 @@ After a `DownloadTask` completes, the Browser calls the appropriate opening
 function for the downloaded resource:
 
 - `open_rana_vector_layers()` opens all layers in a vector file;
-- `open_rana_vector_layer()` opens one named vector layer; and
+- `open_rana_file_vector_layer()` opens one named vector layer; and
 - `open_rana_raster()` opens a raster file;
 - `open_rana_wms()` adds the WMS layers of a descriptor (its `wms` link) to the Rana layer tree, skipping layers that are invalid or lack code, name or label; and
 - `open_rana_schematisation()` loads a downloaded schematisation revision (or the WIP revision) into the schematisation editor and tags its group (see below).

@@ -659,27 +659,88 @@ def open_rana_wms(
     return opened_layers
 
 
-def open_rana_vector_layer(
+def open_vector_layer_from_file(
+    local_file_path: str,
+    layer_in_file: str,
+    display_name: str,
+    group: QgsLayerTreeGroup,
+) -> Optional[QgsVectorLayer]:
+    """Construct an OGR vector layer, apply its QML sidecar, and add it to a group.
+
+    The caller can configure the returned layer after this function returns.
+    This is deliberately after styling, since loading a style replaces custom
+    properties.
+    """
+    layer_uri = f"{local_file_path}|layername={layer_in_file}"
+    layer = QgsVectorLayer(layer_uri, display_name, "ogr")
+    if not layer.isValid():
+        return None
+    qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_in_file)
+    if qml_path.exists():
+        strip_rana_properties_from_qml(qml_path)
+        layer.loadNamedStyle(str(qml_path))
+    add_layer_to_group(layer, group)
+    return layer
+
+
+def open_rana_file_vector_layer(
     local_file_path: str,
     layer_name: str,
     parents: list[str],
     ref: RanaLayerRef,
 ) -> Optional[QgsVectorLayer]:
     """Open a single vector layer into the layer panel."""
-    layer_uri = f"{local_file_path}|layername={layer_name}"
-    layer = QgsVectorLayer(layer_uri, layer_name, "ogr")
-    if not layer.isValid():
-        return None
+
     group = find_or_create_rana_file_group(parents, ref.project_id)
-    qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_name)
-    if qml_path.exists():
-        strip_rana_properties_from_qml(qml_path)
-        layer.loadNamedStyle(str(qml_path))
-    # loadNamedStyle replaces the layer's custom properties, so Rana's own
-    # bookkeeping has to be written after the style, not before.
-    set_rana_refs(layer, ref)
-    attach_dirty_tracking(layer)
-    add_layer_to_group(layer, group)
+    layer = open_vector_layer_from_file(
+        local_file_path,
+        layer_name,
+        layer_name,
+        group,
+    )
+    if layer is not None:
+        set_rana_refs(layer, ref)
+        attach_dirty_tracking(layer)
+    elif not group.children() and isinstance(
+        parent := group.parent(), QgsLayerTreeGroup
+    ):
+        parent.removeChildNode(group)
+    return layer
+
+
+def open_rana_publication_vector_layer(
+    local_file_path: str,
+    layer_in_file: str,
+    display_name: str,
+    parents: list[str],
+    project_id: str,
+    publication_id: str,
+    publication_version: int | str,
+    metadata: dict[str, str],
+) -> Optional[QgsVectorLayer]:
+    """Open a publication vector layer read-only into its publication group.
+
+    The publication style, if one was downloaded, is applied before the
+    metadata is written so the style cannot overwrite it.
+    """
+
+    group = find_or_create_publication_groups(
+        parents, project_id, publication_id, publication_version
+    )
+    layer = open_vector_layer_from_file(
+        local_file_path,
+        layer_in_file,
+        display_name,
+        group,
+    )
+    if layer is not None:
+        for key, value in metadata.items():
+            layer.setCustomProperty(key, value)
+        layer.setReadOnly(True)
+    elif not group.children() and isinstance(
+        parent := group.parent(), QgsLayerTreeGroup
+    ):
+        parent.removeChildNode(group)
     return layer
 
 
@@ -692,7 +753,7 @@ def open_rana_vector_layers(
     """Open all named layers from a vector file into the layer panel."""
     layers = []
     for name in layer_names:
-        layer = open_rana_vector_layer(local_file_path, name, parents, ref)
+        layer = open_rana_file_vector_layer(local_file_path, name, parents, ref)
         if layer is not None:
             layers.append(layer)
     return layers

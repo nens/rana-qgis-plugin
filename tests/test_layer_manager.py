@@ -201,7 +201,7 @@ class TestFindOrCreatePublicationGroups:
 
 def test_open_vector_layer(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "test.gpkg", "points")
-    layer = lm.open_rana_vector_layer(str(gpkg), "points", PARENTS, REF)
+    layer = lm.open_rana_file_vector_layer(str(gpkg), "points", PARENTS, REF)
     assert layer is not None
     assert layer.isValid()
     assert layer.name() == "points"
@@ -213,7 +213,7 @@ def test_open_vector_layer(tmp_path):
     ]
     assert ["points"] == child_names
     # check repeat open does not create a new layer
-    lm.open_rana_vector_layer(str(gpkg), "points", PARENTS, REF)
+    lm.open_rana_file_vector_layer(str(gpkg), "points", PARENTS, REF)
     group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
     child_names = [
         c.layer().name() for c in group.children() if hasattr(c, "layer") and c.layer()
@@ -222,7 +222,7 @@ def test_open_vector_layer(tmp_path):
 
 
 def test_open_vector_layer_invalid(tmp_path):
-    layer = lm.open_rana_vector_layer(
+    layer = lm.open_rana_file_vector_layer(
         str(tmp_path / "nonexistent.gpkg"), "nope", PARENTS, REF
     )
     assert layer is None
@@ -231,7 +231,7 @@ def test_open_vector_layer_invalid(tmp_path):
 def test_open_rana_vector_table_invalid(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "test.gpkg", "points")
 
-    table = lm.open_rana_vector_layer(str(gpkg), "missing_table", PARENTS, REF)
+    table = lm.open_rana_file_vector_layer(str(gpkg), "missing_table", PARENTS, REF)
 
     assert table is None
 
@@ -267,7 +267,7 @@ def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
     qml_path = gpkg.parent / get_qml_name_for_layer(layer_name)
     styled.saveNamedStyle(str(qml_path))
 
-    layer = lm.open_rana_vector_layer(str(gpkg), layer_name, PARENTS, REF)
+    layer = lm.open_rana_file_vector_layer(str(gpkg), layer_name, PARENTS, REF)
 
     assert layer is not None
     assert not is_style_dirty(layer)
@@ -372,3 +372,31 @@ def test_open_rana_schematisation_tags_loaded_group(
         "folder",
     ]
     assert load.call_args.kwargs["group_name"] == "schema"
+
+
+def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    metadata = {
+        "rana/publication_id": "pub-1",
+        "rana/publication_node_path": "node",
+        "rana/file_id": "file-1",
+        "rana/descriptor_id": "desc-1",
+        "rana/layer_in_file": "points",
+    }
+
+    layer = lm.open_rana_publication_vector_layer(
+        str(gpkg),
+        "points",
+        "Pub points",
+        ["Project A", "publications", "Publication", "map:map-1", "0:folder"],
+        "proj-1",
+        "pub-1",
+        3,
+        metadata,
+    )
+
+    assert layer is not None
+    assert layer.name() == "Pub points"
+    assert layer.readOnly()
+    assert layer.customProperty("rana/publication_id") == "pub-1"
+    assert layer.customProperty("rana/layer_in_file") == "points"
