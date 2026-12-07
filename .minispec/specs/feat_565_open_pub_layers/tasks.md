@@ -146,5 +146,5 @@ it carries the open pipeline.
 - [x] Task 7: Re-open replaces the layer (no change needed)
 - [x] Task 8: Scenario as WMS
 - [x] Task 9: Wire leaf double-click and Open
-- [ ] Task 10: Bulk open
+- [x] Task 10: Bulk open
 - [ ] Task 11: Confirm above 10 files

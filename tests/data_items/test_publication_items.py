@@ -12,6 +12,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     RanaPublicationsDataItem,
     build_layer_items,
     collect_publication_layers,
+    open_publication_items,
     publication_open_kind,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
@@ -263,7 +264,7 @@ def make_folder_with_nodes(nodes, files, is_map=False):
     return folder
 
 
-def test_folder_open_action_triggers_bar_info(qgis_application):
+def test_folder_open_action_opens_openable_layers(qgis_application):
     loader = MagicMock()
     files = {"file-id": {"id": "file-id", "data_type": "vector"}}
     folder = RanaPublicationFolderDataItem(make_parent(), loader, "Map", "map:1", [])
@@ -276,7 +277,8 @@ def test_folder_open_action_triggers_bar_info(qgis_application):
 
     actions[0].trigger()
 
-    loader.communication.bar_info.assert_called_once()
+    loader.open_publication_layer.assert_called_once()
+    loader.communication.bar_info.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -364,6 +366,67 @@ def test_collect_layers_deduplicates_direct_and_inherited_selection(qgis_applica
     layer = map_item.children()[0]
 
     assert collect_publication_layers([map_item, layer]) == [layer]
+
+
+def test_bulk_open_opens_only_openable_layers_and_reports_skipped(qgis_application):
+    loader = MagicMock()
+    files = {
+        "file-id": {"id": "file-id", "data_type": "vector"},
+        "raster-id": {"id": "raster-id", "data_type": "raster"},
+        "other-id": {"id": "other-id", "data_type": "threedi_schematisation"},
+    }
+    nodes = [
+        openable_layer_node("A"),
+        {
+            "type": "folder",
+            "name": "Sub",
+            "layers": [
+                {**layer_node("B", "raster-id")},
+                layer_node("NoLayerInFile"),
+                layer_node("Other", "other-id"),
+            ],
+        },
+        layer_node("Missing", "no-such-file"),
+    ]
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), loader, "Map", "map:1", [], is_map=True
+    )
+    for child in build_layer_items(
+        map_item, loader, nodes, files, make_built_publication(loader), []
+    ):
+        map_item.addChildItem(child)
+
+    open_publication_items(loader, [map_item])
+
+    names = [
+        c.args[3].display_name for c in loader.open_publication_layer.call_args_list
+    ]
+    assert names == ["A", "B"]
+    loader.communication.bar_info.assert_called_once_with(
+        "Skipped 3 layer(s) that cannot be opened from the publication"
+    )
+
+
+def test_bulk_open_without_skipped_layers_reports_nothing(qgis_application):
+    loader = MagicMock()
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), loader, "Map", "map:1", [], is_map=True
+    )
+    for child in build_layer_items(
+        map_item,
+        loader,
+        [openable_layer_node("A")],
+        files,
+        make_built_publication(loader),
+        [],
+    ):
+        map_item.addChildItem(child)
+
+    open_publication_items(loader, [map_item])
+
+    loader.open_publication_layer.assert_called_once()
+    loader.communication.bar_info.assert_not_called()
 
 
 def make_publication_item(error_signals=None, publication=None, latest_version=None):

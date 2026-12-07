@@ -64,40 +64,58 @@ def notify_not_available(loader, action: RanaAction) -> None:
     loader.communication.bar_info(f"{action.value} is not available yet")
 
 
-def collect_publication_layers(
+def collect_publication_leaves(
     items: Sequence[QgsDataItem],
 ) -> list[RanaPublicationLayerDataItem]:
-    """Expand maps and folders into their layer items.
+    """Expand maps and folders into all their layer items, in tree order.
 
-    Layers whose file is missing are skipped. Each layer appears once, in
-    selection/tree order, even if it is selected both directly and through a
-    selected ancestor.
+    Each layer appears once, even if it is selected both directly and through
+    a selected ancestor.
     """
-    layers: list[RanaPublicationLayerDataItem] = []
+    leaves: list[RanaPublicationLayerDataItem] = []
     seen: set[int] = set()
 
     def visit(item: QgsDataItem) -> None:
         if isinstance(item, RanaPublicationLayerDataItem):
-            if item.file is not None and id(item) not in seen:
+            if id(item) not in seen:
                 seen.add(id(item))
-                layers.append(item)
+                leaves.append(item)
             return
         for child in item.children():
             visit(child)
 
     for item in items:
         visit(item)
-    return layers
+    return leaves
+
+
+def collect_publication_layers(
+    items: Sequence[QgsDataItem],
+) -> list[RanaPublicationLayerDataItem]:
+    """Expand maps and folders into their layer items whose file exists.
+
+    Layers whose file is missing are skipped. Each layer appears once, in
+    selection/tree order.
+    """
+    return [leaf for leaf in collect_publication_leaves(items) if leaf.file is not None]
 
 
 def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
-    """Open the layers under the given publication items.
+    """Open every openable layer under the given publication items.
 
-    Placeholder until the loader can open publication layers: the layers are
-    resolved, but opening shows the not-available message.
+    Each openable layer goes through its own open path. Layers that cannot be
+    opened (unsupported type or missing file) are skipped and counted in a
+    message to the user.
     """
-    collect_publication_layers(items)
-    notify_not_available(loader, RanaAction.OPEN_IN_QGIS)
+    leaves = collect_publication_leaves(items)
+    openable = [leaf for leaf in leaves if leaf.is_openable()]
+    for leaf in openable:
+        leaf.handleDoubleClick()
+    skipped = len(leaves) - len(openable)
+    if skipped:
+        loader.communication.bar_info(
+            f"Skipped {skipped} layer(s) that cannot be opened from the publication"
+        )
 
 
 class RanaPublicationLayerDataItem(QgsDataItem):
