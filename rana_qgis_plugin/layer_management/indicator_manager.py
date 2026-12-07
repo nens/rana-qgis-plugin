@@ -17,7 +17,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_SYNC_STATE_PROPERTY,
     STYLE_DIRTY_PROPERTY,
 )
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.layer_sync_state import should_badge
 from rana_qgis_plugin.layer_management.upload_lock import UPLOAD_LOCK_PROPERTY
 
@@ -40,7 +40,7 @@ _TRACKED_PROPERTY_KEYS = {
     UPLOAD_LOCK_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
     STYLE_DIRTY_PROPERTY,
-    *RanaLayerRef.PROPERTY_KEYS.values(),
+    *RanaFileLayerRef.PROPERTY_KEYS.values(),
 }
 
 

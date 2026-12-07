@@ -9,7 +9,10 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
 )
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef, set_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    set_rana_refs,
+)
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
@@ -28,7 +31,7 @@ def create_test_raster(path: Path) -> None:
 
 def add_linked_raster(project: QgsProject, raster_path: Path) -> QgsRasterLayer:
     layer = QgsRasterLayer(str(raster_path), raster_path.name, "gdal")
-    set_rana_refs(layer, RanaLayerRef("project", raster_path.name))
+    set_rana_refs(layer, RanaFileLayerRef("project", raster_path.name))
     project.addMapLayer(layer)
     return layer
 

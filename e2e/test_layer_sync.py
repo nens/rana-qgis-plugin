@@ -35,8 +35,8 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     is_style_dirty,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
-    get_rana_refs,
-    is_rana_linked,
+    RanaFileLayerRef,
+    is_rana_file_linked,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
@@ -549,7 +549,7 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
 
     # --- Data sync: edit vector layer, commit, save data to Rana ---
 
-    ref = get_rana_refs(vector_layer)
+    ref = RanaFileLayerRef.from_layer(vector_layer)
     assert ref is not None
 
     # Record last_modified before upload
@@ -627,7 +627,7 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     # --- Style sync: change style, save style to Rana ---
 
     # Wait for the descriptor to finish processing after data upload
-    updated_ref = get_rana_refs(vector_layer)
+    updated_ref = RanaFileLayerRef.from_layer(vector_layer)
     assert updated_ref is not None
     assert updated_ref.descriptor_id is not None
     wait_for_descriptor_ready(updated_ref.descriptor_id)
@@ -665,12 +665,12 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     assert error is None, f"rename_item failed: {error}"
 
     # The ref's file_id should now contain the new name
-    updated_ref = get_rana_refs(vector_layer)
+    updated_ref = RanaFileLayerRef.from_layer(vector_layer)
     assert updated_ref is not None
     assert updated_ref.file_id != old_file_id
     assert new_name in updated_ref.file_id
     # Layer should still be rana-linked
-    assert is_rana_linked(vector_layer)
+    assert is_rana_file_linked(vector_layer)
 
     # --- Delete file via loader: verify layer refs cleared ---
 
@@ -678,8 +678,8 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     assert error is None, f"delete_file failed: {error}"
 
     # Refs should be cleared
-    assert not is_rana_linked(vector_layer)
-    assert get_rana_refs(vector_layer) is None
+    assert not is_rana_file_linked(vector_layer)
+    assert RanaFileLayerRef.from_layer(vector_layer) is None
     # Layer itself should still exist in the project
     assert vector_layer.id() in project.mapLayers()
 
@@ -687,7 +687,7 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
 
     # A baseline is captured at open time, so the layer starts clean.
     assert layer_sync_state(raster_layer) is LayerSyncState.CLEAN
-    raster_ref = get_rana_refs(raster_layer)
+    raster_ref = RanaFileLayerRef.from_layer(raster_layer)
     assert raster_ref is not None
 
     raster_file_before = get_tenant_project_file(
@@ -724,7 +724,7 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     # Wait for the descriptor to finish processing after data upload. The data
     # upload creates a new descriptor, and upload_styles refuses to start while
     # it is still being processed.
-    updated_raster_ref = get_rana_refs(raster_layer)
+    updated_raster_ref = RanaFileLayerRef.from_layer(raster_layer)
     assert updated_raster_ref is not None
     assert updated_raster_ref.descriptor_id is not None
     wait_for_descriptor_ready(updated_raster_ref.descriptor_id)
@@ -754,13 +754,13 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     # already verified above (data-sync round trip); set the property
     # directly here only to re-enable the action for this guard.
     raster_layer.setCustomProperty("rana/data_sync_state", "dirty")
-    raster_ref = get_rana_refs(raster_layer)
-    assert raster_ref is not None and is_rana_linked(raster_layer)
+    raster_ref = RanaFileLayerRef.from_layer(raster_layer)
+    assert raster_ref is not None and is_rana_file_linked(raster_layer)
     delete_tenant_project_file(raster_ref.project_id, {"path": raster_ref.file_id})
 
     trigger_sync_action(qtbot, plugin, raster_group, "Sync data to Rana")
-    qtbot.waitUntil(lambda: not is_rana_linked(raster_layer), timeout=30000)
-    assert get_rana_refs(raster_layer) is None
+    qtbot.waitUntil(lambda: not is_rana_file_linked(raster_layer), timeout=30000)
+    assert RanaFileLayerRef.from_layer(raster_layer) is None
     assert raster_layer.id() in project.mapLayers()
 
 
@@ -781,7 +781,7 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
     assert layer_node is not None
     raster_node = root.findLayer(raster_layer.id())
     assert raster_node is not None
-    ref = get_rana_refs(vector_layer)
+    ref = RanaFileLayerRef.from_layer(vector_layer)
     assert ref is not None
 
     # Make both local data and style state dirty before checking their badges.
@@ -831,7 +831,7 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
     wait_for_qgis_tasks(qtbot)
     qtbot.waitUntil(lambda: not is_data_dirty(vector_layer), timeout=30000)
 
-    updated_ref = get_rana_refs(vector_layer)
+    updated_ref = RanaFileLayerRef.from_layer(vector_layer)
     assert updated_ref is not None and updated_ref.descriptor_id is not None
     wait_for_descriptor_ready(updated_ref.descriptor_id)
     trigger_sync_action(qtbot, plugin, vector_group, "Sync style to Rana")

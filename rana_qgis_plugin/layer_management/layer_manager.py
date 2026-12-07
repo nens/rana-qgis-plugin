@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Optional, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Optional, TypeVar, cast
 
 from qgis.core import (
     QgsDataSourceUri,
@@ -339,9 +339,56 @@ _GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
 _GROUP_PUBLICATION_VERSION_KEY = "rana/publication_version"
 
 
+_RanaLayerRefT = TypeVar("_RanaLayerRefT", bound="RanaLayerRef")
+
+RANA_REF_KIND_KEY = "rana/ref_kind"
+
+
 @dataclass(frozen=True)
 class RanaLayerRef:
-    """Identify the Rana resource represented by a map layer."""
+    """Shared base for Rana references stored in a map layer's custom properties.
+
+    Subclasses set a unique ``KIND`` (stored under ``rana/ref_kind``), map each
+    field to a ``rana/`` property key in ``PROPERTY_KEYS`` and list the fields
+    that must be present in ``REQUIRED_FIELDS``. Optional fields read back as
+    None when missing or empty.
+    """
+
+    KIND: ClassVar[str] = ""
+    PROPERTY_KEYS: ClassVar[dict[str, str]] = {}
+    REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = ()
+
+    def apply_to(self, layer: QgsMapLayer) -> None:
+        """Store this reference in the layer's Rana custom properties."""
+        layer.setCustomProperty(RANA_REF_KIND_KEY, self.KIND)
+        for field, property_key in self.PROPERTY_KEYS.items():
+            layer.setCustomProperty(property_key, getattr(self, field))
+
+    @classmethod
+    def from_layer(
+        cls: type[_RanaLayerRefT], layer: QgsMapLayer
+    ) -> Optional[_RanaLayerRefT]:
+        """Create a reference of this class from a layer's custom properties.
+
+        Returns None unless the stored kind matches ``cls.KIND``.
+        """
+        if layer.customProperty(RANA_REF_KIND_KEY) != cls.KIND:
+            return None
+        kwargs: dict[str, Optional[str]] = {}
+        for field, property_key in cls.PROPERTY_KEYS.items():
+            value = layer.customProperty(property_key)
+            if field in cls.REQUIRED_FIELDS:
+                if not isinstance(value, str):
+                    return None
+                kwargs[field] = value
+            else:
+                kwargs[field] = value if isinstance(value, str) and value else None
+        return cls(**kwargs)
+
+
+@dataclass(frozen=True)
+class RanaFileLayerRef(RanaLayerRef):
+    """Identify the Rana file resource represented by a map layer."""
 
     project_id: str
     file_id: str
@@ -350,6 +397,7 @@ class RanaLayerRef:
     # Optional: layers linked before the name was stored have none.
     project_name: Optional[str] = None
 
+    KIND: ClassVar[str] = "file"
     PROPERTY_KEYS: ClassVar[dict[str, str]] = {
         "project_id": "rana/project_id",
         "file_id": "rana/file_id",
@@ -357,36 +405,35 @@ class RanaLayerRef:
         "layer_id": "rana/layer_id",
         "project_name": "rana/project_name",
     }
+    REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = ("project_id", "file_id")
 
-    @staticmethod
-    def from_layer(layer: QgsMapLayer) -> Optional["RanaLayerRef"]:
-        """Create a reference from a layer's Rana custom properties."""
-        values = {
-            field: layer.customProperty(property_key)
-            for field, property_key in RanaLayerRef.PROPERTY_KEYS.items()
-        }
-        project_id = values.get("project_id")
-        file_id = values.get("file_id")
-        if not isinstance(project_id, str) or not isinstance(file_id, str):
-            return None
-        project_name = values.get("project_name")
-        if not isinstance(project_name, str) or not project_name:
-            project_name = None
-        values.update(project_id=project_id, file_id=file_id, project_name=project_name)
-        return RanaLayerRef(
-            project_id=project_id,
-            file_id=file_id,
-            **{
-                key: values.get(key)
-                for key in RanaLayerRef.PROPERTY_KEYS
-                if key not in {"project_id", "file_id"}
-            },
-        )
 
-    def apply_to(self, layer: QgsMapLayer) -> None:
-        """Store this reference in the layer's Rana custom properties."""
-        for field, property_key in self.PROPERTY_KEYS.items():
-            layer.setCustomProperty(property_key, getattr(self, field))
+@dataclass(frozen=True)
+class RanaPublicationLayerRef(RanaLayerRef):
+    """Identify the publication item a read-only publication layer came from."""
+
+    project_id: str
+    publication_id: str
+    file_id: str
+    node_path: str
+    descriptor_id: Optional[str] = None
+    layer_in_file: Optional[str] = None
+
+    KIND: ClassVar[str] = "publication"
+    PROPERTY_KEYS: ClassVar[dict[str, str]] = {
+        "project_id": "rana/project_id",
+        "publication_id": "rana/publication_id",
+        "node_path": "rana/publication_node_path",
+        "file_id": "rana/file_id",
+        "descriptor_id": "rana/descriptor_id",
+        "layer_in_file": "rana/layer_in_file",
+    }
+    REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = (
+        "project_id",
+        "publication_id",
+        "file_id",
+        "node_path",
+    )
 
 
 def set_rana_refs(layer: QgsMapLayer, rana_refs: RanaLayerRef) -> None:
@@ -394,22 +441,18 @@ def set_rana_refs(layer: QgsMapLayer, rana_refs: RanaLayerRef) -> None:
     rana_refs.apply_to(layer)
 
 
-def get_rana_refs(layer: QgsMapLayer) -> Optional[RanaLayerRef]:
-    """Return the stored Rana reference, or None for an unlinked layer."""
-    return RanaLayerRef.from_layer(layer)
-
-
-def clear_rana_refs(layer: QgsMapLayer) -> None:
-    """Remove the stored Rana reference from a map layer."""
-    for property_key in RanaLayerRef.PROPERTY_KEYS.values():
+def clear_rana_file_ref(layer: QgsMapLayer) -> None:
+    """Remove the stored Rana file reference and its sync state from a map layer."""
+    layer.removeCustomProperty(RANA_REF_KIND_KEY)
+    for property_key in RanaFileLayerRef.PROPERTY_KEYS.values():
         layer.removeCustomProperty(property_key)
     layer.removeCustomProperty(DATA_FINGERPRINT_PROPERTY)
     clear_data_sync_state(layer)
 
 
-def is_rana_linked(layer: QgsMapLayer) -> bool:
-    """Return whether a map layer has a complete Rana reference."""
-    return get_rana_refs(layer) is not None
+def is_rana_file_linked(layer: QgsMapLayer) -> bool:
+    """Return whether a map layer has a complete Rana file reference."""
+    return RanaFileLayerRef.from_layer(layer) is not None
 
 
 def find_or_create_rana_group(
@@ -588,17 +631,24 @@ def add_layer_to_qgs_project(layer: QgsMapLayer) -> None:
     layer.setFlags(layer.flags() | QgsMapLayer.LayerFlag.Removable)
 
 
-def open_rana_raster(
+def open_raster_layer_from_file(
     local_file_path: str,
-    parents: list[str],
-    ref: RanaLayerRef,
+    display_name: str,
+    group: QgsLayerTreeGroup,
 ) -> Optional[QgsRasterLayer]:
-    """Open a Rana raster file into the layer panel."""
-    display_name = Path(local_file_path).name
+    """Construct a raster layer and apply its QML sidecar, without adding it.
+
+    The caller adds the returned layer to the group and writes any Rana
+    bookkeeping afterwards, since loading a style replaces custom properties.
+    An empty group is removed when the raster cannot be opened.
+    """
     layer = QgsRasterLayer(local_file_path, display_name)
     if not layer.isValid():
+        if not group.children() and isinstance(
+            parent := group.parent(), QgsLayerTreeGroup
+        ):
+            parent.removeChildNode(group)
         return None
-    group = find_or_create_rana_file_group(parents, ref.project_id)
     qml_path = get_qml_path_for_raster(local_file_path)
     if qml_path.exists():
         # The download already strips freshly fetched styles. This repeat is
@@ -606,10 +656,23 @@ def open_rana_raster(
         # the cache by an older plugin version, or placed there by hand.
         strip_rana_properties_from_qml(qml_path)
         layer.loadNamedStyle(str(qml_path))
-    # QGIS already applied this sidecar during construction above, including
-    # any Rana bookkeeping still stored in it. Reloading the stripped file
-    # replaces the layer's custom properties, dropping those stale flags.
-    # Rana's own bookkeeping therefore has to be written after the style.
+    return layer
+
+
+def open_rana_file_raster(
+    local_file_path: str,
+    parents: list[str],
+    ref: RanaFileLayerRef,
+) -> Optional[QgsRasterLayer]:
+    """Open a Rana raster file into the layer panel."""
+    display_name = Path(local_file_path).name
+    group = find_or_create_rana_file_group(parents, ref.project_id)
+    layer = open_raster_layer_from_file(local_file_path, display_name, group)
+    if layer is None:
+        return None
+    # The style was applied during construction above, including any Rana
+    # bookkeeping still stored in it. Rana's own bookkeeping is written after
+    # the style so the stale flags are not what remains.
     set_rana_refs(layer, ref)
     attach_dirty_tracking(layer)
     add_layer_to_group(layer, group)
@@ -669,11 +732,15 @@ def open_vector_layer_from_file(
 
     The caller can configure the returned layer after this function returns.
     This is deliberately after styling, since loading a style replaces custom
-    properties.
+    properties. An empty group is removed when the layer cannot be opened.
     """
     layer_uri = f"{local_file_path}|layername={layer_in_file}"
     layer = QgsVectorLayer(layer_uri, display_name, "ogr")
     if not layer.isValid():
+        if not group.children() and isinstance(
+            parent := group.parent(), QgsLayerTreeGroup
+        ):
+            parent.removeChildNode(group)
         return None
     qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_in_file)
     if qml_path.exists():
@@ -687,7 +754,7 @@ def open_rana_file_vector_layer(
     local_file_path: str,
     layer_name: str,
     parents: list[str],
-    ref: RanaLayerRef,
+    ref: RanaFileLayerRef,
 ) -> Optional[QgsVectorLayer]:
     """Open a single vector layer into the layer panel."""
 
@@ -701,46 +768,60 @@ def open_rana_file_vector_layer(
     if layer is not None:
         set_rana_refs(layer, ref)
         attach_dirty_tracking(layer)
-    elif not group.children() and isinstance(
-        parent := group.parent(), QgsLayerTreeGroup
-    ):
-        parent.removeChildNode(group)
     return layer
 
 
 def open_rana_publication_vector_layer(
     local_file_path: str,
-    layer_in_file: str,
     display_name: str,
     parents: list[str],
-    project_id: str,
-    publication_id: str,
     publication_version: int | str,
-    metadata: dict[str, str],
+    ref: RanaPublicationLayerRef,
 ) -> Optional[QgsVectorLayer]:
     """Open a publication vector layer read-only into its publication group.
 
     The publication style, if one was downloaded, is applied before the
     metadata is written so the style cannot overwrite it.
     """
-
+    assert ref.layer_in_file is not None, "Publication vector layers need a layer name"
     group = find_or_create_publication_groups(
-        parents, project_id, publication_id, publication_version
+        parents, ref.project_id, ref.publication_id, publication_version
     )
     layer = open_vector_layer_from_file(
         local_file_path,
-        layer_in_file,
+        ref.layer_in_file,
         display_name,
         group,
     )
     if layer is not None:
-        for key, value in metadata.items():
-            layer.setCustomProperty(key, value)
+        ref.apply_to(layer)
         layer.setReadOnly(True)
-    elif not group.children() and isinstance(
-        parent := group.parent(), QgsLayerTreeGroup
-    ):
-        parent.removeChildNode(group)
+    return layer
+
+
+def open_rana_publication_raster(
+    local_file_path: str,
+    display_name: str,
+    parents: list[str],
+    publication_version: int | str,
+    ref: RanaPublicationLayerRef,
+) -> Optional[QgsRasterLayer]:
+    """Open a publication raster into its publication group.
+
+    The publication style sidecar, if one was downloaded, is applied before the
+    metadata is written so the style cannot overwrite it. Rasters have no
+    setReadOnly(), so only the metadata is stamped.
+    """
+    group = find_or_create_publication_groups(
+        parents, ref.project_id, ref.publication_id, publication_version
+    )
+    layer = open_raster_layer_from_file(local_file_path, display_name, group)
+    if layer is None:
+        return None
+    add_layer_to_group(layer, group)
+    ref.apply_to(layer)
+    # QGIS rasters have no edit mode and no setReadOnly(), so they are already
+    # read-only in the sense that matters here: nothing in the panel writes them.
     return layer
 
 
@@ -748,7 +829,7 @@ def open_rana_vector_layers(
     local_file_path: str,
     layer_names: list[str],
     parents: list[str],
-    ref: RanaLayerRef,
+    ref: RanaFileLayerRef,
 ) -> list[QgsVectorLayer]:
     """Open all named layers from a vector file into the layer panel."""
     layers = []

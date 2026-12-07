@@ -9,7 +9,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_SYNC_STATE_PROPERTY,
     is_data_dirty,
 )
-from rana_qgis_plugin.layer_management.layer_manager import get_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     evaluate_raster_data_dirty,
@@ -98,7 +98,7 @@ def test_open_file_clears_stale_vector_dirty_flags_from_qml(
     loader.open_file(str(gpkg_path), project_data, file_item)
 
     layer = next(iter(project.mapLayers().values()))
-    assert get_rana_refs(layer) is not None
+    assert RanaFileLayerRef.from_layer(layer) is not None
     assert not is_data_dirty(layer)
     assert layer.customProperty("rana/style_dirty") is None
     project.clear()
@@ -134,7 +134,7 @@ def test_open_file_clears_stale_raster_dirty_flags_from_qml(
         loader.open_file(str(raster_path), project_data, file_item)
 
     layer = next(iter(project.mapLayers().values()))
-    assert get_rana_refs(layer) is not None
+    assert RanaFileLayerRef.from_layer(layer) is not None
     assert not is_data_dirty(layer)
     assert layer.customProperty("rana/style_dirty") is None
     project.clear()

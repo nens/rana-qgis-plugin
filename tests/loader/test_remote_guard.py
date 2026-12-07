@@ -5,8 +5,7 @@ import pytest
 from qgis.core import QgsProject, QgsVectorLayer
 
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    get_rana_refs,
+    RanaFileLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.loader import Loader
@@ -28,7 +27,7 @@ def loader(qgis_application):
 
 def linked_layer():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "roads", "memory")
-    set_rana_refs(layer, RanaLayerRef("project", "folder/roads.gpkg", "descriptor"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "folder/roads.gpkg", "descriptor"))
     QgsProject.instance().addMapLayer(layer)
     return layer
 
@@ -47,7 +46,7 @@ def style_item():
 
 def data_item():
     return UploadableLayerItem(
-        RanaLayerRef("project", "folder/roads.gpkg", "descriptor"),
+        RanaFileLayerRef("project", "folder/roads.gpkg", "descriptor"),
         Path("/tmp/roads.gpkg"),
         "roads",
         "project",
@@ -61,7 +60,7 @@ def test_missing_data_target_clears_refs_and_warns_with_filename(loader):
     with patch("rana_qgis_plugin.loader.get_tenant_project_file", side_effect=error):
         assert not loader.verify_data_target(data_item(), [layer])
 
-    assert get_rana_refs(layer) is None
+    assert RanaFileLayerRef.from_layer(layer) is None
     loader.communication.bar_warn.assert_called_once()
     assert "roads.gpkg" in loader.communication.bar_warn.call_args.args[0]
 
@@ -73,4 +72,4 @@ def test_transient_style_target_keeps_refs(loader):
     with patch("rana_qgis_plugin.loader.get_tenant_file_descriptor", side_effect=error):
         assert not loader.verify_style_target(style_item(), [layer])
 
-    assert get_rana_refs(layer) is not None
+    assert RanaFileLayerRef.from_layer(layer) is not None

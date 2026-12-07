@@ -12,7 +12,7 @@ from rana_qgis_plugin.layer_management.close_sync_prompt import (
     collect_dirty_file_groups,
 )
 from rana_qgis_plugin.layer_management.layer_dirty_flags import DATA_SYNC_STATE_PROPERTY
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
@@ -214,7 +214,7 @@ def close_sync_items(file_id: str = "file.gpkg", style: bool = True, data: bool 
     data_items = (
         [
             UploadableLayerItem(
-                RanaLayerRef("project", file_id, descriptor_id="descriptor"),
+                RanaFileLayerRef("project", file_id, descriptor_id="descriptor"),
                 Path(file_id),
                 "layer",
                 "project",

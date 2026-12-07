@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.sync_changes import file_key
 from rana_qgis_plugin.layer_management.sync_prompt_dialog import select_items
 from rana_qgis_plugin.utils.data_models import (
@@ -25,7 +25,9 @@ def make_style_item(descriptor_id: str, source: FakeLayerSource) -> StyleUploadI
 
 def make_data_item(descriptor_id: str) -> UploadableLayerItem:
     return UploadableLayerItem(
-        RanaLayerRef("project", f"{descriptor_id}.gpkg", descriptor_id=descriptor_id),
+        RanaFileLayerRef(
+            "project", f"{descriptor_id}.gpkg", descriptor_id=descriptor_id
+        ),
         Path(f"{descriptor_id}.gpkg"),
         descriptor_id,
         "project",

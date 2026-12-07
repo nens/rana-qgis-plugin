@@ -6,8 +6,7 @@ from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QTreeWidgetItem
 
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    get_rana_refs,
+    RanaFileLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.sync_changes import (
@@ -25,7 +24,9 @@ from rana_qgis_plugin.utils.data_models import (
 
 def make_layer(name: str, file_id: str, descriptor_id: str, style: bool = False):
     layer = QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
-    set_rana_refs(layer, RanaLayerRef("project", file_id, descriptor_id=descriptor_id))
+    set_rana_refs(
+        layer, RanaFileLayerRef("project", file_id, descriptor_id=descriptor_id)
+    )
     layer.setCustomProperty("rana/data_sync_state", "dirty")
     if style:
         layer.setCustomProperty("rana/style_dirty", True)
@@ -161,7 +162,7 @@ def test_commit_message_strips_text_and_omits_empty_input(qgis_application):
 def test_upload_item_keys_match_the_tree_rows(qgis_application):
     layer = make_layer("roads", "folder/roads.gpkg", "desc-1", style=True)
     dialog = make_dialog([layer])
-    ref = get_rana_refs(layer)
+    ref = RanaFileLayerRef.from_layer(layer)
     assert ref is not None
 
     data_item = UploadableLayerItem(ref, Path("roads.gpkg"), "roads", "project")

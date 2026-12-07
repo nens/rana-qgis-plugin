@@ -8,7 +8,10 @@ from qgis.PyQt.QtWidgets import QMenu
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.layer_management.layer_dirty_flags import attach_dirty_tracking
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef, set_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    set_rana_refs,
+)
 from rana_qgis_plugin.layer_management.layer_tree_menu import LayerTreeMenuProvider
 from rana_qgis_plugin.layer_management.sync_lock import LayerLockRegistry, sync_key
 
@@ -55,7 +58,7 @@ def test_unlinked_dirty_layer_does_not_enable_group_sync(qgis_application):
     group = root.addGroup("file")
     group.setCustomProperty("rana/project_id", "project")
     linked = QgsVectorLayer("Point?crs=EPSG:4326", "linked", "memory")
-    set_rana_refs(linked, RanaLayerRef("project", "file.gpkg"))
+    set_rana_refs(linked, RanaFileLayerRef("project", "file.gpkg"))
     project.addMapLayer(linked, False)
     group.addLayer(linked)
     unlinked = QgsVectorLayer("Point?crs=EPSG:4326", "unlinked", "memory")
@@ -75,7 +78,7 @@ def test_raster_unknown_data_keeps_group_data_sync_enabled(qgis_application):
     group = root.addGroup("file")
     group.setCustomProperty("rana/project_id", "project")
     raster = QgsRasterLayer("/vsimem/nonexistent.tif", "raster")
-    set_rana_refs(raster, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(raster, RanaFileLayerRef("project", "raster.tif"))
     project.addMapLayer(raster, False)
     group.addLayer(raster)
     with build_menu(project, group, qgis_application) as menu:
@@ -89,7 +92,7 @@ def test_locked_file_disables_data_sync(qgis_application):
     group = project.layerTreeRoot().addGroup("file")
     group.setCustomProperty("rana/project_id", "project")
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "layer", "memory")
-    set_rana_refs(layer, RanaLayerRef("project", "file.gpkg", descriptor_id="desc"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "file.gpkg", descriptor_id="desc"))
     layer.setCustomProperty("rana/data_sync_state", "dirty")
     project.addMapLayer(layer, False)
     group.addLayer(layer)
@@ -105,7 +108,7 @@ def test_dirty_linked_layer_enables_data_and_style_sync(qgis_application):
     group = project.layerTreeRoot().addGroup("file")
     group.setCustomProperty("rana/project_id", "project")
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "layer", "memory")
-    set_rana_refs(layer, RanaLayerRef("project", "file.gpkg"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "file.gpkg"))
     attach_dirty_tracking(layer)
     project.addMapLayer(layer, False)
     group.addLayer(layer)

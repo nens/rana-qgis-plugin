@@ -69,7 +69,7 @@ Rana state changes.
 #### Task 6a: `handleDoubleClick` with download and open
 - **Estimate:** ~60 lines
 - **Files:** `rana_qgis_plugin/data_items/file_item.py`, `rana_qgis_plugin/data_items/layer_item.py`
-- **Description:** Implement `handleDoubleClick()` on `RanaFileDataItem` (downloads file via `DownloadTask`, then opens all layers) and `RanaLayerDataItem` (downloads parent file, opens single layer). The handler derives `parents` from `[project["name"], "files"] + file_item["id"].split("/")` and constructs a `RanaLayerRef` from the data item's attributes. Creates `FileDownloadContext` + `RanaFileDownloader`, submits a `DownloadTask`, and on completion calls `open_rana_vector_layers` / `open_rana_vector_layer` / `open_rana_raster` from the layer manager module.
+- **Description:** Implement `handleDoubleClick()` on `RanaFileDataItem` (downloads file via `DownloadTask`, then opens all layers) and `RanaLayerDataItem` (downloads parent file, opens single layer). The handler derives `parents` from `[project["name"], "files"] + file_item["id"].split("/")` and constructs a `RanaLayerRef` from the data item's attributes. Creates `FileDownloadContext` + `RanaFileDownloader`, submits a `DownloadTask`, and on completion calls `open_rana_vector_layers` / `open_rana_vector_layer` / `open_rana_file_raster` from the layer manager module.
 - **Depends on:** Tasks 4, 5
 - **Acceptance:** Double-clicking a Rana file/layer in the Browser downloads the file and opens it into the layer panel with correct group structure and refs.
 - **Evidence:** Manual test; existing unit tests still pass.

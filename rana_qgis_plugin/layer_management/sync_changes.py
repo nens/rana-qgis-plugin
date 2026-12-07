@@ -6,7 +6,7 @@ from enum import Enum
 
 from qgis.core import Qgis, QgsMapLayer, QgsRasterLayer, QgsVectorLayer
 
-from rana_qgis_plugin.layer_management.layer_manager import get_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
     has_unsynced_style,
@@ -149,7 +149,7 @@ class SyncChanges:
             if layer.id() in seen_layer_ids:
                 continue
             seen_layer_ids.add(layer.id())
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is None:
                 continue
             if ref.project_name:

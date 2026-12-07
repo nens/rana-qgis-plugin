@@ -7,7 +7,7 @@ from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.layer_management import layer_tree_menu
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.layer_tree_menu import LayerTreeMenuProvider
 from rana_qgis_plugin.layer_management.sync_changes import (
     SyncChanges,
@@ -69,13 +69,13 @@ def test_sync_dispatches_only_selected_items(kind, qgis_application):
     )
     data_items = [
         UploadableLayerItem(
-            RanaLayerRef("project", "first.gpkg", descriptor_id="desc-1"),
+            RanaFileLayerRef("project", "first.gpkg", descriptor_id="desc-1"),
             Path("first.gpkg"),
             "first",
             "project",
         ),
         UploadableLayerItem(
-            RanaLayerRef("project", "second.gpkg", descriptor_id="desc-2"),
+            RanaFileLayerRef("project", "second.gpkg", descriptor_id="desc-2"),
             Path("second.gpkg"),
             "second",
             "project",

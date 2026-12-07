@@ -19,62 +19,162 @@ def test_rana_refs_round_trip():
 
     lm.set_rana_refs(
         layer,
-        lm.RanaLayerRef("project", "folder/file.gpkg", "descriptor", "layer"),
+        lm.RanaFileLayerRef("project", "folder/file.gpkg", "descriptor", "layer"),
     )
 
-    assert lm.get_rana_refs(layer) == lm.RanaLayerRef(
+    assert lm.RanaFileLayerRef.from_layer(layer) == lm.RanaFileLayerRef(
         project_id="project",
         file_id="folder/file.gpkg",
         descriptor_id="descriptor",
         layer_id="layer",
     )
-    assert lm.is_rana_linked(layer)
+    assert lm.is_rana_file_linked(layer)
 
 
 def test_unlinked_layer_has_no_rana_refs():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
 
-    assert lm.get_rana_refs(layer) is None
-    assert not lm.is_rana_linked(layer)
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+    assert not lm.is_rana_file_linked(layer)
 
 
 def test_project_name_round_trips_through_layer_property():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    ref = lm.RanaLayerRef("project", "file.gpkg", project_name="Project Alpha")
+    ref = lm.RanaFileLayerRef("project", "file.gpkg", project_name="Project Alpha")
 
     lm.set_rana_refs(layer, ref)
 
     assert layer.customProperty("rana/project_name") == "Project Alpha"
-    assert lm.get_rana_refs(layer) == ref
+    assert lm.RanaFileLayerRef.from_layer(layer) == ref
+
+
+def test_publication_ref_round_trips_and_is_not_a_file_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="folder/file.gpkg",
+        layer_in_file="points",
+    )
+
+    ref.apply_to(layer)
+
+    assert lm.RanaPublicationLayerRef.from_layer(layer) == ref
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
 
 
 def test_layer_without_project_name_still_has_a_valid_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "file")
     layer.setCustomProperty("rana/project_id", "project")
     layer.setCustomProperty("rana/file_id", "file.gpkg")
 
-    ref = lm.get_rana_refs(layer)
+    ref = lm.RanaFileLayerRef.from_layer(layer)
 
-    assert ref == lm.RanaLayerRef("project", "file.gpkg")
+    assert ref == lm.RanaFileLayerRef("project", "file.gpkg")
     assert ref.project_name is None
 
 
-def test_clear_rana_refs_removes_project_name():
+def test_clear_rana_file_ref_removes_project_name():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    lm.set_rana_refs(layer, lm.RanaLayerRef("project", "f", project_name="A"))
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "f", project_name="A"))
 
-    lm.clear_rana_refs(layer)
+    lm.clear_rana_file_ref(layer)
 
     assert layer.customProperty("rana/project_name") is None
 
 
-def test_clear_rana_refs():
+def test_clear_rana_file_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    lm.set_rana_refs(layer, lm.RanaLayerRef("project", "file.gpkg"))
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
 
-    lm.clear_rana_refs(layer)
+    lm.clear_rana_file_ref(layer)
 
-    assert lm.get_rana_refs(layer) is None
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+
+
+def test_clear_rana_file_ref_removes_kind():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    lm.clear_rana_file_ref(layer)
+
+    assert layer.customProperty("rana/ref_kind") is None
+
+
+def test_file_ref_stores_file_kind():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    assert layer.customProperty("rana/ref_kind") == "file"
+
+
+def test_publication_layer_is_not_read_as_file_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(
+        layer,
+        lm.RanaPublicationLayerRef(
+            project_id="proj-1",
+            publication_id="pub-1",
+            file_id="file-1",
+            node_path="node",
+            layer_in_file="points",
+        ),
+    )
+
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+    assert not lm.is_rana_file_linked(layer)
+
+
+def test_file_layer_is_not_read_as_publication_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    assert lm.RanaPublicationLayerRef.from_layer(layer) is None
+    assert lm.is_rana_file_linked(layer)
+
+
+def test_publication_ref_round_trips_project_id():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+    )
+
+    lm.set_rana_refs(layer, ref)
+
+    assert layer.customProperty("rana/project_id") == "proj-1"
+    assert lm.RanaPublicationLayerRef.from_layer(layer) == ref
+
+
+def test_publication_ref_without_project_id_is_not_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "publication")
+    layer.setCustomProperty("rana/publication_id", "pub-1")
+    layer.setCustomProperty("rana/file_id", "file-1")
+    layer.setCustomProperty("rana/publication_node_path", "node")
+
+    assert lm.RanaPublicationLayerRef.from_layer(layer) is None
+
+
+def test_unknown_kind_is_not_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "something-else")
+
+    assert not lm.is_rana_file_linked(layer)
+
+
+def test_missing_kind_is_not_linked_even_with_file_properties():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/project_id", "project")
+    layer.setCustomProperty("rana/file_id", "file.gpkg")
+
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+    assert not lm.is_rana_file_linked(layer)
 
 
 def test_find_schematisation_group_matches_normalized_path(tmp_path):
@@ -140,7 +240,7 @@ def clean_project(qgis_application):
     QgsProject.instance().clear()
 
 
-REF = lm.RanaLayerRef(
+REF = lm.RanaFileLayerRef(
     project_id="proj-1",
     file_id="folder/sub/data.gpkg",
     descriptor_id="desc-1",
@@ -205,7 +305,7 @@ def test_open_vector_layer(tmp_path):
     assert layer is not None
     assert layer.isValid()
     assert layer.name() == "points"
-    refs = lm.get_rana_refs(layer)
+    refs = lm.RanaFileLayerRef.from_layer(layer)
     assert refs == REF
     group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
     child_names = [
@@ -245,11 +345,11 @@ def test_open_rana_vector_layers(tmp_path):
 
 def test_open_raster(tmp_path):
     tif = _create_test_raster(tmp_path, "dem.tif")
-    layer = lm.open_rana_raster(str(tif), PARENTS, REF)
+    layer = lm.open_rana_file_raster(str(tif), PARENTS, REF)
     assert layer is not None
     assert layer.isValid()
     assert layer.name() == "dem.tif"
-    assert lm.get_rana_refs(layer) == REF
+    assert lm.RanaFileLayerRef.from_layer(layer) == REF
 
 
 def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
@@ -273,11 +373,11 @@ def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
     assert not is_style_dirty(layer)
     assert not is_data_dirty(layer)
     # The stale reference in the QML must not override the real one.
-    assert lm.get_rana_refs(layer) == REF
+    assert lm.RanaFileLayerRef.from_layer(layer) == REF
 
 
 def test_open_raster_invalid(tmp_path):
-    layer = lm.open_rana_raster(str(tmp_path / "nonexistent.tif"), PARENTS, REF)
+    layer = lm.open_rana_file_raster(str(tmp_path / "nonexistent.tif"), PARENTS, REF)
     assert layer is None
 
 
@@ -376,23 +476,21 @@ def test_open_rana_schematisation_tags_loaded_group(
 
 def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
-    metadata = {
-        "rana/publication_id": "pub-1",
-        "rana/publication_node_path": "node",
-        "rana/file_id": "file-1",
-        "rana/descriptor_id": "desc-1",
-        "rana/layer_in_file": "points",
-    }
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+        descriptor_id="desc-1",
+        layer_in_file="points",
+    )
 
     layer = lm.open_rana_publication_vector_layer(
         str(gpkg),
-        "points",
         "Pub points",
         ["Project A", "publications", "Publication", "map:map-1", "0:folder"],
-        "proj-1",
-        "pub-1",
         3,
-        metadata,
+        ref,
     )
 
     assert layer is not None

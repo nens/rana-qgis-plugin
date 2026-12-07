@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional, cast
 
 if TYPE_CHECKING:
-    from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
+    from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
     from rana_qgis_plugin.workers.style_layers import LayerSource
 
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 class UploadableLayerItem:
     """A linked Rana file and its local source path."""
 
-    rana_ref: "RanaLayerRef"
+    rana_ref: "RanaFileLayerRef"
     local_file_path: Path
     layer_name: str
     project_name: str

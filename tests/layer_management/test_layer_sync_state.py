@@ -5,7 +5,10 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
 )
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef, set_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    set_rana_refs,
+)
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
     has_unsynced_style,
@@ -30,7 +33,7 @@ def test_consumer_dirty_state(
     else:
         layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
     if linked:
-        set_rana_refs(layer, RanaLayerRef("project", "test.gpkg"))
+        set_rana_refs(layer, RanaFileLayerRef("project", "test.gpkg"))
     if data_dirty:
         layer.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
     if style_dirty:
@@ -56,7 +59,7 @@ def test_consumer_dirty_state(
 
 def test_raster_data_state_is_unknown(qgis_application):
     raster = QgsRasterLayer("/vsimem/nonexistent.tif", "raster")
-    set_rana_refs(raster, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(raster, RanaFileLayerRef("project", "raster.tif"))
 
     assert layer_sync_state(raster) is LayerSyncState.UNKNOWN
     assert (
@@ -68,7 +71,7 @@ def test_raster_sync_state_uses_cached_state_without_filesystem_evaluation(
     qgis_application,
 ):
     raster = QgsRasterLayer("/vsimem/nonexistent.tif", "raster")
-    set_rana_refs(raster, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(raster, RanaFileLayerRef("project", "raster.tif"))
     raster.setCustomProperty(DATA_FINGERPRINT_PROPERTY, "baseline")
 
     assert layer_sync_state(raster) is LayerSyncState.CLEAN

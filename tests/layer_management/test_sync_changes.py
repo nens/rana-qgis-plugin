@@ -1,6 +1,9 @@
 from qgis.core import QgsRasterLayer, QgsVectorLayer
 
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef, set_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    set_rana_refs,
+)
 from rana_qgis_plugin.layer_management.sync_changes import (
     ChangedFile,
     ChangedLayer,
@@ -26,7 +29,9 @@ def make_vector(
 ):
     uri = f"{geometry}?crs=EPSG:4326" if geometry != "None" else "None"
     layer = QgsVectorLayer(uri, name, "memory")
-    set_rana_refs(layer, RanaLayerRef(project_id, file_id, descriptor_id=descriptor_id))
+    set_rana_refs(
+        layer, RanaFileLayerRef(project_id, file_id, descriptor_id=descriptor_id)
+    )
     if dirty:
         data_state = "dirty"
     if data_state:
@@ -119,7 +124,7 @@ def test_from_layers_reports_layer_and_file_icon_types(qgis_application):
 
 def test_from_layers_uses_raster_icon_for_raster_files(qgis_application):
     layer = QgsRasterLayer("/does/not/exist.tif", "elevation", "gdal")
-    set_rana_refs(layer, RanaLayerRef("project", "elevation.tif"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "elevation.tif"))
     layer.setCustomProperty("rana/data_sync_state", "dirty")
 
     changes = SyncChanges.from_layers([layer], BOTH)
@@ -213,7 +218,7 @@ def test_project_names_come_from_the_layers(qgis_application):
         make_vector("a", "a.gpkg", dirty=True, project_id="p1"),
         make_vector("b", "b.gpkg", dirty=True, project_id="p2"),
     ]
-    set_rana_refs(layers[0], RanaLayerRef("p1", "a.gpkg", project_name="Alpha"))
+    set_rana_refs(layers[0], RanaFileLayerRef("p1", "a.gpkg", project_name="Alpha"))
     changes = SyncChanges.from_layers(layers, BOTH)
 
     assert changes.project_names == {"p1": "Alpha"}

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from qgis.core import QgsRasterLayer
 
-from rana_qgis_plugin.layer_management.layer_manager import is_rana_linked
+from rana_qgis_plugin.layer_management.layer_manager import is_rana_file_linked
 from rana_qgis_plugin.utils.settings import rana_cache_dir
 
 
@@ -32,7 +32,7 @@ def raster_source_path(layer: QgsRasterLayer) -> Path | None:
     """Return the eligible linked raster file that is uploaded to Rana."""
     if not isinstance(layer, QgsRasterLayer):
         return None
-    if layer.providerType() != "gdal" or not is_rana_linked(layer):
+    if layer.providerType() != "gdal" or not is_rana_file_linked(layer):
         return None
 
     source_path = layer.source().split("|", 1)[0]

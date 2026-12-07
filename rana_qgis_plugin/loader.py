@@ -51,14 +51,15 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     set_data_sync_state,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    clear_rana_refs,
+    RanaFileLayerRef,
+    RanaPublicationLayerRef,
+    clear_rana_file_ref,
     find_schematisation_group,
-    get_rana_refs,
     get_vector_layer_names,
+    open_rana_file_raster,
     open_rana_file_vector_layer,
+    open_rana_publication_raster,
     open_rana_publication_vector_layer,
-    open_rana_raster,
     open_rana_schematisation,
     open_rana_vector_layers,
     open_rana_wms,
@@ -1801,7 +1802,7 @@ class Loader(QObject):
                     finish_raster_upload(layer, job.start_fingerprint)
                 else:
                     set_data_sync_state(layer, "clean")
-                ref = get_rana_refs(layer)
+                ref = RanaFileLayerRef.from_layer(layer)
                 if ref is not None:
                     descriptor_id = task.updated_descriptors.get(ref.file_id)
                     if descriptor_id:
@@ -2104,7 +2105,7 @@ class Loader(QObject):
     @staticmethod
     def clear_layer_refs(layers: list) -> None:
         for layer in layers:
-            clear_rana_refs(layer)
+            clear_rana_file_ref(layer)
 
     @staticmethod
     def layers_for_keys(keys: list[tuple[str, str]]) -> list:
@@ -2113,7 +2114,7 @@ class Loader(QObject):
         if project is None:
             return layers
         for layer in project.mapLayers().values():
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is not None and sync_key(ref.project_id, ref.file_id) in keys:
                 layers.append(layer)
         return layers
@@ -2145,7 +2146,7 @@ class Loader(QObject):
         if not task.updated_descriptors:
             return
         for layer in self.layers_for_keys(task.rana_sync_keys):
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is None:
                 continue
             new_descriptor_id = task.updated_descriptors.get(ref.file_id)
@@ -2424,13 +2425,17 @@ class Loader(QObject):
         publication_version: dict,
         file_data: RanaPublicationFileData,
     ) -> None:
-        """Download a publication vector layer's file and open it read-only.
+        """Download a publication vector layer or raster and open it read-only.
 
         The file is downloaded into the publication cache layout and the
         publication style is applied during download. Opening adds the layer
         to its publication group and stamps the minimum open metadata.
         """
-        if file_data.data_type is not DataType.vector or not file_data.layer_in_file:
+        is_raster = file_data.data_type is DataType.raster
+        is_vector = file_data.data_type is DataType.vector and bool(
+            file_data.layer_in_file
+        )
+        if not (is_raster or is_vector):
             self.communication.bar_warn(
                 f"Opening {file_data.display_name} from a publication is not supported."
             )
@@ -2446,26 +2451,32 @@ class Loader(QObject):
             publication["name"],
             *file_data.file_tree,
         ]
-        metadata = {
-            "rana/publication_id": publication["id"],
-            "rana/publication_node_path": "/".join(
-                [*file_data.file_tree, file_data.display_name]
-            ),
-            "rana/file_id": file_item["id"],
-            "rana/descriptor_id": file_item.get("descriptor_id") or "",
-            "rana/layer_in_file": layer_in_file,
-        }
+        ref = RanaPublicationLayerRef(
+            project_id=project["id"],
+            publication_id=publication["id"],
+            file_id=file_item["id"],
+            node_path="/".join([*file_data.file_tree, file_data.display_name]),
+            descriptor_id=file_item.get("descriptor_id") or "",
+            layer_in_file=layer_in_file,
+        )
 
         def open_layer(local_path, project, file_item) -> None:
+            if is_raster:
+                open_rana_publication_raster(
+                    local_path,
+                    file_data.display_name,
+                    parents,
+                    publication_version["version"],
+                    ref,
+                )
+                return
+            assert layer_in_file is not None
             open_rana_publication_vector_layer(
                 local_path,
-                layer_in_file,
                 file_data.display_name,
                 parents,
-                project["id"],
-                publication["id"],
                 publication_version["version"],
-                metadata,
+                ref,
             )
 
         self.download_and_open(
@@ -3050,7 +3061,7 @@ class Loader(QObject):
         return True
 
     def open_file(self, local_file_path: str, project: dict, file_item: dict) -> None:
-        ref = RanaLayerRef(
+        ref = RanaFileLayerRef(
             project_id=project["id"],
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
@@ -3062,7 +3073,7 @@ class Loader(QObject):
             layer_names = get_vector_layer_names(local_file_path)
             open_rana_vector_layers(local_file_path, layer_names, parents, ref)
         else:
-            layer = open_rana_raster(local_file_path, parents, ref)
+            layer = open_rana_file_raster(local_file_path, parents, ref)
             if layer is not None:
                 capture_raster_baseline(layer)
 
@@ -3076,7 +3087,7 @@ class Loader(QObject):
         layer_name: str,
         layer_id: str | None = None,
     ) -> None:
-        ref = RanaLayerRef(
+        ref = RanaFileLayerRef(
             project_id=project["id"],
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
@@ -3096,7 +3107,7 @@ class Loader(QObject):
         table_id: str,
     ) -> None:
         """Open one selected table and record the file server timestamp."""
-        ref = RanaLayerRef(
+        ref = RanaFileLayerRef(
             project_id=project["id"],
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),

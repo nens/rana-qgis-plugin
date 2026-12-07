@@ -6,7 +6,7 @@ from qgis.core import QgsMapLayer, QgsProject, QgsRasterLayer
 from qgis.PyQt.QtCore import QFileSystemWatcher, QTimer
 
 from rana_qgis_plugin.layer_management.file_fingerprint import raster_source_path
-from rana_qgis_plugin.layer_management.layer_manager import is_rana_linked
+from rana_qgis_plugin.layer_management.layer_manager import is_rana_file_linked
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     evaluate_raster_data_dirty,
 )
@@ -60,7 +60,7 @@ class RasterWatch:
     def track_layers(self, layers: list[QgsMapLayer]) -> None:
         """Begin watching eligible raster layers and immediately revalidate."""
         for layer in layers:
-            if not isinstance(layer, QgsRasterLayer) or not is_rana_linked(layer):
+            if not isinstance(layer, QgsRasterLayer) or not is_rana_file_linked(layer):
                 continue
             layer_id = layer.id()
             self._layers[layer_id] = layer
@@ -97,7 +97,7 @@ class RasterWatch:
         self._pending_layer_ids = set()
         for layer_id in layer_ids:
             layer = self._layers.get(layer_id)
-            if isinstance(layer, QgsRasterLayer) and is_rana_linked(layer):
+            if isinstance(layer, QgsRasterLayer) and is_rana_file_linked(layer):
                 evaluate_raster_data_dirty(layer)
 
     def clear(self) -> None:

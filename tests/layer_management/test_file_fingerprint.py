@@ -8,7 +8,10 @@ from rana_qgis_plugin.layer_management.file_fingerprint import (
     fingerprint_file,
     raster_source_path,
 )
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef, set_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    set_rana_refs,
+)
 
 
 def test_fingerprint_is_stable_for_identical_file_state(tmp_path: Path):
@@ -55,7 +58,7 @@ def test_raster_source_path_accepts_linked_gdal_source_with_uri_suffix(
     source_file = source_dir / "raster.tif"
     source_file.write_bytes(b"raster")
     layer = QgsRasterLayer(f"{source_file}|option=value", "raster", "gdal")
-    set_rana_refs(layer, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "raster.tif"))
 
     with patch(
         "rana_qgis_plugin.layer_management.file_fingerprint.rana_cache_dir",
@@ -74,7 +77,7 @@ def test_raster_source_path_rejects_unlinked_and_out_of_cache_layers(
 
     unlinked = QgsRasterLayer(str(outside), "raster", "gdal")
     linked_outside = QgsRasterLayer(str(outside), "raster", "gdal")
-    set_rana_refs(linked_outside, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(linked_outside, RanaFileLayerRef("project", "raster.tif"))
 
     with patch(
         "rana_qgis_plugin.layer_management.file_fingerprint.rana_cache_dir",
@@ -91,7 +94,7 @@ def test_raster_source_path_rejects_non_gdal_provider(tmp_path: Path, qgis_appli
     source_file = source_dir / "raster.tif"
     source_file.write_bytes(b"raster")
     layer = QgsRasterLayer(f"type=xyz&url=file://{source_file}", "raster", "wms")
-    set_rana_refs(layer, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "raster.tif"))
 
     assert layer.providerType() == "wms"
     with patch(

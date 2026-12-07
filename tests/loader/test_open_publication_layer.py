@@ -1,13 +1,14 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from qgis.core import QgsProject
+from qgis.core import QgsMapLayerType, QgsProject
 
-from rana_qgis_plugin.layer_management.layer_manager import get_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.utils.data_models import DataType, RanaPublicationFileData
+from rana_qgis_plugin.utils.qgis import get_qml_path_for_raster
 from rana_qgis_plugin.workers.download import PublicationFileDownloadContext
-from tests.loader.test_open import create_test_vector
+from tests.loader.test_open import create_test_raster, create_test_vector
 
 PROJECT = {"id": "project", "name": "Project", "slug": "project-slug"}
 PUBLICATION = {"id": "pub-1", "name": "Pub"}
@@ -66,8 +67,100 @@ def test_open_publication_layer(tmp_path: Path, qgis_application):
     assert layer.customProperty("rana/file_id") == "roads/roads.gpkg"
     assert layer.customProperty("rana/descriptor_id") == "desc-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
-    assert get_rana_refs(layer) is None
+    assert RanaFileLayerRef.from_layer(layer) is None
     group = project.layerTreeRoot().findGroup("Project")
     assert group is not None
     assert group.findLayer(layer.id()) is not None
+    project.clear()
+
+
+def test_open_publication_raster_is_read_only_with_metadata(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader = Loader(None)
+    file_data = RanaPublicationFileData(
+        file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
+        data_type=DataType.raster,
+        file_tree=["Map", "Folder"],
+        display_name="Dem",
+        style_id=None,
+        layer_in_file=None,
+    )
+    captured = {}
+
+    def fake_download_and_open(self, request, callback, context):
+        captured["context"] = context
+        local_path = context.local_file_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        create_test_raster(local_path)
+        callback(str(local_path), request.project, request.file_item)
+
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path / "cache"),
+        ),
+        patch.object(Loader, "download_and_open", fake_download_and_open),
+    ):
+        loader.open_publication_layer(
+            PROJECT, PUBLICATION, PUBLICATION_VERSION, file_data
+        )
+
+    assert isinstance(captured["context"], PublicationFileDownloadContext)
+    layers = list(project.mapLayers().values())
+    assert len(layers) == 1
+    layer = layers[0]
+    assert layer.type() == QgsMapLayerType.RasterLayer
+    assert layer.name() == "Dem"
+    assert layer.customProperty("rana/publication_id") == "pub-1"
+    assert layer.customProperty("rana/publication_node_path") == "Map/Folder/Dem"
+    assert layer.customProperty("rana/file_id") == "dem/dem.tif"
+    assert layer.customProperty("rana/descriptor_id") == "desc-2"
+    assert layer.customProperty("rana/layer_in_file") is None
+    group = project.layerTreeRoot().findGroup("Project")
+    assert group.findLayer(layer.id()) is not None
+    project.clear()
+
+
+def test_open_publication_raster_applies_style_before_metadata(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader = Loader(None)
+    file_data = RanaPublicationFileData(
+        file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
+        data_type=DataType.raster,
+        file_tree=["Map", "Folder"],
+        display_name="Dem",
+        style_id=None,
+        layer_in_file=None,
+    )
+
+    def fake_download_and_open(self, request, callback, context):
+        local_path = context.local_file_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        create_test_raster(local_path)
+        get_qml_path_for_raster(local_path).write_text(
+            '<qgis><rasterrenderer type="singlebandgray"/></qgis>'
+        )
+        callback(str(local_path), request.project, request.file_item)
+
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path / "cache"),
+        ),
+        patch.object(Loader, "download_and_open", fake_download_and_open),
+    ):
+        loader.open_publication_layer(
+            PROJECT, PUBLICATION, PUBLICATION_VERSION, file_data
+        )
+
+    layer = next(iter(project.mapLayers().values()))
+    assert layer.renderer().type() == "singlebandgray"
+    assert layer.customProperty("rana/publication_id") == "pub-1"
+    assert layer.customProperty("rana/publication_id") == "pub-1"
     project.clear()

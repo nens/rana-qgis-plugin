@@ -10,7 +10,10 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
 )
-from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef, set_rana_refs
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    set_rana_refs,
+)
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
@@ -325,7 +328,7 @@ def test_successful_raster_data_sync_captures_new_baseline(tmp_path, qgis_applic
     raster_path = cache_dir / "project" / "files" / "dem" / "dem.tif"
     create_test_raster(raster_path)
     layer = QgsRasterLayer(str(raster_path), "dem", "gdal")
-    set_rana_refs(layer, RanaLayerRef("project", "dem.tif", "descriptor"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "dem.tif", "descriptor"))
     QgsProject.instance().addMapLayer(layer)
     with patch(
         "rana_qgis_plugin.layer_management.raster_dirty_evaluator.raster_source_path",
@@ -365,7 +368,7 @@ def test_failed_or_cancelled_raster_sync_keeps_dirty_state_and_baseline(
     raster_path = cache_dir / "project" / "files" / "dem" / "dem.tif"
     create_test_raster(raster_path)
     layer = QgsRasterLayer(str(raster_path), "dem", "gdal")
-    set_rana_refs(layer, RanaLayerRef("project", "dem.tif", "descriptor"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "dem.tif", "descriptor"))
     QgsProject.instance().addMapLayer(layer)
     with patch(
         "rana_qgis_plugin.layer_management.raster_dirty_evaluator.raster_source_path",
