@@ -31,6 +31,8 @@ from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDial
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
 
+BULK_OPEN_CONFIRM_THRESHOLD = 10
+
 
 class PublicationOpenKind(Enum):
     VECTOR_LAYER = "vector_layer"
@@ -100,6 +102,25 @@ def collect_publication_layers(
     return [leaf for leaf in collect_publication_leaves(items) if leaf.file is not None]
 
 
+def publication_file_identity(
+    leaf: RanaPublicationLayerDataItem,
+) -> tuple[str, str] | None:
+    """Identify the file a layer comes from as ``(project_id, file_id)``.
+
+    The same file id can exist in different projects, so the project is part
+    of the identity, matching how ``Loader.open_items`` identifies files.
+    Returns None when the layer has no file or the file has no id; such leaves
+    are not counted towards the file confirmation threshold.
+    """
+    file = leaf.file
+    if file is None:
+        return None
+    file_id = file.get("id")
+    if file_id is None:
+        return None
+    return (leaf.publication.project["id"], file_id)
+
+
 def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
     """Open every openable layer under the given publication items.
 
@@ -109,6 +130,18 @@ def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None
     """
     leaves = collect_publication_leaves(items)
     openable = [leaf for leaf in leaves if leaf.is_openable()]
+    file_identities: set[tuple[str, str]] = set()
+    for leaf in openable:
+        identity = publication_file_identity(leaf)
+        if identity is not None:
+            file_identities.add(identity)
+    file_count = len(file_identities)
+    if file_count > BULK_OPEN_CONFIRM_THRESHOLD and not loader.communication.ask(
+        None,
+        "Open files",
+        f"Open {file_count} files from the publication?",
+    ):
+        return
     for leaf in openable:
         leaf.handleDoubleClick()
     skipped = len(leaves) - len(openable)

@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,6 +14,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     build_layer_items,
     collect_publication_layers,
     open_publication_items,
+    publication_file_identity,
     publication_open_kind,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
@@ -427,6 +429,83 @@ def test_bulk_open_without_skipped_layers_reports_nothing(qgis_application):
 
     loader.open_publication_layer.assert_called_once()
     loader.communication.bar_info.assert_not_called()
+
+
+def make_bulk_open_map(loader, layer_file_ids):
+    files = {
+        file_id: {"id": file_id, "data_type": "vector"}
+        for file_id in set(layer_file_ids)
+    }
+    map_item = RanaPublicationFolderDataItem(
+        make_parent(), loader, "Map", "map:1", [], is_map=True
+    )
+    nodes = [
+        {**layer_node(f"L{i}", file_id), "layer_in_file": "roads"}
+        for i, file_id in enumerate(layer_file_ids)
+    ]
+    for child in build_layer_items(
+        map_item, loader, nodes, files, make_built_publication(loader), []
+    ):
+        map_item.addChildItem(child)
+    return map_item
+
+
+def test_bulk_open_ten_files_with_many_layers_opens_without_prompt(qgis_application):
+    loader = MagicMock()
+    file_ids = [f"file-{i}" for i in range(10)] * 2
+    map_item = make_bulk_open_map(loader, file_ids)
+
+    open_publication_items(loader, [map_item])
+
+    assert loader.open_publication_layer.call_count == 20
+    loader.communication.ask.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("confirm", "expected_opened"),
+    [(False, 0), (True, 11)],
+    ids=["cancel-opens-nothing", "confirm-opens-all"],
+)
+def test_bulk_open_over_limit_prompts_and_respects_answer(
+    qgis_application, confirm, expected_opened
+):
+    loader = MagicMock()
+    loader.communication.ask.return_value = confirm
+    map_item = make_bulk_open_map(loader, [f"file-{i}" for i in range(11)])
+
+    open_publication_items(loader, [map_item])
+
+    loader.communication.ask.assert_called_once()
+    assert loader.open_publication_layer.call_count == expected_opened
+
+
+def test_publication_file_identity_is_project_and_file_id():
+    project = {"id": "project-1"}
+    other_project = {"id": "project-2"}
+    leaf = SimpleNamespace(
+        publication=SimpleNamespace(project=project), file={"id": "file-1"}
+    )
+    same_leaf = SimpleNamespace(
+        publication=SimpleNamespace(project=project), file={"id": "file-1"}
+    )
+    other_project_leaf = SimpleNamespace(
+        publication=SimpleNamespace(project=other_project), file={"id": "file-1"}
+    )
+
+    assert publication_file_identity(leaf) == ("project-1", "file-1")
+    assert publication_file_identity(leaf) == publication_file_identity(same_leaf)
+    assert publication_file_identity(leaf) != publication_file_identity(
+        other_project_leaf
+    )
+
+
+def test_publication_file_identity_returns_none_for_missing_file():
+    publication = SimpleNamespace(project={"id": "project-1"})
+    no_file = SimpleNamespace(publication=publication, file=None)
+    no_file_id = SimpleNamespace(publication=publication, file={"name": "roads"})
+
+    assert publication_file_identity(no_file) is None
+    assert publication_file_identity(no_file_id) is None
 
 
 def make_publication_item(error_signals=None, publication=None, latest_version=None):
