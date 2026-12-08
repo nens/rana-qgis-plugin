@@ -112,6 +112,35 @@ Legacy layout `get_local_publication_file_path(slug, file_id, publication_tree)`
 `<cache>/<slug>/publications/<*tree>/<stem>/<name>`
 (`../../knowledge/decisions/20261204-1020-publication-local-storage-layout.md`).
 
+## Open from one downloaded file
+
+Several layers of one geopackage can sit in one publication folder. Opening each
+through its own download fails: every download takes the file's lock
+(`sync_key(project_id, file_id)`), so the second layer is refused with a misleading
+"is being uploaded" message, and two downloads would write the same cache path.
+
+- **Group by download target.** `open_publication_items` groups openable layers by
+  `(project_id, file_id, folder path keys)`, the same inputs that determine the cache
+  path. Layers of one file in different folders download separately. The confirmation
+  threshold keeps counting distinct files.
+- **One download per group.** `Loader.open_publication_layers(project, publication,
+  version, [file_data, ...])` downloads the file once, then opens every layer in one
+  callback. A single layer (double-click) is a group of one, so there is one path.
+  Scenario WMS layers do not download and stay one by one.
+- **Styles per layer.** The context holds all layers of the group. A new
+  `get_style_zips()` (default: `[get_style_zip()]`) returns one zip per distinct
+  `style_id`; `RanaFileDownloader.postprocess` extracts each into the same directory.
+  Vector sidecars are named after the layer in the file, so styles of different layers
+  do not collide. Rasters are one layer per file and keep a single style.
+- **Lock.** Taken once per download group; "is being uploaded" remains only for real
+  conflicts.
+- **Failures.** Each layer that cannot be opened reports through the communication
+  bar; one failed layer does not stop the others.
+- **Cache path.** `get_local_publication_file_path` gains the publication id:
+  `<cache>/<slug>/publications/<publication_id>/<*keys>/<stem>/<name>`, so identical
+  map ids in different publications no longer share a directory. Earlier cached
+  files are downloaded again.
+
 ## Implementation steps (one PR)
 
 See `tasks.md`. Order: eligibility → group/placement → open pipeline (vector, raster,

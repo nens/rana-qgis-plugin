@@ -97,13 +97,21 @@ def test_get_local_publication_dir_structure():
     project = "foo"
     file_id = "bar.txt"
     file_stem = Path(file_id).stem
-    publication_tree = ["publication", "map", "folder"]
+    publication_id = "pub-1"
+    publication_tree = ["map", "folder"]
     local_dir = local_paths.get_local_publication_dir_structure(
-        project, file_id, publication_tree
+        project, file_id, publication_id, publication_tree
     )
     publication_tree_path = "/".join(publication_tree)
     expected_local_dir = (
-        rana_root + project + "/publications/" + publication_tree_path + "/" + file_stem
+        rana_root
+        + project
+        + "/publications/"
+        + publication_id
+        + "/"
+        + publication_tree_path
+        + "/"
+        + file_stem
     )
     assert local_dir == expected_local_dir
 
@@ -113,20 +121,41 @@ def test_get_local_publication_file_path():
     project = "foo"
     file_id = "bar.txt"
     file_stem = Path(file_id).stem
-    publication_tree = ["publication", "map", "folder"]
+    publication_id = "pub-1"
+    publication_tree = ["map", "folder"]
     local_path = local_paths.get_local_publication_file_path(
-        project, file_id, publication_tree
+        project, file_id, publication_id, publication_tree
     )
     publication_tree_path = "/".join(publication_tree)
     expected_local_dir = (
-        rana_root + project + "/publications/" + publication_tree_path + "/" + file_stem
+        rana_root
+        + project
+        + "/publications/"
+        + publication_id
+        + "/"
+        + publication_tree_path
+        + "/"
+        + file_stem
     )
     assert local_path == expected_local_dir + "/" + file_id
     assert Path(local_path).parent == Path(
         local_paths.get_local_publication_dir_structure(
-            project, file_id, publication_tree
+            project, file_id, publication_id, publication_tree
         )
     )
+
+
+def test_get_local_publication_file_path_differs_per_publication():
+    project = "foo"
+    file_id = "bar.txt"
+    publication_tree = ["map"]
+    path_a = local_paths.get_local_publication_file_path(
+        project, file_id, "pub-a", publication_tree
+    )
+    path_b = local_paths.get_local_publication_file_path(
+        project, file_id, "pub-b", publication_tree
+    )
+    assert path_a != path_b
 
 
 def test_get_local_results_dir_no_local_data(

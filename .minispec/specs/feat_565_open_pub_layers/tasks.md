@@ -3,7 +3,7 @@ feature: feat_565_open_pub_layers
 status: planned
 created: 2026-12-04
 chunk_size: adaptive
-total_tasks: 11
+total_tasks: 14
 estimated_lines: 445
 ---
 
@@ -120,6 +120,35 @@ it carries the open pipeline.
 - **Depends on:** Task 10
 - **Evidence:** test for 10 (no prompt) and 11 (prompt; cancel opens nothing).
 
+#### Task 12: Publication id in the cache path
+- **Estimate:** ~20 lines
+- **Model:** Haiku 5.5 · low — one path function and its test
+- **Files:** `utils/local_paths.py`, `workers/download.py`, tests
+- **Description:** Add the publication id to `get_local_publication_file_path` and
+  `get_local_publication_dir_structure`; the context passes it.
+- **Depends on:** none
+- **Evidence:** test: same map keys in two publications give different paths.
+
+#### Task 13: Download context for several layers
+- **Estimate:** ~60 lines
+- **Model:** Sonnet 5.5 · medium — touches the download pipeline
+- **Files:** `workers/download.py`, `data_models.py`, tests
+- **Description:** `PublicationFileDownloadContext` takes a list of layers of one file;
+  `AbstractDownloadContext.get_style_zips()`; `postprocess` extracts each zip.
+- **Depends on:** Task 12
+- **Evidence:** test: two layers with different styles both end up on disk; layers
+  sharing a `style_id` fetch it once.
+
+#### Task 14: `open_publication_layers` and grouped bulk open
+- **Estimate:** ~100 lines
+- **Model:** Sonnet 5.5 · medium — lock, callbacks and grouping
+- **Files:** `loader.py`, `publication_items.py`, tests
+- **Description:** Group by download target; one download and one callback per group;
+  single double-click uses a group of one; failed layers reported via the bar.
+- **Depends on:** Task 13
+- **Evidence:** test: three layers from one file open after one download; layers in
+  different folders download separately; one invalid layer does not block the rest.
+
 ## Notes
 
 - Renumbered from feat_465 (old → new): 1→1, 2→2, 3→3, 6→4, 7→5, 8→6, 10→7, 11→8,
@@ -148,3 +177,6 @@ it carries the open pipeline.
 - [x] Task 9: Wire leaf double-click and Open
 - [x] Task 10: Bulk open
 - [x] Task 11: Confirm above 10 files
+- [x] Task 12: Publication id in the cache path
+- [ ] Task 13: Download context for several layers
+- [ ] Task 14: `open_publication_layers` and grouped bulk open

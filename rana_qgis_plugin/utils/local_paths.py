@@ -98,12 +98,13 @@ def get_local_file_path(project_slug: str, path: str) -> str:
 
 
 def get_local_publication_dir_structure(
-    project_slug: str, path: str, publication_tree: list[str]
+    project_slug: str, path: str, publication_id: str, publication_tree: list[str]
 ) -> str:
     file_path = Path(path)
     local_dir_structure = Path(rana_cache_dir()).joinpath(
         project_slug,
         "publications",
+        publication_id,
         *publication_tree,
         file_path.stem,
     )
@@ -111,12 +112,13 @@ def get_local_publication_dir_structure(
 
 
 def get_local_publication_file_path(
-    project_slug: str, path: str, publication_tree: list[str]
+    project_slug: str, path: str, publication_id: str, publication_tree: list[str]
 ) -> str:
     file_path = Path(path)
     local_file_path = Path(rana_cache_dir()).joinpath(
         project_slug,
         "publications",
+        publication_id,
         *publication_tree,
         file_path.stem,
         file_path.name,
