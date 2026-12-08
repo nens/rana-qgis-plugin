@@ -9,6 +9,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     is_data_dirty,
     is_style_dirty,
 )
+from rana_qgis_plugin.utils.data_models import PathSegment
 from rana_qgis_plugin.utils.qgis import get_qml_name_for_layer
 
 # --- Test rana refs ---
@@ -248,28 +249,43 @@ REF = lm.RanaFileLayerRef(
 PARENTS = ["Project A", "files", "folder", "sub", "data.gpkg"]
 
 
+def segments(*names: str) -> list[PathSegment]:
+    return [PathSegment.from_name(name) for name in names]
+
+
+def publication_path(publication: str, *tail: PathSegment) -> list[PathSegment]:
+    return [*segments("Project A", "publications", publication), *tail]
+
+
+MAP_SEGMENT = PathSegment("map:map-1", "Map")
+
+
 class TestFindOrCreateGroups:
     def test_creates_nested_groups(self):
         group = lm.find_or_create_groups(
-            ["Project A", "files", "folder"], {"rana/project_id": "proj-1"}
+            segments("Project A", "files", "folder"), {"rana/project_id": "proj-1"}
         )
         assert group.name() == "folder"
         root_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
         assert root_group.customProperty("rana/project_id") == "proj-1"
 
     def test_reuses_existing_groups(self):
-        first = lm.find_or_create_groups(PARENTS, {"rana/project_id": "proj-1"})
-        second = lm.find_or_create_groups(PARENTS, {"rana/project_id": "proj-1"})
+        first = lm.find_or_create_groups(
+            segments(*PARENTS), {"rana/project_id": "proj-1"}
+        )
+        second = lm.find_or_create_groups(
+            segments(*PARENTS), {"rana/project_id": "proj-1"}
+        )
         assert first is second
 
     def test_different_identity_creates_separate_groups(self):
-        first = lm.find_or_create_groups(["Project A"], {"rana/id": "one"})
-        second = lm.find_or_create_groups(["Project A"], {"rana/id": "two"})
+        first = lm.find_or_create_groups(segments("Project A"), {"rana/id": "one"})
+        second = lm.find_or_create_groups(segments("Project A"), {"rana/id": "two"})
         assert first is not second
 
     def test_creates_and_updates_metadata(self):
         group = lm.find_or_create_groups(
-            ["Project A", "files"],
+            segments("Project A", "files"),
             {"rana/project_id": "proj-1"},
             {"rana/status": "current"},
         )
@@ -277,6 +293,27 @@ class TestFindOrCreateGroups:
         assert group.customProperty("rana/path_segment") == "files"
         assert group.customProperty("rana/project_id") == "proj-1"
         assert group.customProperty("rana/status") == "current"
+
+    def test_shows_name_and_stores_key(self):
+        group = lm.find_or_create_groups(
+            [*segments("Project A"), PathSegment("0:folder", "folder")],
+            {"rana/project_id": "proj-1"},
+        )
+        assert group.name() == "folder"
+        assert group.customProperty("rana/path_segment") == "0:folder"
+
+    def test_same_name_with_different_keys_creates_sibling_groups(self):
+        first = lm.find_or_create_groups(
+            [*segments("Project A"), PathSegment("0:foo", "foo")],
+            {"rana/project_id": "proj-1"},
+        )
+        second = lm.find_or_create_groups(
+            [*segments("Project A"), PathSegment("1:foo", "foo")],
+            {"rana/project_id": "proj-1"},
+        )
+        assert first is not second
+        assert first.parent() is second.parent()
+        assert [child.name() for child in first.parent().children()] == ["foo", "foo"]
 
 
 class TestCanonicalProjectChildOrder:
@@ -287,7 +324,7 @@ class TestCanonicalProjectChildOrder:
 
     def test_publication_opened_first_then_file_puts_files_first(self):
         lm.find_or_create_publication_groups(
-            ["Project A", "publications", "Publication A", "map:map-1"],
+            publication_path("Publication A", MAP_SEGMENT),
             "proj-1",
             "pub-a",
             1,
@@ -298,7 +335,7 @@ class TestCanonicalProjectChildOrder:
     def test_file_opened_first_then_publication_keeps_files_first(self):
         lm.find_or_create_rana_file_group(PARENTS, "proj-1")
         lm.find_or_create_publication_groups(
-            ["Project A", "publications", "Publication A", "map:map-1"],
+            publication_path("Publication A", MAP_SEGMENT),
             "proj-1",
             "pub-a",
             1,
@@ -314,11 +351,13 @@ class TestFindOrCreateRanaFileGroup:
 
 
 class TestFindOrCreatePublicationGroups:
-    parents = ["Project A", "publications", "Publication", "map:map-1", "0:folder"]
+    parents = publication_path(
+        "Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")
+    )
 
     def test_applies_publication_identity_and_version(self):
         group = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
-        assert group.name() == "0:folder"
+        assert group.name() == "folder"
         publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
         assert publication is not None
         assert group.customProperty("rana/project_id") == "proj-1"
@@ -327,13 +366,13 @@ class TestFindOrCreatePublicationGroups:
 
     def test_publications_share_project_and_publications_root(self):
         first = lm.find_or_create_publication_groups(
-            ["Project A", "publications", "Publication A", "map:map-1"],
+            publication_path("Publication A", MAP_SEGMENT),
             "proj-1",
             "pub-a",
             1,
         )
         second = lm.find_or_create_publication_groups(
-            ["Project A", "publications", "Publication B", "map:map-1"],
+            publication_path("Publication B", MAP_SEGMENT),
             "proj-1",
             "pub-b",
             2,
@@ -559,7 +598,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     layer = lm.open_rana_publication_vector_layer(
         str(gpkg),
         "Pub points",
-        ["Project A", "publications", "Publication", "map:map-1", "0:folder"],
+        publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
         3,
         ref,
     )
@@ -569,3 +608,20 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert layer.readOnly()
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
+
+
+def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+    )
+
+    layer = lm.open_rana_publication_vector_layer(
+        str(gpkg), "Pub points", publication_path("Publication", MAP_SEGMENT), 3, ref
+    )
+
+    assert layer is None
+    assert QgsProject.instance().layerTreeRoot().findGroup("Project A") is None

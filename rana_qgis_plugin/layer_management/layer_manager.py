@@ -29,6 +29,7 @@ from rana_qgis_plugin.simulation.utils import (
 from rana_qgis_plugin.utils.api import (
     get_tenant_file_descriptor,
 )
+from rana_qgis_plugin.utils.data_models import PathSegment, RanaPublicationFileData
 from rana_qgis_plugin.utils.qgis import (
     get_qml_name_for_layer,
     get_qml_path_for_raster,
@@ -516,22 +517,23 @@ def add_group_in_canonical_order(
 
 
 def find_or_create_groups(
-    parents: list[str],
+    parents: list[PathSegment],
     identity_metadata: dict[str, str],
     update_metadata: Optional[dict[str, str | int]] = None,
     parent: Optional[QgsLayerTreeGroup] = None,
 ) -> QgsLayerTreeGroup:
     """Find or create a tagged layer-tree path.
 
-    Each segment is matched by its ``rana/path_segment`` property and every
-    key/value pair in ``identity_metadata``. New groups receive both the path
-    property and identity metadata. ``update_metadata`` is applied to the
+    Each segment is matched by its key, stored as the ``rana/path_segment``
+    property, and every key/value pair in ``identity_metadata``. New groups
+    are shown with the segment's name and receive both the path property and
+    identity metadata. ``update_metadata`` is applied to the
     final group after the path has been found, which is useful for mutable
     values such as a publication version. When ``parent`` is omitted, the
     path starts at the current QGIS project's layer-tree root.
 
     Args:
-        parents: Ordered group names forming the path to create or find.
+        parents: Ordered segments forming the path to create or find.
         identity_metadata: Properties that identify the path's owner.
         update_metadata: Properties to write on the final group after lookup.
         parent: Existing group below which to resolve ``parents``.
@@ -550,7 +552,7 @@ def find_or_create_groups(
         for child in current.children():
             if not isinstance(child, QgsLayerTreeGroup):
                 continue
-            if child.customProperty(_GROUP_PATH_SEGMENT_KEY) != segment:
+            if child.customProperty(_GROUP_PATH_SEGMENT_KEY) != segment.key:
                 continue
             if all(
                 child.customProperty(key) == value
@@ -558,12 +560,14 @@ def find_or_create_groups(
             ):
                 match = child
                 break
-            if not identity_metadata and child.name() == segment:
+            if not identity_metadata and child.name() == segment.name:
                 untagged_match = child
         if match is None:
-            match = untagged_match or add_group_in_canonical_order(current, segment)
+            match = untagged_match or add_group_in_canonical_order(
+                current, segment.name
+            )
             assert match is not None
-            match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment)
+            match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment.key)
             for key, value in identity_metadata.items():
                 match.setCustomProperty(key, value)
         current = match
@@ -576,12 +580,18 @@ def find_or_create_groups(
 def find_or_create_rana_file_group(
     parents: list[str], project_id: str
 ) -> QgsLayerTreeGroup:
-    """Walk *parents* segments, creating Rana file groups as needed."""
-    return find_or_create_groups(parents, {"rana/project_id": project_id})
+    """Walk *parents* names, creating Rana file groups as needed.
+
+    File paths are unique within a folder, so each name is also the key.
+    """
+    return find_or_create_groups(
+        [PathSegment.from_name(name) for name in parents],
+        {"rana/project_id": project_id},
+    )
 
 
 def find_or_create_publication_groups(
-    parents: list[str],
+    parents: list[PathSegment],
     project_id: str,
     publication_id: str,
     publication_version: int | str,
@@ -614,6 +624,35 @@ def find_or_create_publication_groups(
         {_GROUP_PUBLICATION_VERSION_KEY: publication_version},
         parent=shared_root,
     )
+
+
+def publication_layer_path_and_ref(
+    project: dict, publication: dict, file_data: RanaPublicationFileData
+) -> tuple[list[PathSegment], RanaPublicationLayerRef]:
+    """Return the layer-tree path and Rana reference for a publication layer.
+
+    The path runs from the project group through ``publications`` and the
+    publication to the layer's map and folders. The reference's node path
+    uses the segment keys, so same-named sibling folders stay distinct.
+    """
+    parents = [
+        PathSegment.from_name(project["name"]),
+        PathSegment.from_name("publications"),
+        PathSegment.from_name(publication["name"]),
+        *file_data.file_tree,
+    ]
+    file_item = file_data.file
+    ref = RanaPublicationLayerRef(
+        project_id=project["id"],
+        publication_id=publication["id"],
+        file_id=file_item["id"],
+        node_path="/".join(
+            [*(segment.key for segment in file_data.file_tree), file_data.display_name]
+        ),
+        descriptor_id=file_item.get("descriptor_id"),
+        layer_in_file=file_data.layer_in_file,
+    )
+    return parents, ref
 
 
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
@@ -739,7 +778,7 @@ def build_wms_layer(href: str, layer_info: dict) -> QgsRasterLayer:
 def open_rana_publication_wms(
     href: str,
     layer_info: dict,
-    parents: list[str],
+    parents: list[PathSegment],
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
 ) -> Optional[QgsRasterLayer]:
@@ -847,16 +886,18 @@ def open_rana_file_vector_layer(
 def open_rana_publication_vector_layer(
     local_file_path: str,
     display_name: str,
-    parents: list[str],
+    parents: list[PathSegment],
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
 ) -> Optional[QgsVectorLayer]:
     """Open a publication vector layer read-only into its publication group.
 
     The publication style, if one was downloaded, is applied before the
-    metadata is written so the style cannot overwrite it.
+    metadata is written so the style cannot overwrite it. Returns None, without
+    creating any group, when the reference has no layer name to open.
     """
-    assert ref.layer_in_file is not None, "Publication vector layers need a layer name"
+    if not ref.layer_in_file:
+        return None
     group = find_or_create_publication_groups(
         parents, ref.project_id, ref.publication_id, publication_version
     )
@@ -875,7 +916,7 @@ def open_rana_publication_vector_layer(
 def open_rana_publication_raster(
     local_file_path: str,
     display_name: str,
-    parents: list[str],
+    parents: list[PathSegment],
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
 ) -> Optional[QgsRasterLayer]:

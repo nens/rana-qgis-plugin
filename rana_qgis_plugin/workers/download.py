@@ -133,7 +133,7 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
             get_local_publication_file_path(
                 self.project_slug,
                 self.file_data.file["id"],
-                self.file_data.file_tree,
+                [segment.key for segment in self.file_data.file_tree],
             )
         )
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from enum import Enum
 from typing import TYPE_CHECKING, cast
 
 from qgis.core import Qgis, QgsDataItem, QgsErrorItem
@@ -23,7 +22,12 @@ from rana_qgis_plugin.utils.api import (
     get_publication_version_details,
     get_publication_version_files,
 )
-from rana_qgis_plugin.utils.data_models import DataType, RanaPublicationFileData
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    PathSegment,
+    PublicationOpenKind,
+    RanaPublicationFileData,
+)
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
 from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDialog
@@ -32,12 +36,6 @@ if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
 
 BULK_OPEN_CONFIRM_THRESHOLD = 10
-
-
-class PublicationOpenKind(Enum):
-    VECTOR_LAYER = "vector_layer"
-    RASTER = "raster"
-    SCENARIO_WMS = "scenario_wms"
 
 
 def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:
@@ -162,7 +160,7 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         file: dict | None,
         path: str,
         publication: RanaPublicationDataItem,
-        file_tree: list[str],
+        file_tree: list[PathSegment],
     ):
         self.loader = loader
         self.layer = layer
@@ -216,16 +214,13 @@ class RanaPublicationLayerDataItem(QgsDataItem):
             "publication_id": publication.publication["id"],
             "version": publication.built_version,
         }
-        if publication_open_kind(self.layer, file) == (
-            PublicationOpenKind.SCENARIO_WMS
-        ):
-            self.loader.open_publication_scenario_wms(
-                publication.project, publication.publication, version, file_data
-            )
-        else:
-            self.loader.open_publication_layer(
-                publication.project, publication.publication, version, file_data
-            )
+        self.loader.open_publication_layer(
+            publication.project,
+            publication.publication,
+            version,
+            file_data,
+            publication_open_kind(self.layer, file),
+        )
 
     def actions(self, parent) -> list:
         """Return the Open action, only when the layer's file exists.
@@ -252,12 +247,13 @@ def build_layer_items(
     layers: list[dict],
     files_by_id: dict,
     publication: RanaPublicationDataItem,
-    file_tree: list[str],
+    file_tree: list[PathSegment],
 ) -> list[QgsDataItem]:
     """Build publication folder and layer children in API order.
 
-    ``file_tree`` holds the map and folder names above ``parent``; each leaf
-    keeps a copy together with its owning publication.
+    ``file_tree`` holds the map and folder segments above ``parent``; each
+    leaf keeps a copy together with its owning publication. A folder's key
+    includes its index because sibling folders can share a name.
     """
     children: list[QgsDataItem] = []
     for index, layer in enumerate(layers):
@@ -271,7 +267,7 @@ def build_layer_items(
                 layer["layers"],
                 files_by_id,
                 publication,
-                [*file_tree, name],
+                [*file_tree, PathSegment(f"{index}:{name}", name)],
             ):
                 folder.addChildItem(child)
             children.append(folder)
@@ -534,7 +530,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 map_data["layers"],
                 files_by_id,
                 self,
-                [map_data["name"]],
+                [PathSegment(f"map:{map_data['map_id']}", map_data["name"])],
             ):
                 map_item.addChildItem(child)
             map_item.setSortKey(f"{index}:{map_data['name'].lower()}")

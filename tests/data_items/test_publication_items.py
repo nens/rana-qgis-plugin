@@ -20,7 +20,9 @@ from rana_qgis_plugin.data_items.publication_items import (
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError
-from rana_qgis_plugin.utils.data_models import DataType
+from rana_qgis_plugin.utils.data_models import DataType, PathSegment
+
+MAP_SEGMENT = PathSegment("map:1", "Map")
 
 
 @pytest.mark.parametrize(
@@ -75,7 +77,7 @@ def make_layer_item(
         file,
         "map:1/0:Layer",
         publication or make_built_publication(loader),
-        ["Map"],
+        [MAP_SEGMENT],
     )
 
 
@@ -143,7 +145,6 @@ def test_double_click_with_unsupported_file_is_noop(qgis_application):
 
     assert item.handleDoubleClick() is False
     loader.open_publication_layer.assert_not_called()
-    loader.open_publication_scenario_wms.assert_not_called()
 
 
 def test_double_click_without_file_returns_false(qgis_application):
@@ -152,7 +153,6 @@ def test_double_click_without_file_returns_false(qgis_application):
 
     assert item.handleDoubleClick() is False
     loader.open_publication_layer.assert_not_called()
-    loader.open_publication_scenario_wms.assert_not_called()
 
 
 def layer_node(name, file_path="file-id"):
@@ -546,6 +546,7 @@ def test_publication_create_children_builds_maps_and_resolves_files(qgis_applica
 
     assert children[0].path().endswith("/map:7")
     assert children[0].children()[0].file == files["items"][0]["file"]
+    assert children[0].children()[0].file_tree == [PathSegment("map:7", "Map")]
 
 
 def test_publication_version_network_error_reports_connection_loss(qgis_application):
@@ -974,19 +975,19 @@ def test_double_click_vector_calls_open_publication_layer(qgis_application):
     item.handleDoubleClick()
 
     loader.open_publication_layer.assert_called_once()
-    project, publication, version, file_data = (
+    project, publication, version, file_data, open_kind = (
         loader.open_publication_layer.call_args.args
     )
     assert project == PROJECT
     assert publication == PUBLICATION
     assert version == {"publication_id": "publication-id", "version": 3}
+    assert open_kind is PublicationOpenKind.VECTOR_LAYER
     assert file_data.file == file
     assert file_data.data_type is DataType.vector
-    assert file_data.file_tree == ["Map"]
+    assert file_data.file_tree == [MAP_SEGMENT]
     assert file_data.display_name == "Layer"
     assert file_data.style_id == "style-1"
     assert file_data.layer_in_file == "roads"
-    loader.open_publication_scenario_wms.assert_not_called()
 
 
 def test_double_click_raster_calls_open_publication_layer(qgis_application):
@@ -997,20 +998,21 @@ def test_double_click_raster_calls_open_publication_layer(qgis_application):
 
     loader.open_publication_layer.assert_called_once()
     assert loader.open_publication_layer.call_args.args[3].data_type is DataType.raster
+    assert loader.open_publication_layer.call_args.args[4] is PublicationOpenKind.RASTER
 
 
-def test_double_click_scenario_calls_open_publication_scenario_wms(qgis_application):
+def test_double_click_scenario_opens_as_scenario_wms(qgis_application):
     loader = MagicMock()
     file = {"id": "file-id", "data_type": "scenario"}
     item = make_layer_item(loader, file, layer_in_file="result")
 
     assert item.handleDoubleClick() is True
 
-    loader.open_publication_layer.assert_not_called()
-    loader.open_publication_scenario_wms.assert_called_once()
-    project, publication, version, file_data = (
-        loader.open_publication_scenario_wms.call_args.args
+    loader.open_publication_layer.assert_called_once()
+    project, publication, version, file_data, open_kind = (
+        loader.open_publication_layer.call_args.args
     )
+    assert open_kind is PublicationOpenKind.SCENARIO_WMS
     assert project == PROJECT
     assert publication == PUBLICATION
     assert version == {"publication_id": "publication-id", "version": 3}
@@ -1019,27 +1021,43 @@ def test_double_click_scenario_calls_open_publication_scenario_wms(qgis_applicat
     assert file_data.layer_in_file == "result"
 
 
-def test_double_click_nested_layer_passes_folder_names_in_file_tree(qgis_application):
+def test_double_click_nested_layer_passes_folder_segments_in_file_tree(
+    qgis_application,
+):
     loader = MagicMock()
     publication = make_built_publication(loader)
     map_item = RanaPublicationFolderDataItem(
         publication, loader, "Map", "map:1", [], is_map=True
     )
-    folder = RanaPublicationFolderDataItem(map_item, loader, "Inner", "f:1", [])
-    layer = RanaPublicationLayerDataItem(
-        folder,
-        loader,
-        {"name": "Layer", "file_path": "file-id", "layer_in_file": "roads"},
-        {"id": "file-id", "data_type": "vector"},
-        "f:1/0:Layer",
-        publication,
-        ["Map", "Inner"],
-    )
+    layer = {**layer_node("Layer"), "layer_in_file": "roads"}
+    nodes = [layer_node("First"), folder_node("Inner", [layer])]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    folder = build_layer_items(
+        map_item, loader, nodes, files, publication, [MAP_SEGMENT]
+    )[1]
 
-    layer.handleDoubleClick()
+    folder.children()[0].handleDoubleClick()
 
     file_data = loader.open_publication_layer.call_args.args[3]
-    assert file_data.file_tree == ["Map", "Inner"]
+    assert file_data.file_tree == [MAP_SEGMENT, PathSegment("1:Inner", "Inner")]
+
+
+def test_build_layer_items_keys_same_named_sibling_folders_by_index(
+    qgis_application,
+):
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+    nodes = [
+        folder_node("Foo", [layer_node("A")]),
+        folder_node("Foo", [layer_node("B")]),
+    ]
+    folders = build_layer_items(
+        make_parent(), MagicMock(), nodes, files, make_built_publication(), []
+    )
+
+    assert [folder.children()[0].file_tree for folder in folders] == [
+        [PathSegment("0:Foo", "Foo")],
+        [PathSegment("1:Foo", "Foo")],
+    ]
 
 
 def test_double_click_without_built_publication_warns(qgis_application):

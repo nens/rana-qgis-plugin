@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 from qgis.core import (
     QgsApplication,
+    QgsMapLayer,
     QgsProject,
     QgsRasterLayer,
     QgsTask,
@@ -52,7 +53,6 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
-    RanaPublicationLayerRef,
     clear_rana_file_ref,
     find_schematisation_group,
     get_vector_layer_names,
@@ -65,6 +65,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     open_rana_schematisation,
     open_rana_vector_layers,
     open_scenario_results_in_results_analysis,
+    publication_layer_path_and_ref,
 )
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
@@ -115,13 +116,13 @@ from rana_qgis_plugin.utils.api import (
     start_tenant_process,
 )
 from rana_qgis_plugin.utils.data_models import (
-    DataType,
     OpenFileRequest,
     OpenFolderRequest,
     OpenScenarioRequest,
     OpenScenarioWmsRequest,
     OpenSchematisationRequest,
     OpenVectorFileRequest,
+    PublicationOpenKind,
     RanaPublicationFileData,
     StyleUploadItem,
     UploadableLayerItem,
@@ -2425,54 +2426,41 @@ class Loader(QObject):
         publication: dict,
         publication_version: dict,
         file_data: RanaPublicationFileData,
+        open_kind: PublicationOpenKind | None,
     ) -> None:
-        """Download a publication vector layer or raster and open it read-only.
+        """Open a publication layer read-only, as decided by ``open_kind``.
 
-        The file is downloaded into the publication cache layout and the
-        publication style is applied during download. Opening adds the layer
-        to its publication group and stamps the minimum open metadata.
+        ``open_kind`` comes from ``publication_open_kind``, which decides
+        whether and how a publication layer can be opened. Scenario layers
+        stream from WMS. Vector layers and rasters are downloaded into the
+        publication cache layout, with the publication style applied during
+        download; opening adds the layer to its publication group and stamps
+        the minimum open metadata. Any other kind, including None, is
+        reported to the user as not supported.
         """
-        is_raster = file_data.data_type is DataType.raster
-        is_vector = file_data.data_type is DataType.vector and bool(
-            file_data.layer_in_file
-        )
-        if not (is_raster or is_vector):
+        open_downloaded: Callable[..., QgsMapLayer | None]
+        if open_kind is PublicationOpenKind.SCENARIO_WMS:
+            self.open_publication_scenario_wms(
+                project, publication, publication_version, file_data
+            )
+            return
+        if open_kind is PublicationOpenKind.RASTER:
+            open_downloaded = open_rana_publication_raster
+        elif open_kind is PublicationOpenKind.VECTOR_LAYER:
+            open_downloaded = open_rana_publication_vector_layer
+        else:
             self.communication.bar_warn(
                 f"Opening {file_data.display_name} from a publication is not supported."
             )
             return
-        layer_in_file = file_data.layer_in_file
         file_item = file_data.file
         context = PublicationFileDownloadContext(
             project.get("slug", ""), publication_version, file_data
         )
-        parents = [
-            project["name"],
-            "publications",
-            publication["name"],
-            *file_data.file_tree,
-        ]
-        ref = RanaPublicationLayerRef(
-            project_id=project["id"],
-            publication_id=publication["id"],
-            file_id=file_item["id"],
-            node_path="/".join([*file_data.file_tree, file_data.display_name]),
-            descriptor_id=file_item.get("descriptor_id") or "",
-            layer_in_file=layer_in_file,
-        )
+        parents, ref = publication_layer_path_and_ref(project, publication, file_data)
 
         def open_layer(local_path, project, file_item) -> None:
-            if is_raster:
-                open_rana_publication_raster(
-                    local_path,
-                    file_data.display_name,
-                    parents,
-                    publication_version["version"],
-                    ref,
-                )
-                return
-            assert layer_in_file is not None
-            open_rana_publication_vector_layer(
+            open_downloaded(
                 local_path,
                 file_data.display_name,
                 parents,
@@ -2631,16 +2619,7 @@ class Loader(QObject):
                 f"No WMS layer {layer_in_file} found for {file_data.display_name}."
             )
             return False
-        ref = RanaPublicationLayerRef(
-            project_id=project["id"],
-            publication_id=publication["id"],
-            file_id=file_item["id"],
-            node_path="/".join([*file_data.file_tree, file_data.display_name]),
-            descriptor_id=file_item.get("descriptor_id") or "",
-            layer_in_file=layer_in_file,
-        )
-        parents = [project["name"], "publications", publication["name"]]
-        parents.extend(file_data.file_tree)
+        parents, ref = publication_layer_path_and_ref(project, publication, file_data)
         layer = open_rana_publication_wms(
             wms_link["href"],
             layer_info,
