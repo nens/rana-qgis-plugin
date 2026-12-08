@@ -3,9 +3,12 @@
 ## Rana browser and schematisation integration
 
 Rana resources are exposed through QGIS data items. Opening resources flows
-through a loader and QGIS task, then delegates layer creation to
-`LayerManager`. Schematisations use the same orchestration but resolve revision
-metadata and local working paths before downloading.
+through the `Loader` and a QGIS task, then delegates layer creation to the
+module-level functions in `layer_management/layer_manager.py`
+(`open_rana_file_*`, `open_rana_publication_*`, `open_rana_schematisation`), which
+find or create the layer-tree groups and add the layer. Schematisations use the
+same orchestration but resolve revision metadata and local working paths before
+downloading.
 
 Scenario result opens use the same current-loader and `QgsTask` path. Individual
 opens use the result-selection dialog; multi-select and folder operations use
@@ -32,13 +35,25 @@ non-Fertile). Publication contents are never merged on refresh: a publication wh
 depopulates and rebuilds.
 
 Opened publication layers live under `<project>/publications/<publication>/...`,
-mirroring the Browser, and carry publication metadata (publication id, node
-name path, file refs; the last opened version is kept on the publication group). Which nodes are openable is decided by one
-function, `publication_open_kind`. Publication layers have read-only data and cannot
-be removed, renamed or moved individually. Only the whole publication can be removed.
-They share style-dirty tracking, the badge, `SyncDialog` and the close prompt with
-files. Style sync, however, uploads publication styles and creates one new publication
-version per publication, copied from the last opened version.
+mirroring the Browser. Each group is identified by a `PathSegment(key, name)`: the
+key (`map:<map_id>`, or `<index>:<name>` for folders, so same-named siblings stay
+apart) is stored as `rana/path_segment` and the name is what the layer panel shows.
+Layers carry a `RanaPublicationLayerRef` (publication id, node path built from the
+segment keys, file refs) and the publication group carries the last opened version.
+Which nodes are openable is decided by one function, `publication_open_kind`. Vector
+publication layers are read-only.
+
+Browser items only build `OpenPublicationLayerRequest`s and hand all of them to
+`Loader.open_publication_layers` at once, for a double-click as well as for bulk
+Open. The loader groups requests by download target (project, publication, file and
+folder keys), asks for confirmation above 10 downloads, and downloads each file once;
+one callback then opens every layer of that file. Scenario layers stream from WMS and
+are not downloaded. Publication downloads are cached under
+`publications/<publication name>_<publication id>/<segment keys>/...` and lock on
+that local path, so they do not conflict with uploads of the same file.
+
+Not implemented yet: removal, rename and move restrictions for publication layers
+(feat_567), and style sync and the dirty badge for them (feat_566).
 
 ## File and revision history
 

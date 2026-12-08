@@ -60,3 +60,10 @@ Remaining bullets (tree, matching, re-open) still apply:
 
 - After a successful style sync the publication group's version is bumped to the new
   version.
+
+## Updates
+
+- 2026-12-08: groups are identified by `PathSegment` keys and the node path is built
+  from the keys, not from display names (`20261208-1000-publication-path-segments`).
+  `rana/publication_version` is written on the publication group only; the map and
+  folder groups below it carry none.

@@ -51,3 +51,9 @@ Presentation:
 - Adding schematisations later = new enum member + branch + handler delegating to the
   schematisation editor path; item classes are untouched.
 - Style sync applies to `VECTOR_LAYER` and `RASTER` only (not `SCENARIO_WMS`).
+
+## Updates
+
+- 2026-12-08: double-clicking a layer that cannot be opened shows the same message as a
+  warning ("file not found" for a missing file) and opens nothing. The click still
+  counts as handled. The Open action stays disabled with its tooltip.

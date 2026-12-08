@@ -2,9 +2,9 @@
 type: decision
 id: 20261204-1020-publication-local-storage-layout
 date: 2026-12-04
-status: accepted
+status: superseded
 supersedes: null
-superseded_by: null
+superseded_by: 20261208-1010-publication-open-one-download-per-file
 impacts:
   - rana_qgis_plugin/utils/local_paths.py
   - rana_qgis_plugin/workers/download.py
