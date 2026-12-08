@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from qgis.PyQt.QtWidgets import QAction, QMenu
@@ -285,7 +285,7 @@ def make_publication_folder_mock(loader=None):
     return item
 
 
-def test_multi_select_menu_open_for_publication_folders_shows_not_available(
+def test_multi_select_menu_open_for_publication_folders_opens_selection(
     qgis_application,
 ):
     loader = MagicMock()
@@ -301,13 +301,15 @@ def test_multi_select_menu_open_for_publication_folders_shows_not_available(
     assert [action.text() for action in menu.actions()] == [
         RanaAction.OPEN_IN_QGIS.value
     ]
-    menu.actions()[0].trigger()
-    loader.communication.bar_info.assert_called_once_with(
-        f"{RanaAction.OPEN_IN_QGIS.value} is not available yet"
-    )
+    with patch(
+        "rana_qgis_plugin.data_items.gui_provider.open_publication_items"
+    ) as open_items:
+        menu.actions()[0].trigger()
+
+    open_items.assert_called_once_with(loader, [first, second])
 
 
-def test_multi_select_menu_open_for_publication_layers_shows_not_available(
+def test_multi_select_menu_open_for_publication_layers_opens_selection(
     qgis_application,
 ):
     loader = MagicMock()
@@ -321,10 +323,12 @@ def test_multi_select_menu_open_for_publication_layers_shows_not_available(
     assert [action.text() for action in menu.actions()] == [
         RanaAction.OPEN_IN_QGIS.value
     ]
-    menu.actions()[0].trigger()
-    loader.communication.bar_info.assert_called_once_with(
-        f"{RanaAction.OPEN_IN_QGIS.value} is not available yet"
-    )
+    with patch(
+        "rana_qgis_plugin.data_items.gui_provider.open_publication_items"
+    ) as open_items:
+        menu.actions()[0].trigger()
+
+    open_items.assert_called_once_with(loader, [first, second])
 
 
 def test_multi_select_menu_mixed_folder_and_layer_keeps_open(qgis_application):
