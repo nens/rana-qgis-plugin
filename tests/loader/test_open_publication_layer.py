@@ -365,3 +365,29 @@ def test_open_publication_layer_with_unhandled_open_kind_warns(
     )
     assert project.mapLayers() == {}
     project.clear()
+
+
+def test_publication_cache_path_has_readable_unique_publication_folder(tmp_path: Path):
+    def local_path(publication_name: str, publication_id: str) -> Path:
+        context = PublicationFileDownloadContext(
+            "project-slug",
+            {"publication_id": publication_id, "version": 3},
+            make_file_data(),
+            publication_name,
+        )
+        return context.local_file_path
+
+    with patch(
+        "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+        return_value=str(tmp_path / "cache"),
+    ):
+        first = local_path("Pub", "pub-1")
+        second = local_path("Pub", "pub-2")
+
+    assert first != second
+    assert first.relative_to(tmp_path / "cache").parts[:4] == (
+        "project-slug",
+        "publications",
+        "Pub_pub-1",
+        "map_1",
+    )

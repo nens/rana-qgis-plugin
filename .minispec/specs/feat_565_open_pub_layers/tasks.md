@@ -123,9 +123,9 @@ it carries the open pipeline.
 #### Task 12: Publication id in the cache path
 - **Estimate:** ~20 lines
 - **Model:** Haiku 5.5 · low — one path function and its test
-- **Files:** `utils/local_paths.py`, `workers/download.py`, tests
-- **Description:** Add the publication id to `get_local_publication_file_path` and
-  `get_local_publication_dir_structure`; the context passes it.
+- **Files:** `workers/download.py`, `loader.py`, tests
+- **Description:** The context makes `<publication name>_<publication id>` the first
+  item of the publication tree; the path functions keep their signatures.
 - **Depends on:** none
 - **Evidence:** test: same map keys in two publications give different paths.
 

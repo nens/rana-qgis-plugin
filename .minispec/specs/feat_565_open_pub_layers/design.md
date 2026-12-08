@@ -136,9 +136,10 @@ through its own download fails: every download takes the file's lock
   conflicts.
 - **Failures.** Each layer that cannot be opened reports through the communication
   bar; one failed layer does not stop the others.
-- **Cache path.** `get_local_publication_file_path` gains the publication id:
-  `<cache>/<slug>/publications/<publication_id>/<*keys>/<stem>/<name>`, so identical
-  map ids in different publications no longer share a directory. Earlier cached
+- **Cache path.** The publication becomes the first item of the publication tree:
+  `<cache>/<project_slug>/publications/<publication name>_<publication id>/<*keys>/<stem>/<name>`,
+  so identical map ids in different publications no longer share a directory and the
+  folder stays readable. A renamed publication starts a new folder. Earlier cached
   files are downloaded again.
 
 ## Implementation steps (one PR)

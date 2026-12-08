@@ -118,10 +118,17 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
         project_slug: str,
         publication_version: dict,
         file_data: RanaPublicationFileData,
+        publication_name: str,
     ):
         self.project_slug = project_slug
         self.publication_version = publication_version
         self.file_data = file_data
+        self.publication_name = publication_name
+
+    @property
+    def publication_folder(self) -> str:
+        """Readable, unique first folder of the publication's cache tree."""
+        return f"{self.publication_name}_{self.publication_version['publication_id']}"
 
     @property
     def local_dir(self) -> Path:
@@ -133,8 +140,10 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
             get_local_publication_file_path(
                 self.project_slug,
                 self.file_data.file["id"],
-                self.publication_version["publication_id"],
-                [segment.key for segment in self.file_data.file_tree],
+                [
+                    self.publication_folder,
+                    *(segment.key for segment in self.file_data.file_tree),
+                ],
             )
         )
 
