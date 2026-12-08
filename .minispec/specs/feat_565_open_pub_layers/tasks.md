@@ -179,4 +179,4 @@ it carries the open pipeline.
 - [x] Task 11: Confirm above 10 files
 - [x] Task 12: Publication id in the cache path
 - [x] Task 13: Download context for several layers
-- [ ] Task 14: `open_publication_layers` and grouped bulk open
+- [x] Task 14: `open_publication_layers` and grouped bulk open

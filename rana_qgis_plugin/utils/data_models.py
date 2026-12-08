@@ -106,6 +106,21 @@ class OpenFileRequest:
 
 
 @dataclass(frozen=True)
+class OpenPublicationLayerRequest:
+    """Request to open one layer of a publication version.
+
+    ``open_kind`` comes from ``publication_open_kind``; None means the layer
+    cannot be opened and the loader reports it as unsupported.
+    """
+
+    project: dict
+    publication: dict
+    publication_version: dict
+    file_data: RanaPublicationFileData
+    open_kind: PublicationOpenKind | None
+
+
+@dataclass(frozen=True)
 class OpenSchematisationRequest:
     """Request to open a Rana schematisation."""
 

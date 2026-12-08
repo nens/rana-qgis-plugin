@@ -118,6 +118,7 @@ from rana_qgis_plugin.utils.api import (
 from rana_qgis_plugin.utils.data_models import (
     OpenFileRequest,
     OpenFolderRequest,
+    OpenPublicationLayerRequest,
     OpenScenarioRequest,
     OpenScenarioWmsRequest,
     OpenSchematisationRequest,
@@ -185,6 +186,8 @@ from rana_qgis_plugin.workers.upload_handlers import (
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.communication import UICommunication
+
+PUBLICATION_OPEN_CONFIRM_THRESHOLD = 10
 
 
 class UploadChoice(Enum):
@@ -2365,7 +2368,13 @@ class Loader(QObject):
         request,
         callback,
         context: AbstractDownloadContext,
+        lock_key: SyncKey | None = None,
     ) -> None:
+        """Download ``request``'s file and call ``callback`` once it is on disk.
+
+        The download holds ``lock_key``, by default the file's own key, so it
+        cannot overlap an upload of the same file or a second download.
+        """
         project = request.project
         file_item = request.file_item
         try:
@@ -2383,12 +2392,16 @@ class Loader(QObject):
             self.communication.bar_error("Could not start file download.")
             return
 
-        key = sync_key(project["id"], file_item["id"])
+        key = lock_key or sync_key(project["id"], file_item["id"])
         if not self.layer_lock_registry.acquire(key):
-            self.communication.bar_warn(
-                f"{PurePosixPath(file_item['id']).name} is being uploaded. "
-                "Open it again when the upload has finished."
-            )
+            file_name = PurePosixPath(file_item["id"]).name
+            if lock_key is None:
+                self.communication.bar_warn(
+                    f"{file_name} is being uploaded. "
+                    "Open it again when the upload has finished."
+                )
+            else:
+                self.communication.bar_warn(f"{file_name} is already being opened.")
             return
         download_lock = FileLock(key, self.layer_lock_registry, [])
 
@@ -2420,62 +2433,107 @@ class Loader(QObject):
             download_lock.release()
             raise
 
-    def open_publication_layer(
-        self,
-        project: dict,
-        publication: dict,
-        publication_version: dict,
-        file_data: RanaPublicationFileData,
-        open_kind: PublicationOpenKind | None,
+    def open_publication_layers(
+        self, requests: Sequence[OpenPublicationLayerRequest]
     ) -> None:
-        """Open a publication layer read-only, as decided by ``open_kind``.
+        """Open publication layers, downloading each file only once.
 
-        ``open_kind`` comes from ``publication_open_kind``, which decides
-        whether and how a publication layer can be opened. Scenario layers
-        stream from WMS. Vector layers and rasters are downloaded into the
-        publication cache layout, with the publication style applied during
-        download; opening adds the layer to its publication group and stamps
-        the minimum open metadata. Any other kind, including None, is
-        reported to the user as not supported.
+        Requests are grouped by download target: layers of one file in one
+        folder of one publication share a single download and open together
+        once it finishes. Scenario layers stream from WMS and are not
+        downloaded. Requests whose open kind cannot be handled are reported as
+        not supported. A user confirmation is asked above
+        ``PUBLICATION_OPEN_CONFIRM_THRESHOLD`` downloads.
         """
-        open_downloaded: Callable[..., QgsMapLayer | None]
-        if open_kind is PublicationOpenKind.SCENARIO_WMS:
+        downloads: dict[tuple, list[OpenPublicationLayerRequest]] = {}
+        wms_requests: list[OpenPublicationLayerRequest] = []
+        for request in requests:
+            if request.open_kind is PublicationOpenKind.SCENARIO_WMS:
+                wms_requests.append(request)
+            elif request.open_kind in (
+                PublicationOpenKind.RASTER,
+                PublicationOpenKind.VECTOR_LAYER,
+            ):
+                key = (
+                    request.project["id"],
+                    request.publication["id"],
+                    request.file_data.file["id"],
+                    tuple(segment.key for segment in request.file_data.file_tree),
+                )
+                downloads.setdefault(key, []).append(request)
+            else:
+                self.communication.bar_warn(
+                    f"Opening {request.file_data.display_name} from a publication "
+                    "is not supported."
+                )
+        if len(downloads) > PUBLICATION_OPEN_CONFIRM_THRESHOLD and (
+            not self.communication.ask(
+                None,
+                "Open files",
+                f"Open {len(downloads)} files from the publication?",
+            )
+        ):
+            return
+        for request in wms_requests:
             self.open_publication_scenario_wms(
-                project, publication, publication_version, file_data
+                request.project,
+                request.publication,
+                request.publication_version,
+                request.file_data,
             )
-            return
-        if open_kind is PublicationOpenKind.RASTER:
-            open_downloaded = open_rana_publication_raster
-        elif open_kind is PublicationOpenKind.VECTOR_LAYER:
-            open_downloaded = open_rana_publication_vector_layer
-        else:
-            self.communication.bar_warn(
-                f"Opening {file_data.display_name} from a publication is not supported."
-            )
-            return
-        file_item = file_data.file
+        for group in downloads.values():
+            self.download_and_open_publication_layers(group)
+
+    def download_and_open_publication_layers(
+        self, group: list[OpenPublicationLayerRequest]
+    ) -> None:
+        """Download the file shared by ``group`` once and open all its layers.
+
+        The lock is keyed by the local path, because that is the resource a
+        download writes; it does not conflict with uploads of the same file.
+        """
+        first = group[0]
+        project = first.project
         context = PublicationFileDownloadContext(
             project.get("slug", ""),
-            publication_version,
-            [file_data],
-            publication["name"],
+            first.publication_version,
+            [request.file_data for request in group],
+            first.publication["name"],
         )
-        parents, ref = publication_layer_path_and_ref(project, publication, file_data)
 
-        def open_layer(local_path, project, file_item) -> None:
-            open_downloaded(
-                local_path,
-                file_data.display_name,
-                parents,
-                publication_version["version"],
-                ref,
-            )
+        def open_layers(local_path, project, file_item) -> None:
+            for request in group:
+                self.open_downloaded_publication_layer(local_path, request)
 
         self.download_and_open(
-            OpenFileRequest(project=project, file_item=file_item),
-            open_layer,
+            OpenFileRequest(project=project, file_item=first.file_data.file),
+            open_layers,
             context=context,
+            lock_key=sync_key(project["id"], str(context.local_file_path)),
         )
+
+    def open_downloaded_publication_layer(
+        self, local_path: str, request: OpenPublicationLayerRequest
+    ) -> None:
+        """Open one downloaded publication layer, reporting a failure to the user."""
+        open_layer: Callable[..., QgsMapLayer | None]
+        if request.open_kind is PublicationOpenKind.RASTER:
+            open_layer = open_rana_publication_raster
+        else:
+            open_layer = open_rana_publication_vector_layer
+        file_data = request.file_data
+        parents, ref = publication_layer_path_and_ref(
+            request.project, request.publication, file_data
+        )
+        layer = open_layer(
+            local_path,
+            file_data.display_name,
+            parents,
+            request.publication_version["version"],
+            ref,
+        )
+        if layer is None:
+            self.communication.bar_error(f"Could not open {file_data.display_name}.")
 
     def open_scenario_results(self, request: OpenScenarioRequest) -> None:
         """Open one scenario with interactive result selection."""

@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,7 +13,6 @@ from rana_qgis_plugin.data_items.publication_items import (
     build_layer_items,
     collect_publication_layers,
     open_publication_items,
-    publication_file_identity,
     publication_open_kind,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
@@ -93,7 +91,7 @@ def test_layer_with_openable_file_offers_enabled_open_action(qgis_application):
 
     actions[0].trigger()
 
-    loader.open_publication_layer.assert_called_once()
+    loader.open_publication_layers.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -134,7 +132,7 @@ def test_double_click_with_openable_file_opens_and_returns_true(qgis_application
     item = make_layer_item(loader, {"id": "file-id", "data_type": "vector"})
 
     assert item.handleDoubleClick() is True
-    loader.open_publication_layer.assert_called_once()
+    loader.open_publication_layers.assert_called_once()
 
 
 def test_double_click_with_unsupported_file_is_noop(qgis_application):
@@ -144,7 +142,7 @@ def test_double_click_with_unsupported_file_is_noop(qgis_application):
     )
 
     assert item.handleDoubleClick() is False
-    loader.open_publication_layer.assert_not_called()
+    loader.open_publication_layers.assert_not_called()
 
 
 def test_double_click_without_file_returns_false(qgis_application):
@@ -152,7 +150,7 @@ def test_double_click_without_file_returns_false(qgis_application):
     item = make_layer_item(loader, None)
 
     assert item.handleDoubleClick() is False
-    loader.open_publication_layer.assert_not_called()
+    loader.open_publication_layers.assert_not_called()
 
 
 def layer_node(name, file_path="file-id"):
@@ -279,7 +277,7 @@ def test_folder_open_action_opens_openable_layers(qgis_application):
 
     actions[0].trigger()
 
-    loader.open_publication_layer.assert_called_once()
+    loader.open_publication_layers.assert_called_once()
     loader.communication.bar_info.assert_not_called()
 
 
@@ -400,10 +398,8 @@ def test_bulk_open_opens_only_openable_layers_and_reports_skipped(qgis_applicati
 
     open_publication_items(loader, [map_item])
 
-    names = [
-        c.args[3].display_name for c in loader.open_publication_layer.call_args_list
-    ]
-    assert names == ["A", "B"]
+    requests = loader.open_publication_layers.call_args.args[0]
+    assert [request.file_data.display_name for request in requests] == ["A", "B"]
     loader.communication.bar_info.assert_called_once_with(
         "Skipped 3 layer(s) that cannot be opened from the publication"
     )
@@ -427,7 +423,7 @@ def test_bulk_open_without_skipped_layers_reports_nothing(qgis_application):
 
     open_publication_items(loader, [map_item])
 
-    loader.open_publication_layer.assert_called_once()
+    loader.open_publication_layers.assert_called_once()
     loader.communication.bar_info.assert_not_called()
 
 
@@ -450,62 +446,18 @@ def make_bulk_open_map(loader, layer_file_ids):
     return map_item
 
 
-def test_bulk_open_ten_files_with_many_layers_opens_without_prompt(qgis_application):
+def test_bulk_open_sends_all_layers_to_the_loader_at_once(qgis_application):
     loader = MagicMock()
-    file_ids = [f"file-{i}" for i in range(10)] * 2
+    file_ids = [f"file-{i}" for i in range(3)] * 2
     map_item = make_bulk_open_map(loader, file_ids)
 
     open_publication_items(loader, [map_item])
 
-    assert loader.open_publication_layer.call_count == 20
-    loader.communication.ask.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("confirm", "expected_opened"),
-    [(False, 0), (True, 11)],
-    ids=["cancel-opens-nothing", "confirm-opens-all"],
-)
-def test_bulk_open_over_limit_prompts_and_respects_answer(
-    qgis_application, confirm, expected_opened
-):
-    loader = MagicMock()
-    loader.communication.ask.return_value = confirm
-    map_item = make_bulk_open_map(loader, [f"file-{i}" for i in range(11)])
-
-    open_publication_items(loader, [map_item])
-
-    loader.communication.ask.assert_called_once()
-    assert loader.open_publication_layer.call_count == expected_opened
-
-
-def test_publication_file_identity_is_project_and_file_id():
-    project = {"id": "project-1"}
-    other_project = {"id": "project-2"}
-    leaf = SimpleNamespace(
-        publication=SimpleNamespace(project=project), file={"id": "file-1"}
-    )
-    same_leaf = SimpleNamespace(
-        publication=SimpleNamespace(project=project), file={"id": "file-1"}
-    )
-    other_project_leaf = SimpleNamespace(
-        publication=SimpleNamespace(project=other_project), file={"id": "file-1"}
-    )
-
-    assert publication_file_identity(leaf) == ("project-1", "file-1")
-    assert publication_file_identity(leaf) == publication_file_identity(same_leaf)
-    assert publication_file_identity(leaf) != publication_file_identity(
-        other_project_leaf
-    )
-
-
-def test_publication_file_identity_returns_none_for_missing_file():
-    publication = SimpleNamespace(project={"id": "project-1"})
-    no_file = SimpleNamespace(publication=publication, file=None)
-    no_file_id = SimpleNamespace(publication=publication, file={"name": "roads"})
-
-    assert publication_file_identity(no_file) is None
-    assert publication_file_identity(no_file_id) is None
+    loader.open_publication_layers.assert_called_once()
+    requests = loader.open_publication_layers.call_args.args[0]
+    assert [request.file_data.display_name for request in requests] == [
+        f"L{i}" for i in range(6)
+    ]
 
 
 def make_publication_item(error_signals=None, publication=None, latest_version=None):
@@ -967,21 +919,23 @@ def test_publications_refresh_action_calls_refresh(qgis_application):
     refresh.assert_called_once()
 
 
-def test_double_click_vector_calls_open_publication_layer(qgis_application):
+def test_double_click_vector_sends_open_request_to_loader(qgis_application):
     loader = MagicMock()
     file = {"id": "file-id", "data_type": "vector"}
     item = make_layer_item(loader, file, style_id="style-1")
 
     item.handleDoubleClick()
 
-    loader.open_publication_layer.assert_called_once()
-    project, publication, version, file_data, open_kind = (
-        loader.open_publication_layer.call_args.args
-    )
-    assert project == PROJECT
-    assert publication == PUBLICATION
-    assert version == {"publication_id": "publication-id", "version": 3}
-    assert open_kind is PublicationOpenKind.VECTOR_LAYER
+    loader.open_publication_layers.assert_called_once()
+    (request,) = loader.open_publication_layers.call_args.args[0]
+    file_data = request.file_data
+    assert request.project == PROJECT
+    assert request.publication == PUBLICATION
+    assert request.publication_version == {
+        "publication_id": "publication-id",
+        "version": 3,
+    }
+    assert request.open_kind is PublicationOpenKind.VECTOR_LAYER
     assert file_data.file == file
     assert file_data.data_type is DataType.vector
     assert file_data.file_tree == [MAP_SEGMENT]
@@ -990,32 +944,31 @@ def test_double_click_vector_calls_open_publication_layer(qgis_application):
     assert file_data.layer_in_file == "roads"
 
 
-def test_double_click_raster_calls_open_publication_layer(qgis_application):
+def test_double_click_raster_sends_open_request_to_loader(qgis_application):
     loader = MagicMock()
     item = make_layer_item(loader, {"id": "file-id", "data_type": "raster"}, None)
 
     item.handleDoubleClick()
 
-    loader.open_publication_layer.assert_called_once()
-    assert loader.open_publication_layer.call_args.args[3].data_type is DataType.raster
-    assert loader.open_publication_layer.call_args.args[4] is PublicationOpenKind.RASTER
+    loader.open_publication_layers.assert_called_once()
+    (request,) = loader.open_publication_layers.call_args.args[0]
+    assert request.file_data.data_type is DataType.raster
+    assert request.open_kind is PublicationOpenKind.RASTER
 
 
-def test_double_click_scenario_opens_as_scenario_wms(qgis_application):
+def test_double_click_scenario_sends_scenario_wms_request(qgis_application):
     loader = MagicMock()
     file = {"id": "file-id", "data_type": "scenario"}
     item = make_layer_item(loader, file, layer_in_file="result")
 
     assert item.handleDoubleClick() is True
 
-    loader.open_publication_layer.assert_called_once()
-    project, publication, version, file_data, open_kind = (
-        loader.open_publication_layer.call_args.args
-    )
-    assert open_kind is PublicationOpenKind.SCENARIO_WMS
-    assert project == PROJECT
-    assert publication == PUBLICATION
-    assert version == {"publication_id": "publication-id", "version": 3}
+    loader.open_publication_layers.assert_called_once()
+    (request,) = loader.open_publication_layers.call_args.args[0]
+    file_data = request.file_data
+    assert request.open_kind is PublicationOpenKind.SCENARIO_WMS
+    assert request.project == PROJECT
+    assert request.publication == PUBLICATION
     assert file_data.file == file
     assert file_data.data_type is DataType.scenario
     assert file_data.layer_in_file == "result"
@@ -1038,8 +991,11 @@ def test_double_click_nested_layer_passes_folder_segments_in_file_tree(
 
     folder.children()[0].handleDoubleClick()
 
-    file_data = loader.open_publication_layer.call_args.args[3]
-    assert file_data.file_tree == [MAP_SEGMENT, PathSegment("1:Inner", "Inner")]
+    (request,) = loader.open_publication_layers.call_args.args[0]
+    assert request.file_data.file_tree == [
+        MAP_SEGMENT,
+        PathSegment("1:Inner", "Inner"),
+    ]
 
 
 def test_build_layer_items_keys_same_named_sibling_folders_by_index(
@@ -1070,5 +1026,5 @@ def test_double_click_without_built_publication_warns(qgis_application):
 
     assert item.handleDoubleClick() is True
 
-    loader.open_publication_layer.assert_not_called()
+    loader.open_publication_layers.assert_not_called()
     loader.communication.bar_warn.assert_called_once()

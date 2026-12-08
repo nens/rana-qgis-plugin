@@ -24,6 +24,7 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.data_models import (
     DataType,
+    OpenPublicationLayerRequest,
     PathSegment,
     PublicationOpenKind,
     RanaPublicationFileData,
@@ -34,8 +35,6 @@ from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDial
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
-
-BULK_OPEN_CONFIRM_THRESHOLD = 10
 
 
 def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:
@@ -100,48 +99,21 @@ def collect_publication_layers(
     return [leaf for leaf in collect_publication_leaves(items) if leaf.file is not None]
 
 
-def publication_file_identity(
-    leaf: RanaPublicationLayerDataItem,
-) -> tuple[str, str] | None:
-    """Identify the file a layer comes from as ``(project_id, file_id)``.
-
-    The same file id can exist in different projects, so the project is part
-    of the identity, matching how ``Loader.open_items`` identifies files.
-    Returns None when the layer has no file or the file has no id; such leaves
-    are not counted towards the file confirmation threshold.
-    """
-    file = leaf.file
-    if file is None:
-        return None
-    file_id = file.get("id")
-    if file_id is None:
-        return None
-    return (leaf.publication.project["id"], file_id)
-
-
 def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
     """Open every openable layer under the given publication items.
 
-    Each openable layer goes through its own open path. Layers that cannot be
-    opened (unsupported type or missing file) are skipped and counted in a
-    message to the user.
+    The loader receives all layers at once, so it can download each file once.
+    Layers that cannot be opened (unsupported type or missing file) are skipped
+    and counted in a message to the user.
     """
     leaves = collect_publication_leaves(items)
     openable = [leaf for leaf in leaves if leaf.is_openable()]
-    file_identities: set[tuple[str, str]] = set()
-    for leaf in openable:
-        identity = publication_file_identity(leaf)
-        if identity is not None:
-            file_identities.add(identity)
-    file_count = len(file_identities)
-    if file_count > BULK_OPEN_CONFIRM_THRESHOLD and not loader.communication.ask(
-        None,
-        "Open files",
-        f"Open {file_count} files from the publication?",
-    ):
-        return
-    for leaf in openable:
-        leaf.handleDoubleClick()
+    requests = [
+        request
+        for request in (leaf.open_request() for leaf in openable)
+        if request is not None
+    ]
+    loader.open_publication_layers(requests)
     skipped = len(leaves) - len(openable)
     if skipped:
         loader.communication.bar_info(
@@ -187,39 +159,39 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         """Open this layer in QGIS through the loader."""
         if not self.is_openable():
             return False
-        self.open_layer()
+        request = self.open_request()
+        if request is not None:
+            self.loader.open_publication_layers([request])
         return True
 
-    def open_layer(self) -> None:
-        """Open this layer via the loader path matching its open kind."""
+    def open_request(self) -> OpenPublicationLayerRequest | None:
+        """Describe opening this layer, or None when that is not possible now."""
         file = self.file
         data_type = DataType.from_value(file["data_type"]) if file else None
         if file is None or data_type is None:
-            return
+            return None
         publication = self.publication
         if publication.built_version is None:
             self.loader.communication.bar_warn(
                 f"Could not open {self.layer['name']}: publication not loaded."
             )
-            return
-        file_data = RanaPublicationFileData(
-            file=file,
-            data_type=data_type,
-            file_tree=self.file_tree,
-            display_name=self.layer["name"],
-            style_id=self.layer.get("style_id"),
-            layer_in_file=self.layer.get("layer_in_file"),
-        )
-        version = {
-            "publication_id": publication.publication["id"],
-            "version": publication.built_version,
-        }
-        self.loader.open_publication_layer(
-            publication.project,
-            publication.publication,
-            version,
-            file_data,
-            publication_open_kind(self.layer, file),
+            return None
+        return OpenPublicationLayerRequest(
+            project=publication.project,
+            publication=publication.publication,
+            publication_version={
+                "publication_id": publication.publication["id"],
+                "version": publication.built_version,
+            },
+            file_data=RanaPublicationFileData(
+                file=file,
+                data_type=data_type,
+                file_tree=self.file_tree,
+                display_name=self.layer["name"],
+                style_id=self.layer.get("style_id"),
+                layer_in_file=self.layer.get("layer_in_file"),
+            ),
+            open_kind=publication_open_kind(self.layer, file),
         )
 
     def actions(self, parent) -> list:

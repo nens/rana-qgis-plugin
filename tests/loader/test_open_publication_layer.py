@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
 from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.utils.data_models import (
     DataType,
+    OpenPublicationLayerRequest,
     PathSegment,
     PublicationOpenKind,
     RanaPublicationFileData,
@@ -32,6 +34,14 @@ FILE_ITEM = {
 }
 
 
+def open_request(
+    file_data: RanaPublicationFileData, open_kind: PublicationOpenKind | None
+) -> OpenPublicationLayerRequest:
+    return OpenPublicationLayerRequest(
+        PROJECT, PUBLICATION, PUBLICATION_VERSION, file_data, open_kind
+    )
+
+
 def make_file_data(style_id: str | None = None) -> RanaPublicationFileData:
     return RanaPublicationFileData(
         file=FILE_ITEM,
@@ -43,14 +53,14 @@ def make_file_data(style_id: str | None = None) -> RanaPublicationFileData:
     )
 
 
-def test_open_publication_layer(tmp_path: Path, qgis_application):
+def test_open_publication_layers_opens_vector(tmp_path: Path, qgis_application):
     project = QgsProject.instance()
     project.clear()
     loader = Loader(None)
     file_data = make_file_data()
     captured = {}
 
-    def fake_download_and_open(self, request, callback, context):
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
         captured["context"] = context
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,12 +74,8 @@ def test_open_publication_layer(tmp_path: Path, qgis_application):
         ),
         patch.object(Loader, "download_and_open", fake_download_and_open),
     ):
-        loader.open_publication_layer(
-            PROJECT,
-            PUBLICATION,
-            PUBLICATION_VERSION,
-            file_data,
-            PublicationOpenKind.VECTOR_LAYER,
+        loader.open_publication_layers(
+            [open_request(file_data, PublicationOpenKind.VECTOR_LAYER)]
         )
 
     assert isinstance(captured["context"], PublicationFileDownloadContext)
@@ -99,7 +105,7 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
     map_segment = PathSegment("map:1", "Map")
     contexts = []
 
-    def fake_download_and_open(self, request, callback, context):
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
         contexts.append(context)
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,12 +122,8 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
         for index in (0, 1):
             file_data = make_file_data()
             file_data.file_tree = [map_segment, PathSegment(f"{index}:Foo", "Foo")]
-            loader.open_publication_layer(
-                PROJECT,
-                PUBLICATION,
-                PUBLICATION_VERSION,
-                file_data,
-                PublicationOpenKind.VECTOR_LAYER,
+            loader.open_publication_layers(
+                [open_request(file_data, PublicationOpenKind.VECTOR_LAYER)]
             )
 
     map_group = project.layerTreeRoot().findGroup("Map")
@@ -153,7 +155,7 @@ def test_open_publication_raster_is_read_only_with_metadata(
     )
     captured = {}
 
-    def fake_download_and_open(self, request, callback, context):
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
         captured["context"] = context
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,12 +169,8 @@ def test_open_publication_raster_is_read_only_with_metadata(
         ),
         patch.object(Loader, "download_and_open", fake_download_and_open),
     ):
-        loader.open_publication_layer(
-            PROJECT,
-            PUBLICATION,
-            PUBLICATION_VERSION,
-            file_data,
-            PublicationOpenKind.RASTER,
+        loader.open_publication_layers(
+            [open_request(file_data, PublicationOpenKind.RASTER)]
         )
 
     assert isinstance(captured["context"], PublicationFileDownloadContext)
@@ -206,7 +204,7 @@ def test_open_publication_raster_applies_style_before_metadata(
         layer_in_file=None,
     )
 
-    def fake_download_and_open(self, request, callback, context):
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_test_raster(local_path)
@@ -222,12 +220,8 @@ def test_open_publication_raster_applies_style_before_metadata(
         ),
         patch.object(Loader, "download_and_open", fake_download_and_open),
     ):
-        loader.open_publication_layer(
-            PROJECT,
-            PUBLICATION,
-            PUBLICATION_VERSION,
-            file_data,
-            PublicationOpenKind.RASTER,
+        loader.open_publication_layers(
+            [open_request(file_data, PublicationOpenKind.RASTER)]
         )
 
     layer = next(iter(project.mapLayers().values()))
@@ -265,7 +259,7 @@ def make_scenario_file_data(
     )
 
 
-def test_open_publication_layer_streams_scenario_from_wms(
+def test_open_publication_layers_streams_scenario_from_wms(
     tmp_path: Path, qgis_application
 ):
     project = QgsProject.instance()
@@ -292,12 +286,8 @@ def test_open_publication_layer_streams_scenario_from_wms(
         ),
         patch.object(loader, "download_and_open") as download,
     ):
-        loader.open_publication_layer(
-            PROJECT,
-            PUBLICATION,
-            PUBLICATION_VERSION,
-            make_scenario_file_data(),
-            PublicationOpenKind.SCENARIO_WMS,
+        loader.open_publication_layers(
+            [open_request(make_scenario_file_data(), PublicationOpenKind.SCENARIO_WMS)]
         )
 
     download.assert_not_called()
@@ -347,7 +337,7 @@ def test_open_publication_scenario_wms_does_not_open_unknown_layer(
 
 
 @pytest.mark.parametrize("open_kind", [None, "kind_without_implementation"])
-def test_open_publication_layer_with_unhandled_open_kind_warns(
+def test_open_publication_layers_with_unhandled_open_kind_warns(
     open_kind, qgis_application
 ):
     project = QgsProject.instance()
@@ -355,9 +345,7 @@ def test_open_publication_layer_with_unhandled_open_kind_warns(
     loader, communication = make_loader()
 
     with patch.object(loader, "download_and_open") as download:
-        loader.open_publication_layer(
-            PROJECT, PUBLICATION, PUBLICATION_VERSION, make_file_data(), open_kind
-        )
+        loader.open_publication_layers([open_request(make_file_data(), open_kind)])
 
     download.assert_not_called()
     communication.bar_warn.assert_called_once_with(
@@ -391,3 +379,141 @@ def test_publication_cache_path_has_readable_unique_publication_folder(tmp_path:
         "Pub_pub-1",
         "map_1",
     )
+
+
+def create_gpkg(path: Path, *layer_names: str) -> None:
+    from osgeo import ogr, osr
+
+    dataset = ogr.GetDriverByName("GPKG").CreateDataSource(str(path))
+    spatial_ref = osr.SpatialReference()
+    spatial_ref.ImportFromEPSG(4326)
+    for name in layer_names:
+        dataset.CreateLayer(name, spatial_ref, ogr.wkbPoint)
+    dataset = None
+
+
+def make_layer_request(
+    layer_in_file: str,
+    folder: str = "Folder",
+    file_id: str = "roads/roads.gpkg",
+) -> OpenPublicationLayerRequest:
+    file_data = RanaPublicationFileData(
+        file={**FILE_ITEM, "id": file_id},
+        data_type=DataType.vector,
+        file_tree=[PathSegment("map:1", "Map"), PathSegment(f"0:{folder}", folder)],
+        display_name=layer_in_file,
+        layer_in_file=layer_in_file,
+    )
+    return open_request(file_data, PublicationOpenKind.VECTOR_LAYER)
+
+
+@contextmanager
+def fake_downloads(tmp_path: Path, *layer_names: str):
+    """Replace the download by writing a geopackage; yields the downloads made."""
+    downloads = []
+
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
+        downloads.append((context, lock_key))
+        local_path = context.local_file_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        create_gpkg(local_path, *layer_names)
+        callback(str(local_path), request.project, request.file_item)
+
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path / "cache"),
+        ),
+        patch.object(Loader, "download_and_open", fake_download_and_open),
+    ):
+        yield downloads
+
+
+def test_open_publication_layers_downloads_a_shared_file_once(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, communication = make_loader()
+    requests = [make_layer_request(name) for name in ("roads", "rivers", "lakes")]
+
+    with fake_downloads(tmp_path, "roads", "rivers", "lakes") as downloads:
+        loader.open_publication_layers(requests)
+
+    assert len(downloads) == 1
+    assert [layer.layer_in_file for layer in downloads[0][0].layers] == [
+        "roads",
+        "rivers",
+        "lakes",
+    ]
+    project.clear()
+
+
+def test_open_publication_layers_downloads_same_file_in_two_folders_twice(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, _ = make_loader()
+    requests = [make_layer_request("roads", "A"), make_layer_request("roads", "B")]
+
+    with fake_downloads(tmp_path, "roads") as downloads:
+        loader.open_publication_layers(requests)
+
+    assert len(downloads) == 2
+    assert downloads[0][0].local_file_path != downloads[1][0].local_file_path
+    assert downloads[0][1] != downloads[1][1]
+    assert len(project.mapLayers()) == 2
+    project.clear()
+
+
+def test_open_publication_layers_reports_layer_that_cannot_open_and_opens_rest(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, communication = make_loader()
+    requests = [make_layer_request("missing"), make_layer_request("roads")]
+
+    with fake_downloads(tmp_path, "roads"):
+        loader.open_publication_layers(requests)
+
+    assert [layer.name() for layer in project.mapLayers().values()] == ["roads"]
+    communication.bar_error.assert_called_once_with("Could not open missing.")
+    project.clear()
+
+
+def test_open_publication_layers_ten_files_with_many_layers_opens_without_prompt(
+    qgis_application,
+):
+    loader, communication = make_loader()
+    requests = [
+        make_layer_request(name, file_id=f"file-{i}")
+        for i in range(10)
+        for name in ("a", "b")
+    ]
+
+    with patch.object(loader, "download_and_open") as download:
+        loader.open_publication_layers(requests)
+
+    assert download.call_count == 10
+    communication.ask.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("confirm", "expected_downloads"),
+    [(False, 0), (True, 11)],
+    ids=["cancel-opens-nothing", "confirm-opens-all"],
+)
+def test_open_publication_layers_over_limit_prompts_and_respects_answer(
+    qgis_application, confirm, expected_downloads
+):
+    loader, communication = make_loader()
+    communication.ask.return_value = confirm
+    requests = [make_layer_request("a", file_id=f"file-{i}") for i in range(11)]
+
+    with patch.object(loader, "download_and_open") as download:
+        loader.open_publication_layers(requests)
+
+    communication.ask.assert_called_once()
+    assert download.call_count == expected_downloads
