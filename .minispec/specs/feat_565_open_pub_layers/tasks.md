@@ -36,7 +36,7 @@ it carries the open pipeline.
 - **Estimate:** ~40 lines
 - **Model:** Haiku 5.5 · medium — small change in existing `actions()` pattern
 - **Files:** `data_items/publication_items.py`, tests
-- **Description:** Layer item with file: Open listed; disabled with tooltip "Opening <data type> from a publication is not supported" when kind is `None`; double-click is a no-op then. Layer without file unchanged.
+- **Description:** Layer item with file: Open listed; disabled with tooltip "Opening <data type> from a publication is not supported" when kind is `None`; double-click shows the same message as a warning and opens nothing. Layer without file unchanged.
 - **Depends on:** Task 1
 - **Acceptance:** action enabled state and tooltip match kind.
 - **Evidence:** unit tests on `actions()` / `handleDoubleClick()` pass.

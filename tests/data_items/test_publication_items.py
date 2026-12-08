@@ -135,22 +135,28 @@ def test_double_click_with_openable_file_opens_and_returns_true(qgis_application
     loader.open_publication_layers.assert_called_once()
 
 
-def test_double_click_with_unsupported_file_is_noop(qgis_application):
+def test_double_click_with_unsupported_file_warns_and_opens_nothing(qgis_application):
     loader = MagicMock()
     item = make_layer_item(
         loader, {"id": "file-id", "data_type": "threedi_schematisation"}
     )
 
-    assert item.handleDoubleClick() is False
+    assert item.handleDoubleClick() is True
     loader.open_publication_layers.assert_not_called()
+    loader.communication.bar_warn.assert_called_once_with(
+        "Opening threedi_schematisation from a publication is not supported"
+    )
 
 
-def test_double_click_without_file_returns_false(qgis_application):
+def test_double_click_without_file_warns_and_opens_nothing(qgis_application):
     loader = MagicMock()
     item = make_layer_item(loader, None)
 
-    assert item.handleDoubleClick() is False
+    assert item.handleDoubleClick() is True
     loader.open_publication_layers.assert_not_called()
+    loader.communication.bar_warn.assert_called_once_with(
+        "Could not open Layer: file not found."
+    )
 
 
 def layer_node(name, file_path="file-id"):

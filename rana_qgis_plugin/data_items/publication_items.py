@@ -155,10 +155,21 @@ class RanaPublicationLayerDataItem(QgsDataItem):
             publication_open_kind(self.layer, self.file) is not None
         )
 
+    def not_openable_message(self) -> str:
+        """Explain to the user why this layer cannot be opened."""
+        if self.file is None:
+            return f"Could not open {self.layer['name']}: file not found."
+        return f"Opening {self.file['data_type']} from a publication is not supported"
+
     def handleDoubleClick(self) -> bool:
-        """Open this layer in QGIS through the loader."""
+        """Open this layer in QGIS through the loader.
+
+        A layer that cannot be opened is reported to the user. True is returned
+        either way: the click has been handled, QGIS should not try its own.
+        """
         if not self.is_openable():
-            return False
+            self.loader.communication.bar_warn(self.not_openable_message())
+            return True
         request = self.open_request()
         if request is not None:
             self.loader.open_publication_layers([request])
@@ -207,9 +218,7 @@ class RanaPublicationLayerDataItem(QgsDataItem):
             action.triggered.connect(lambda: self.handleDoubleClick())
         else:
             action.setEnabled(False)
-            action.setToolTip(
-                f"Opening {self.file['data_type']} from a publication is not supported"
-            )
+            action.setToolTip(self.not_openable_message())
         return [action]
 
 
