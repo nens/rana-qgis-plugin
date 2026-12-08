@@ -315,6 +315,39 @@ class TestFindOrCreateGroups:
         assert first.parent() is second.parent()
         assert [child.name() for child in first.parent().children()] == ["foo", "foo"]
 
+    def test_reuses_groups_created_by_name_and_tags_them(self):
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = root.addGroup("Project A")
+        files_group = project_group.addGroup("files")
+        folder_group = files_group.addGroup("folder")
+
+        group = lm.find_or_create_rana_file_group(
+            ["Project A", "files", "folder"], "proj-1"
+        )
+
+        assert group is folder_group
+        assert len(root.children()) == 1
+        assert len(project_group.children()) == 1
+        assert len(files_group.children()) == 1
+        assert files_group.customProperty("rana/project_id") == "proj-1"
+        assert files_group.customProperty("rana/path_segment") == "files"
+        assert folder_group.customProperty("rana/project_id") == "proj-1"
+        assert folder_group.customProperty("rana/path_segment") == "folder"
+
+    def test_does_not_adopt_untagged_group_owned_by_another_project(self):
+        root = QgsProject.instance().layerTreeRoot()
+        other = root.addGroup("Project A")
+        other.setCustomProperty("rana/project_id", "proj-other")
+
+        group = lm.find_or_create_groups(
+            segments("Project A"), {"rana/project_id": "proj-1"}
+        )
+
+        assert group is not other
+        assert len(root.children()) == 2
+        assert other.customProperty("rana/project_id") == "proj-other"
+        assert other.customProperty("rana/path_segment") is None
+
 
 class TestCanonicalProjectChildOrder:
     def _project_children(self):

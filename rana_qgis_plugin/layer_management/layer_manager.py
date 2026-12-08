@@ -458,33 +458,6 @@ def is_rana_file_linked(layer: QgsMapLayer) -> bool:
     return RanaFileLayerRef.from_layer(layer) is not None
 
 
-def find_or_create_rana_group(
-    parent: QgsLayerTreeGroup, segment: str, project_id: str
-) -> QgsLayerTreeGroup:
-    """Find an existing child group matching Rana metadata, or create one."""
-    untagged_match = None
-    for child in parent.children():
-        if not isinstance(child, QgsLayerTreeGroup):
-            continue
-        child_segment = child.customProperty(_GROUP_PATH_SEGMENT_KEY)
-        child_project = child.customProperty(_GROUP_PROJECT_ID_KEY)
-        if child_segment == segment and child_project == project_id:
-            return child
-        # Adopt groups created without Rana metadata (e.g. by the
-        # schematisation editor) if they match by name.
-        if child_segment is None and child_project is None and child.name() == segment:
-            untagged_match = child
-    if untagged_match is not None:
-        untagged_match.setCustomProperty(_GROUP_PROJECT_ID_KEY, project_id)
-        untagged_match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment)
-        return untagged_match
-    group = parent.addGroup(segment)
-    assert group is not None
-    group.setCustomProperty(_GROUP_PROJECT_ID_KEY, project_id)
-    group.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment)
-    return group
-
-
 _CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
 
 
@@ -552,7 +525,15 @@ def find_or_create_groups(
         for child in current.children():
             if not isinstance(child, QgsLayerTreeGroup):
                 continue
-            if child.customProperty(_GROUP_PATH_SEGMENT_KEY) != segment.key:
+            child_segment = child.customProperty(_GROUP_PATH_SEGMENT_KEY)
+            if child_segment is None:
+                if child.name() == segment.name and all(
+                    child.customProperty(key) in (None, value)
+                    for key, value in identity_metadata.items()
+                ):
+                    untagged_match = child
+                continue
+            if child_segment != segment.key:
                 continue
             if all(
                 child.customProperty(key) == value
@@ -560,8 +541,6 @@ def find_or_create_groups(
             ):
                 match = child
                 break
-            if not identity_metadata and child.name() == segment.name:
-                untagged_match = child
         if match is None:
             match = untagged_match or add_group_in_canonical_order(
                 current, segment.name
