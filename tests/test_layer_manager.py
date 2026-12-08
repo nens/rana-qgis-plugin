@@ -393,9 +393,31 @@ class TestFindOrCreatePublicationGroups:
         assert group.name() == "folder"
         publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
         assert publication is not None
+        assert publication.customProperty("rana/publication_version") == 3
+        assert publication.customProperty("rana/publication_id") == "pub-1"
+        assert publication.customProperty("rana/project_id") == "proj-1"
         assert group.customProperty("rana/project_id") == "proj-1"
         assert group.customProperty("rana/publication_id") == "pub-1"
-        assert group.customProperty("rana/publication_version") == 3
+
+    def test_version_only_on_publication_group(self):
+        group = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        map_group = publication.children()[0]
+        assert map_group.customProperty("rana/publication_version") is None
+        assert map_group.customProperty("rana/publication_id") == "pub-1"
+        assert map_group.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/publication_version") is None
+        assert group.customProperty("rana/publication_id") == "pub-1"
+        assert group.customProperty("rana/project_id") == "proj-1"
+
+    def test_path_ending_at_publication_returns_publication_with_version(self):
+        group = lm.find_or_create_publication_groups(
+            publication_path("Publication"), "proj-1", "pub-1", 5
+        )
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        assert group is publication
+        assert group.customProperty("rana/publication_version") == 5
+        assert group.customProperty("rana/publication_id") == "pub-1"
 
     def test_publications_share_project_and_publications_root(self):
         first = lm.find_or_create_publication_groups(
@@ -428,7 +450,9 @@ class TestFindOrCreatePublicationGroups:
         )
         assert first is second
         assert second.customProperty("rana/publication_id") == "pub-1"
-        assert second.customProperty("rana/publication_version") == 4
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        assert publication.customProperty("rana/publication_version") == 4
+        assert second.customProperty("rana/publication_version") is None
 
     def test_publications_with_same_name_stay_separate(self):
         first = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)

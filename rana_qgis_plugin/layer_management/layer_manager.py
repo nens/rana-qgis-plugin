@@ -586,22 +586,29 @@ def find_or_create_publication_groups(
             publication's own groups.
         project_id: Rana project owning the publication.
         publication_id: Publication identifying the groups below the shared root.
-        publication_version: Version stamp written when the path is opened.
+        publication_version: Version stamp written on the publication group
+            each time the path is opened.
 
     Returns:
         The final group in the publication path.
     """
+    identity = {
+        _GROUP_PROJECT_ID_KEY: project_id,
+        _GROUP_PUBLICATION_ID_KEY: publication_id,
+    }
     shared_root = find_or_create_groups(
         parents[:_PUBLICATION_SHARED_DEPTH], {_GROUP_PROJECT_ID_KEY: project_id}
     )
-    return find_or_create_groups(
-        parents[_PUBLICATION_SHARED_DEPTH:],
-        {
-            _GROUP_PROJECT_ID_KEY: project_id,
-            _GROUP_PUBLICATION_ID_KEY: publication_id,
-        },
+    publication_group = find_or_create_groups(
+        parents[_PUBLICATION_SHARED_DEPTH : _PUBLICATION_SHARED_DEPTH + 1],
+        identity,
         {_GROUP_PUBLICATION_VERSION_KEY: publication_version},
         parent=shared_root,
+    )
+    return find_or_create_groups(
+        parents[_PUBLICATION_SHARED_DEPTH + 1 :],
+        identity,
+        parent=publication_group,
     )
 
 
