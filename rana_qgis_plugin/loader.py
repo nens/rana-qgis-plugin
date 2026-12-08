@@ -2457,7 +2457,7 @@ class Loader(QObject):
         context = PublicationFileDownloadContext(
             project.get("slug", ""),
             publication_version,
-            file_data,
+            [file_data],
             publication["name"],
         )
         parents, ref = publication_layer_path_and_ref(project, publication, file_data)

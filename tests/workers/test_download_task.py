@@ -1,9 +1,18 @@
 import io
 import zipfile
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
-from rana_qgis_plugin.workers.download import DownloadTask, RanaFileDownloader
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    PathSegment,
+    RanaPublicationFileData,
+)
+from rana_qgis_plugin.workers.download import (
+    DownloadTask,
+    PublicationFileDownloadContext,
+    RanaFileDownloader,
+)
 
 
 def test_download_task_downloads_jobs_sequentially():
@@ -69,7 +78,7 @@ def _downloader_for(tmp_path: Path, data_type: str, file_name: str, zip_bytes: b
     context = MagicMock()
     context.local_dir = tmp_path
     context.local_file_path = tmp_path / file_name
-    context.get_style_zip.return_value = zip_bytes
+    context.get_style_zips.return_value = [zip_bytes]
     return RanaFileDownloader(
         {"id": "project"},
         {"id": file_name, "data_type": data_type, "descriptor_id": "descriptor"},
@@ -132,3 +141,89 @@ def test_postprocess_leaves_unrelated_sibling_styles_alone(tmp_path: Path):
 
     assert "rana/" not in (tmp_path / "points.qml").read_text()
     assert sibling.read_text() == QML_WITH_RANA_PROPERTIES
+
+
+PUBLICATION_FILE = {
+    "id": "roads/roads.gpkg",
+    "data_type": "vector",
+    "descriptor_id": "descriptor",
+}
+
+
+def postprocess_publication_layers(
+    tmp_path: Path, styles: dict[str | None, bytes], *style_ids: str | None
+) -> tuple[dict[str, str], MagicMock]:
+    """Run postprocess for layers a, b, ... with the given style ids.
+
+    ``styles`` maps a style id to its zip; the key None is the file's own
+    style. Returns the QML contents next to the file and the publication
+    style fetch mock.
+    """
+    layers = [
+        RanaPublicationFileData(
+            file=PUBLICATION_FILE,
+            data_type=DataType.vector,
+            file_tree=[PathSegment("map:1", "Map")],
+            display_name=name,
+            style_id=style_id,
+            layer_in_file=name,
+        )
+        for name, style_id in zip("abcdef", style_ids)
+    ]
+    context = PublicationFileDownloadContext(
+        "slug", {"publication_id": "pub", "version": 1}, layers, "Pub"
+    )
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path),
+        ),
+        patch(
+            "rana_qgis_plugin.workers.download.get_publication_style",
+            side_effect=lambda pub, style_id, version, name: styles[style_id],
+        ) as publication_style,
+        patch(
+            "rana_qgis_plugin.workers.download.get_file_descriptor_style",
+            return_value=styles.get(None),
+        ),
+    ):
+        local_dir = context.local_dir
+        local_dir.mkdir(parents=True)
+        RanaFileDownloader({"id": "project"}, PUBLICATION_FILE, context).postprocess()
+    written = {path.name: path.read_text() for path in local_dir.glob("*.qml")}
+    return written, publication_style
+
+
+def test_postprocess_extracts_style_of_every_publication_layer(tmp_path: Path):
+    styles = {
+        "style-a": _style_zip(**{"a.qml": "<qgis>style-a</qgis>"}),
+        "style-b": _style_zip(**{"b.qml": "<qgis>style-b</qgis>"}),
+    }
+
+    written, _ = postprocess_publication_layers(tmp_path, styles, "style-a", "style-b")
+
+    assert written == {"a.qml": "<qgis>style-a</qgis>", "b.qml": "<qgis>style-b</qgis>"}
+
+
+def test_postprocess_fetches_style_shared_by_layers_once(tmp_path: Path):
+    styles = {"shared": _style_zip(**{"a.qml": "<qgis>shared</qgis>"})}
+
+    _, publication_style = postprocess_publication_layers(
+        tmp_path, styles, "shared", "shared"
+    )
+
+    assert publication_style.call_count == 1
+
+
+def test_postprocess_keeps_own_style_when_other_layer_uses_file_style(tmp_path: Path):
+    """The file style holds a QML for every layer, including the styled one."""
+    styles = {
+        None: _style_zip(
+            **{"a.qml": "<qgis>file-a</qgis>", "b.qml": "<qgis>file-b</qgis>"}
+        ),
+        "style-a": _style_zip(**{"a.qml": "<qgis>own-a</qgis>"}),
+    }
+
+    written, _ = postprocess_publication_layers(tmp_path, styles, "style-a", None)
+
+    assert written == {"a.qml": "<qgis>own-a</qgis>", "b.qml": "<qgis>file-b</qgis>"}

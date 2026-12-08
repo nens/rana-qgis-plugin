@@ -372,7 +372,7 @@ def test_publication_cache_path_has_readable_unique_publication_folder(tmp_path:
         context = PublicationFileDownloadContext(
             "project-slug",
             {"publication_id": publication_id, "version": 3},
-            make_file_data(),
+            [make_file_data()],
             publication_name,
         )
         return context.local_file_path
