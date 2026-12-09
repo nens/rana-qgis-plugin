@@ -134,35 +134,38 @@ def select_layer_qml(
     if data_type not in (DataType.vector, DataType.raster):
         return None
 
-    def qml_members(zip_bytes: bytes | None) -> dict[str, bytes]:
+    def read_qml(zip_bytes: bytes | None, pick) -> tuple[str, bytes] | None:
+        """Read only the entry that ``pick`` chooses among the zip's .qml names."""
         if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
-            return {}
+            return None
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
-            return {
-                Path(info.filename).name: zip_file.read(info)
+            entries = {
+                Path(info.filename).name: info
                 for info in zip_file.infolist()
                 if not info.is_dir() and Path(info.filename).suffix == ".qml"
             }
+            name = pick(list(entries))
+            return (name, zip_file.read(entries[name])) if name in entries else None
 
+    layer_qml = f"{layer_in_file}.qml" if layer_in_file else None
     if publication_zip is not None:
-        qmls = qml_members(publication_zip)
-        if len(qmls) == 1:
-            return next(iter(qmls.items()))
-        candidate = f"{layer_in_file}.qml" if layer_in_file else None
-        if candidate in qmls:
-            return candidate, qmls[candidate]
-        return None
-
-    qmls = qml_members(file_zip)
+        return read_qml(
+            publication_zip,
+            lambda names: names[0] if len(names) == 1 else layer_qml,
+        )
     if data_type == DataType.vector:
-        candidate = f"{layer_in_file}.qml" if layer_in_file else None
-        if candidate in qmls:
-            return candidate, qmls[candidate]
-        return None
-    for candidate in ("physical_quantity.qml", f"{Path(file_name).stem}.qml"):
-        if candidate in qmls:
-            return candidate, qmls[candidate]
-    return None
+        return read_qml(file_zip, lambda names: layer_qml)
+    return read_qml(
+        file_zip,
+        lambda names: next(
+            (
+                name
+                for name in ("physical_quantity.qml", f"{Path(file_name).stem}.qml")
+                if name in names
+            ),
+            None,
+        ),
+    )
 
 
 class PublicationFileDownloadContext(AbstractDownloadContext):
