@@ -300,24 +300,33 @@ class RanaDownloader(BaseDownloader):
     """
 
     def __init__(
-        self, project: dict, file: dict, download_context: AbstractDownloadContext
+        self,
+        project: dict,
+        file: dict,
+        download_context: AbstractDownloadContext,
+        ref: Optional[str] = None,
     ):
         super().__init__(download_context)
         self.project = project
         self.file = file
+        self.ref = ref
         self._resolved_url: Optional[str] = None
 
     @property
     def url(self) -> Optional[str]:
         if self._resolved_url is not None:
             return self._resolved_url
-        return get_tenant_file_url(self.project["id"], {"path": self.file["id"]})
+        return get_tenant_file_url(self.project["id"], self.url_params())
+
+    def url_params(self) -> dict:
+        params = {"path": self.file["id"]}
+        if self.ref:
+            params["ref"] = self.ref
+        return params
 
     def resolve_url(self) -> None:
         """Fetch the download URL eagerly. Must be called on the main thread."""
-        self._resolved_url = get_tenant_file_url(
-            self.project["id"], {"path": self.file["id"]}
-        )
+        self._resolved_url = get_tenant_file_url(self.project["id"], self.url_params())
 
     @property
     def file_id(self) -> str:

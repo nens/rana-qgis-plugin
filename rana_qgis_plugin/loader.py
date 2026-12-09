@@ -2378,7 +2378,9 @@ class Loader(QObject):
         project = request.project
         file_item = request.file_item
         try:
-            downloader = RanaFileDownloader(project, file_item, context)
+            downloader = RanaFileDownloader(
+                project, file_item, context, ref=file_item.get("ref")
+            )
             downloader.resolve_url()
         except (NetworkUnavailableError, RanaFetchError) as error:
             self.communication.bar_error(

@@ -488,7 +488,9 @@ def test_publication_create_children_builds_maps_and_resolves_files(qgis_applica
             }
         ],
     }
-    files = {"items": [{"file": {"id": "file-id", "data_type": "vector"}}]}
+    files = {
+        "items": [{"file": {"id": "file-id", "data_type": "vector"}, "ref": "ref-1"}]
+    }
     with (
         patch(
             "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
@@ -503,7 +505,11 @@ def test_publication_create_children_builds_maps_and_resolves_files(qgis_applica
         children = item.createChildren()
 
     assert children[0].path().endswith("/map:7")
-    assert children[0].children()[0].file == files["items"][0]["file"]
+    assert children[0].children()[0].file == {
+        "id": "file-id",
+        "data_type": "vector",
+        "ref": "ref-1",
+    }
     assert children[0].children()[0].file_tree == [PathSegment("map:7", "Map")]
 
 
