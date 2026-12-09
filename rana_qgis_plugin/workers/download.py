@@ -117,6 +117,54 @@ class FileDownloadContext(AbstractDownloadContext):
         return get_file_descriptor_style(self.file_descriptor_id, "qml.zip")
 
 
+def select_layer_qml(
+    data_type: DataType,
+    file_name: str,
+    layer_in_file: str | None,
+    publication_zip: bytes | None,
+    file_zip: bytes | None,
+) -> tuple[str, bytes] | None:
+    """Pick the QML (entry name, content) to apply to a publication file layer.
+
+    With a publication style zip: the only .qml in it, or else '<layer_in_file>.qml'.
+    Without one, vector: '<layer_in_file>.qml' from the file zip.
+    Without one, raster: 'physical_quantity.qml', else '<file stem>.qml'.
+    Entries are matched by base name; directories and non-.qml entries are ignored.
+    """
+    if data_type not in (DataType.vector, DataType.raster):
+        return None
+
+    def qml_members(zip_bytes: bytes | None) -> dict[str, bytes]:
+        if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+            return {}
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
+            return {
+                Path(info.filename).name: zip_file.read(info)
+                for info in zip_file.infolist()
+                if not info.is_dir() and Path(info.filename).suffix == ".qml"
+            }
+
+    if publication_zip is not None:
+        qmls = qml_members(publication_zip)
+        if len(qmls) == 1:
+            return next(iter(qmls.items()))
+        candidate = f"{layer_in_file}.qml" if layer_in_file else None
+        if candidate in qmls:
+            return candidate, qmls[candidate]
+        return None
+
+    qmls = qml_members(file_zip)
+    if data_type == DataType.vector:
+        candidate = f"{layer_in_file}.qml" if layer_in_file else None
+        if candidate in qmls:
+            return candidate, qmls[candidate]
+        return None
+    for candidate in ("physical_quantity.qml", f"{Path(file_name).stem}.qml"):
+        if candidate in qmls:
+            return candidate, qmls[candidate]
+    return None
+
+
 class PublicationFileDownloadContext(AbstractDownloadContext):
     def __init__(
         self,
