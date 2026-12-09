@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 from qgis.core import (
     QgsApplication,
+    QgsMapLayer,
     QgsProject,
     QgsRasterLayer,
     QgsTask,
@@ -51,17 +52,20 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     set_data_sync_state,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    clear_rana_refs,
+    RanaFileLayerRef,
+    clear_rana_file_ref,
     find_schematisation_group,
-    get_rana_refs,
     get_vector_layer_names,
-    open_rana_raster,
+    open_rana_file_raster,
+    open_rana_file_vector_layer,
+    open_rana_file_wms,
+    open_rana_publication_raster,
+    open_rana_publication_vector_layer,
+    open_rana_publication_wms,
     open_rana_schematisation,
-    open_rana_vector_layer,
     open_rana_vector_layers,
-    open_rana_wms,
     open_scenario_results_in_results_analysis,
+    publication_layer_path_and_ref,
 )
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
@@ -114,10 +118,13 @@ from rana_qgis_plugin.utils.api import (
 from rana_qgis_plugin.utils.data_models import (
     OpenFileRequest,
     OpenFolderRequest,
+    OpenPublicationLayerRequest,
     OpenScenarioRequest,
     OpenScenarioWmsRequest,
     OpenSchematisationRequest,
     OpenVectorFileRequest,
+    PublicationOpenKind,
+    RanaPublicationFileData,
     StyleUploadItem,
     UploadableLayerItem,
     VectorLayerRef,
@@ -145,9 +152,11 @@ from rana_qgis_plugin.widgets.schematisation_new_wizard import (
 from rana_qgis_plugin.widgets.utils_avatars import AvatarCache
 from rana_qgis_plugin.workers.avatars import AvatarWorker
 from rana_qgis_plugin.workers.download import (
+    AbstractDownloadContext,
     BaseDownloader,
     DownloadTask,
     FileDownloadContext,
+    PublicationFileDownloadContext,
     RanaFileDownloader,
     RanaRawResultsDownloader,
     RanaResultDownloader,
@@ -177,6 +186,8 @@ from rana_qgis_plugin.workers.upload_handlers import (
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.communication import UICommunication
+
+PUBLICATION_OPEN_CONFIRM_THRESHOLD = 10
 
 
 class UploadChoice(Enum):
@@ -1796,7 +1807,7 @@ class Loader(QObject):
                     finish_raster_upload(layer, job.start_fingerprint)
                 else:
                     set_data_sync_state(layer, "clean")
-                ref = get_rana_refs(layer)
+                ref = RanaFileLayerRef.from_layer(layer)
                 if ref is not None:
                     descriptor_id = task.updated_descriptors.get(ref.file_id)
                     if descriptor_id:
@@ -2099,7 +2110,7 @@ class Loader(QObject):
     @staticmethod
     def clear_layer_refs(layers: list) -> None:
         for layer in layers:
-            clear_rana_refs(layer)
+            clear_rana_file_ref(layer)
 
     @staticmethod
     def layers_for_keys(keys: list[tuple[str, str]]) -> list:
@@ -2108,7 +2119,7 @@ class Loader(QObject):
         if project is None:
             return layers
         for layer in project.mapLayers().values():
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is not None and sync_key(ref.project_id, ref.file_id) in keys:
                 layers.append(layer)
         return layers
@@ -2140,7 +2151,7 @@ class Loader(QObject):
         if not task.updated_descriptors:
             return
         for layer in self.layers_for_keys(task.rana_sync_keys):
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is None:
                 continue
             new_descriptor_id = task.updated_descriptors.get(ref.file_id)
@@ -2320,7 +2331,15 @@ class Loader(QObject):
         return result
 
     def download_and_open_file(self, request: OpenFileRequest) -> None:
-        self.download_and_open(request, self.open_file)
+        project = request.project
+        file_item = request.file_item
+        context = FileDownloadContext(
+            project_slug=project.get("slug", ""),
+            file_id=file_item["id"],
+            file_descriptor_id=file_item.get("descriptor_id") or "",
+            file_data_type=file_item.get("data_type", ""),
+        )
+        self.download_and_open(request, self.open_file, context)
 
     def download_and_open_vector_file(self, request: OpenVectorFileRequest) -> None:
         def open_children(local_path, project, file_item):
@@ -2334,9 +2353,6 @@ class Loader(QObject):
                         local_path, project, file_item, child.name, child.id
                     )
 
-        self.download_and_open(request, open_children)
-
-    def download_and_open(self, request, callback) -> None:
         project = request.project
         file_item = request.file_item
         context = FileDownloadContext(
@@ -2345,6 +2361,22 @@ class Loader(QObject):
             file_descriptor_id=file_item.get("descriptor_id") or "",
             file_data_type=file_item.get("data_type", ""),
         )
+        self.download_and_open(request, open_children, context)
+
+    def download_and_open(
+        self,
+        request,
+        callback,
+        context: AbstractDownloadContext,
+        lock_key: SyncKey | None = None,
+    ) -> None:
+        """Download ``request``'s file and call ``callback`` once it is on disk.
+
+        The download holds ``lock_key``, by default the file's own key, so it
+        cannot overlap an upload of the same file or a second download.
+        """
+        project = request.project
+        file_item = request.file_item
         try:
             downloader = RanaFileDownloader(project, file_item, context)
             downloader.resolve_url()
@@ -2360,12 +2392,16 @@ class Loader(QObject):
             self.communication.bar_error("Could not start file download.")
             return
 
-        key = sync_key(project["id"], file_item["id"])
+        key = lock_key or sync_key(project["id"], file_item["id"])
         if not self.layer_lock_registry.acquire(key):
-            self.communication.bar_warn(
-                f"{PurePosixPath(file_item['id']).name} is being uploaded. "
-                "Open it again when the upload has finished."
-            )
+            file_name = PurePosixPath(file_item["id"]).name
+            if lock_key is None:
+                self.communication.bar_warn(
+                    f"{file_name} is being uploaded. "
+                    "Open it again when the upload has finished."
+                )
+            else:
+                self.communication.bar_warn(f"{file_name} is already being opened.")
             return
         download_lock = FileLock(key, self.layer_lock_registry, [])
 
@@ -2397,6 +2433,108 @@ class Loader(QObject):
             download_lock.release()
             raise
 
+    def open_publication_layers(
+        self, requests: Sequence[OpenPublicationLayerRequest]
+    ) -> None:
+        """Open publication layers, downloading each file only once.
+
+        Requests are grouped by download target: layers of one file in one
+        folder of one publication share a single download and open together
+        once it finishes. Scenario layers stream from WMS and are not
+        downloaded. Requests whose open kind cannot be handled are reported as
+        not supported. A user confirmation is asked above
+        ``PUBLICATION_OPEN_CONFIRM_THRESHOLD`` downloads.
+        """
+        downloads: dict[tuple, list[OpenPublicationLayerRequest]] = {}
+        wms_requests: list[OpenPublicationLayerRequest] = []
+        for request in requests:
+            if request.open_kind is PublicationOpenKind.SCENARIO_WMS:
+                wms_requests.append(request)
+            elif request.open_kind in (
+                PublicationOpenKind.RASTER,
+                PublicationOpenKind.VECTOR_LAYER,
+            ):
+                key = (
+                    request.project["id"],
+                    request.publication["id"],
+                    request.file_data.file["id"],
+                    tuple(segment.key for segment in request.file_data.file_tree),
+                )
+                downloads.setdefault(key, []).append(request)
+            else:
+                self.communication.bar_warn(
+                    f"Opening {request.file_data.display_name} from a publication "
+                    "is not supported."
+                )
+        if len(downloads) > PUBLICATION_OPEN_CONFIRM_THRESHOLD and (
+            not self.communication.ask(
+                None,
+                "Open files",
+                f"Open {len(downloads)} files from the publication?",
+            )
+        ):
+            return
+        for request in wms_requests:
+            self.open_publication_scenario_wms(
+                request.project,
+                request.publication,
+                request.publication_version,
+                request.file_data,
+            )
+        for group in downloads.values():
+            self.download_and_open_publication_layers(group)
+
+    def download_and_open_publication_layers(
+        self, group: list[OpenPublicationLayerRequest]
+    ) -> None:
+        """Download the file shared by ``group`` once and open all its layers.
+
+        The lock is keyed by the local path, because that is the resource a
+        download writes; it does not conflict with uploads of the same file.
+        """
+        first = group[0]
+        project = first.project
+        context = PublicationFileDownloadContext(
+            project.get("slug", ""),
+            first.publication_version,
+            [request.file_data for request in group],
+            first.publication["name"],
+        )
+
+        def open_layers(local_path, project, file_item) -> None:
+            for request in group:
+                self.open_downloaded_publication_layer(local_path, request)
+
+        self.download_and_open(
+            OpenFileRequest(project=project, file_item=first.file_data.file),
+            open_layers,
+            context=context,
+            lock_key=sync_key(project["id"], str(context.local_file_path)),
+        )
+
+    def open_downloaded_publication_layer(
+        self, local_path: str, request: OpenPublicationLayerRequest
+    ) -> None:
+        """Open one downloaded publication layer, reporting a failure to the user."""
+        open_layer: Callable[..., QgsMapLayer | None]
+        if request.open_kind is PublicationOpenKind.RASTER:
+            open_layer = open_rana_publication_raster
+        else:
+            open_layer = open_rana_publication_vector_layer
+        file_data = request.file_data
+        parents, ref = publication_layer_path_and_ref(
+            request.project, request.publication, file_data
+        )
+        layer = open_layer(
+            local_path,
+            file_data.display_name,
+            parents,
+            request.publication_version["version"],
+            ref,
+        )
+        if layer is None:
+            self.communication.bar_error(f"Could not open {file_data.display_name}.")
+
     def open_scenario_results(self, request: OpenScenarioRequest) -> None:
         """Open one scenario with interactive result selection."""
         if not self.begin_scenario_action(1):
@@ -2419,10 +2557,45 @@ class Loader(QObject):
             )
 
     def _open_scenario_wms(self, request: OpenScenarioWmsRequest) -> bool:
+        fetched = self._fetch_scenario_wms(request)
+        if fetched is None:
+            return False
+        descriptor, _wms_link, layers = fetched
+        parents = (
+            [request.project["name"], "files"]
+            + list(PurePosixPath(request.file_item["id"]).parts)
+            + ["wms"]
+        )
+        try:
+            return bool(
+                open_rana_file_wms(
+                    descriptor,
+                    layers,
+                    parents,
+                    request.project["id"],
+                )
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            scenario_name = PurePosixPath(request.file_item["id"]).name
+            self.communication.log_err(
+                f"Could not open WMS layers for scenario {scenario_name}: {error}"
+            )
+            self.communication.bar_error(
+                f"Could not open WMS for scenario {scenario_name}."
+            )
+            return False
+
+    def _fetch_scenario_wms(
+        self, request: OpenScenarioWmsRequest
+    ) -> tuple[dict, dict, list[dict]] | None:
+        """Return the descriptor, its WMS link and its valid WMS layers.
+
+        Returns None, after reporting why, when the scenario has no usable WMS.
+        """
         descriptor_id = request.file_item.get("descriptor_id")
         if not descriptor_id:
             self.communication.bar_error("Scenario descriptor is missing.")
-            return False
+            return None
         try:
             descriptor = get_tenant_file_descriptor(descriptor_id)
         except (NetworkUnavailableError, RanaFetchError) as error:
@@ -2433,7 +2606,7 @@ class Loader(QObject):
             self.communication.bar_error(
                 f"Could not open WMS for scenario {scenario_name}."
             )
-            return False
+            return None
         if not descriptor:
             self.communication.bar_error(
                 "Could not open WMS: scenario metadata is unavailable."
@@ -2441,7 +2614,7 @@ class Loader(QObject):
             self.communication.log_warn(
                 f"No metadata returned for scenario {PurePosixPath(request.file_item['id']).name}."
             )
-            return False
+            return None
         links = descriptor.get("links")
         wms_link = next(
             (
@@ -2471,30 +2644,56 @@ class Loader(QObject):
             self.communication.bar_warn(
                 f"No WMS layers available for {PurePosixPath(request.file_item['id']).name}."
             )
+            return None
+        return descriptor, wms_link, layers
+
+    def open_publication_scenario_wms(
+        self,
+        project: dict,
+        publication: dict,
+        publication_version: dict,
+        file_data: RanaPublicationFileData,
+    ) -> bool:
+        """Open the publication scenario's WMS layer matching its layer name.
+
+        Nothing is downloaded. The descriptor layer whose code equals
+        ``layer_in_file`` is added read-only to its publication group.
+        """
+        layer_in_file = file_data.layer_in_file
+        file_item = file_data.file
+        if not layer_in_file:
+            self.communication.bar_warn(
+                f"Could not open WMS for {file_data.display_name}: no layer name."
+            )
             return False
-        parents = (
-            [request.project["name"], "files"]
-            + list(PurePosixPath(request.file_item["id"]).parts)
-            + ["wms"]
+        fetched = self._fetch_scenario_wms(
+            OpenScenarioWmsRequest(project=project, file_item=file_item)
         )
-        try:
-            return bool(
-                open_rana_wms(
-                    descriptor,
-                    layers,
-                    parents,
-                    request.project["id"],
-                )
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            scenario_name = PurePosixPath(request.file_item["id"]).name
-            self.communication.log_err(
-                f"Could not open WMS layers for scenario {scenario_name}: {error}"
-            )
-            self.communication.bar_error(
-                f"Could not open WMS for scenario {scenario_name}."
+        if fetched is None:
+            return False
+        _descriptor, wms_link, layers = fetched
+        layer_info = next(
+            (layer for layer in layers if layer["code"] == layer_in_file), None
+        )
+        if layer_info is None:
+            self.communication.bar_warn(
+                f"No WMS layer {layer_in_file} found for {file_data.display_name}."
             )
             return False
+        parents, ref = publication_layer_path_and_ref(project, publication, file_data)
+        layer = open_rana_publication_wms(
+            wms_link["href"],
+            layer_info,
+            parents,
+            publication_version["version"],
+            ref,
+        )
+        if layer is None:
+            self.communication.bar_error(
+                f"Could not open WMS for {file_data.display_name}."
+            )
+            return False
+        return True
 
     def open_scenario_results_batch(self, request: OpenScenarioRequest) -> None:
         """Open one scenario from a batch using fixed result defaults."""
@@ -2973,7 +3172,7 @@ class Loader(QObject):
         return True
 
     def open_file(self, local_file_path: str, project: dict, file_item: dict) -> None:
-        ref = RanaLayerRef(
+        ref = RanaFileLayerRef(
             project_id=project["id"],
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
@@ -2985,7 +3184,7 @@ class Loader(QObject):
             layer_names = get_vector_layer_names(local_file_path)
             open_rana_vector_layers(local_file_path, layer_names, parents, ref)
         else:
-            layer = open_rana_raster(local_file_path, parents, ref)
+            layer = open_rana_file_raster(local_file_path, parents, ref)
             if layer is not None:
                 capture_raster_baseline(layer)
 
@@ -2999,7 +3198,7 @@ class Loader(QObject):
         layer_name: str,
         layer_id: str | None = None,
     ) -> None:
-        ref = RanaLayerRef(
+        ref = RanaFileLayerRef(
             project_id=project["id"],
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
@@ -3007,7 +3206,7 @@ class Loader(QObject):
             project_name=project["name"],
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
-        open_rana_vector_layer(local_file_path, layer_name, parents, ref)
+        open_rana_file_vector_layer(local_file_path, layer_name, parents, ref)
         self._store_server_timestamp(project["name"], file_item)
 
     def open_table(
@@ -3019,7 +3218,7 @@ class Loader(QObject):
         table_id: str,
     ) -> None:
         """Open one selected table and record the file server timestamp."""
-        ref = RanaLayerRef(
+        ref = RanaFileLayerRef(
             project_id=project["id"],
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
@@ -3027,7 +3226,7 @@ class Loader(QObject):
             project_name=project["name"],
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
-        open_rana_vector_layer(local_file_path, table_name, parents, ref)
+        open_rana_file_vector_layer(local_file_path, table_name, parents, ref)
         self._store_server_timestamp(project["name"], file_item)
 
     @staticmethod

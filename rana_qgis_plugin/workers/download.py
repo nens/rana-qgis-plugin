@@ -71,6 +71,11 @@ class AbstractDownloadContext:
     def get_style_zip(self):
         raise NotImplementedError
 
+    def get_style_zips(self) -> list[bytes]:
+        """Return every style zip to extract next to the downloaded file."""
+        style_zip = self.get_style_zip()
+        return [style_zip] if style_zip else []
+
 
 class TempDownloadContext(AbstractDownloadContext):
     def __init__(self, file_name: str):
@@ -117,11 +122,24 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
         self,
         project_slug: str,
         publication_version: dict,
-        file_data: RanaPublicationFileData,
+        layers: list[RanaPublicationFileData],
+        publication_name: str,
     ):
+        """Describe one downloaded file and the publication layers read from it.
+
+        All ``layers`` come from the same file and folder: that pair decides the
+        local path, and the layers share the one download.
+        """
         self.project_slug = project_slug
         self.publication_version = publication_version
-        self.file_data = file_data
+        self.layers = layers
+        self.file_data = layers[0]
+        self.publication_name = publication_name
+
+    @property
+    def publication_folder(self) -> str:
+        """Readable, unique first folder of the publication's cache tree."""
+        return f"{self.publication_name}_{self.publication_version['publication_id']}"
 
     @property
     def local_dir(self) -> Path:
@@ -133,32 +151,41 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
             get_local_publication_file_path(
                 self.project_slug,
                 self.file_data.file["id"],
-                self.file_data.file_tree,
+                [
+                    self.publication_folder,
+                    *(segment.key for segment in self.file_data.file_tree),
+                ],
             )
         )
 
-    def get_style_zip(self) -> Optional["bytes"]:
-        if self.file_data.data_type in [
-            DataType.raster,
-            DataType.vector,
-        ]:
-            if self.file_data.style_id:
-                style_zip = get_publication_style(
-                    self.publication_version["publication_id"],
-                    self.file_data.style_id,
-                    self.publication_version["version"],
-                    "qml.zip",
-                )
-            else:
-                # fallback to file styling when there is no style set in the publication
-                file_context = FileDownloadContext(
-                    self.project_slug,
-                    file_id=self.file_data.file["id"],
-                    file_descriptor_id=self.file_data.file["descriptor_id"],
-                    file_data_type=self.file_data.data_type.value,
-                )
-                style_zip = file_context.get_style_zip()
-            return style_zip
+    def get_style_zips(self) -> list[bytes]:
+        """Return the style zip of each distinct style, fetched once.
+
+        Layers without a publication style fall back to the file's own style.
+        That zip holds a QML for every layer in the file, including layers that
+        have their own style, and extracting overwrites same-named files. So the
+        fallback comes first and the publication styles after it: a layer's own
+        style always wins. Publication styles hold one QML named after their
+        layer, so zips of different layers do not collide.
+        """
+        if self.file_data.data_type not in (DataType.raster, DataType.vector):
+            return []
+        style_ids = list(dict.fromkeys(layer.style_id for layer in self.layers))
+        style_ids.sort(key=lambda style_id: style_id is not None)
+        style_zips = [self.get_style_zip_for(style_id) for style_id in style_ids]
+        return [style_zip for style_zip in style_zips if style_zip]
+
+    def get_style_zip_for(self, style_id: Optional[str]) -> Optional[bytes]:
+        """Fetch the publication style, or the file style when there is none."""
+        if style_id:
+            return get_publication_style(style_id, "qml.zip")
+        file_context = FileDownloadContext(
+            self.project_slug,
+            file_id=self.file_data.file["id"],
+            file_descriptor_id=self.file_data.file["descriptor_id"],
+            file_data_type=self.file_data.data_type.value,
+        )
+        return file_context.get_style_zip()
 
 
 class ResultsDownloadContext(AbstractDownloadContext):
@@ -306,14 +333,13 @@ class RanaFileDownloader(RanaDownloader):
     def postprocess(self):
         """Handles the extraction of QML zip file and matching/renaming for rasters."""
         if self.file["data_type"] in ["vector", "raster"]:
-            qml_zip_content = self.download_context.get_style_zip()
+            qml_zips = self.download_context.get_style_zips()
             from rana_qgis_plugin.utils.log import plugin_log_info
 
             plugin_log_info(
-                f"Downloaded QML zip content for file {self.file_id}: {qml_zip_content is not None}"
+                f"Downloaded {len(qml_zips)} QML zip(s) for file {self.file_id}"
             )
-            if qml_zip_content:
-                plugin_log_info("found zip content")
+            for qml_zip_content in qml_zips:
                 stream = io.BytesIO(qml_zip_content)
                 if zipfile.is_zipfile(stream):
                     with zipfile.ZipFile(stream, "r") as zip_file:

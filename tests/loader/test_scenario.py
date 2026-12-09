@@ -32,7 +32,7 @@ def test_open_scenario_wms_opens_descriptor_layers_in_wms_group():
             return_value=descriptor,
         ),
         patch(
-            "rana_qgis_plugin.loader.open_rana_wms", return_value=[MagicMock()]
+            "rana_qgis_plugin.loader.open_rana_file_wms", return_value=[MagicMock()]
         ) as open_wms,
     ):
         loader.open_scenario_wms(request)
@@ -79,7 +79,7 @@ def test_open_scenario_wms_batch_continues_after_descriptor_fetch_error(error):
             "rana_qgis_plugin.loader.get_tenant_file_descriptor",
             side_effect=[error, descriptor],
         ),
-        patch("rana_qgis_plugin.loader.open_rana_wms", return_value=[MagicMock()]),
+        patch("rana_qgis_plugin.loader.open_rana_file_wms", return_value=[MagicMock()]),
     ):
         loader.open_scenario_wms_batch(requests)
 
@@ -110,7 +110,7 @@ def test_open_scenario_wms_skips_malformed_descriptor_data(descriptor):
             "rana_qgis_plugin.loader.get_tenant_file_descriptor",
             return_value=descriptor,
         ),
-        patch("rana_qgis_plugin.loader.open_rana_wms") as open_wms,
+        patch("rana_qgis_plugin.loader.open_rana_file_wms") as open_wms,
     ):
         assert loader._open_scenario_wms(scenario_wms_request()) is False
 

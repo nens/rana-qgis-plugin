@@ -7,8 +7,8 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     clear_dirty,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    clear_rana_refs,
+    RanaFileLayerRef,
+    clear_rana_file_ref,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.upload_lock import UPLOAD_LOCK_PROPERTY
@@ -16,7 +16,7 @@ from rana_qgis_plugin.layer_management.upload_lock import UPLOAD_LOCK_PROPERTY
 
 def make_linked_vector_layer(name: str) -> QgsVectorLayer:
     layer = QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
-    set_rana_refs(layer, RanaLayerRef("project", f"{name}.gpkg"))
+    set_rana_refs(layer, RanaFileLayerRef("project", f"{name}.gpkg"))
     attach_dirty_tracking(layer)
     return layer
 
@@ -118,13 +118,13 @@ def test_layer_linked_after_add_updates_layer_and_ancestor_indicators(
 
     assert len(view.indicators(other_node)) == 1
     assert len(view.indicators(group)) == 1
-    set_rana_refs(layer, RanaLayerRef("project", "linked-later.gpkg"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "linked-later.gpkg"))
 
     assert len(view.indicators(node)) == 1
     assert len(view.indicators(group)) == 1
     assert len(view.indicators(root)) == 1
 
-    clear_rana_refs(layer)
+    clear_rana_file_ref(layer)
     assert layer.customProperty("rana/data_sync_state") is None
     assert view.indicators(node) == []
     assert len(view.indicators(other_node)) == 1

@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 from qgis.core import QgsProject
 
 from rana_qgis_plugin.layer_management.layer_manager import (
-    clear_rana_refs,
-    get_rana_refs,
+    RanaFileLayerRef,
+    clear_rana_file_ref,
     set_rana_refs,
 )
 
@@ -39,7 +39,7 @@ class LocalLinkingListener:
         if project is None:
             return
         for layer in project.mapLayers().values():
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is None or ref.project_id != project_id:
                 continue
             if is_folder:
@@ -60,13 +60,13 @@ class LocalLinkingListener:
         if project is None:
             return
         for layer in project.mapLayers().values():
-            ref = get_rana_refs(layer)
+            ref = RanaFileLayerRef.from_layer(layer)
             if ref is None or ref.project_id != project_id:
                 continue
             if is_folder:
                 prefix = path.rstrip("/") + "/"
                 if ref.file_id.startswith(prefix) or ref.file_id == path.rstrip("/"):
-                    clear_rana_refs(layer)
+                    clear_rana_file_ref(layer)
             else:
                 if ref.file_id == path:
-                    clear_rana_refs(layer)
+                    clear_rana_file_ref(layer)

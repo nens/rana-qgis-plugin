@@ -23,6 +23,7 @@ classDiagram
         +local_dir: Path
         +local_file_path: Path
         +get_style_zip()
+        +get_style_zips()
     }
     class FileDownloadContext
     class TempDownloadContext
@@ -71,8 +72,9 @@ Contexts implement the destination and optional styling lookup:
 - `TempDownloadContext` manages transient files in a temporary directory.
 - `FileDownloadContext` stores tenant files using the Rana cache and retrieves
   descriptor styling where applicable.
-- `PublicationFileDownloadContext` resolves publication/version paths and
-  publication styling.
+- `PublicationFileDownloadContext` describes one file of a publication and all
+  publication layers read from it. It resolves the local path and fetches the
+  layers' styles (see [Opening publication layers](#opening-publication-layers)).
 - `ResultsDownloadContext` resolves paths for scenario results.
 - `SchematisationRevisionDownloadContext` manages a complete revision's
   destination and result metadata. Its directory is resolved through the
@@ -92,7 +94,8 @@ Downloaders implement resource-specific download and post-processing:
 
 `RanaFileDownloader` downloads a Rana tenant file and performs the applicable
 post-processing, including QML extraction for supported vector and raster
-files. Other downloader implementations support scenario and schematisation
+files. It extracts every zip returned by the context's `get_style_zips()`,
+which defaults to the single `get_style_zip()`. Other downloader implementations support scenario and schematisation
 flows.
 
 Files opened in QGIS use the Rana root directory, set by the user setting
@@ -149,6 +152,37 @@ require confirmation.
 The resulting layers are grouped according to their Rana path. See
 [`layer_management.md`](layer_management.md) for the layer-tree side of this
 flow.
+
+## Opening publication layers
+
+Publication layers are opened with `Loader.open_publication_layers()`, for a
+double-click as well as for **Open** on a layer, folder, map or publication and
+for multi-select. The Browser items only build one
+`OpenPublicationLayerRequest` per layer; the loader sees the whole selection,
+as `open_items()` does for files:
+
+1. Scenario layers are opened directly from WMS, without a download. Requests of
+   a kind the loader cannot handle are reported as not supported.
+2. The other requests are grouped by project, publication, file and folder
+   keys, the inputs of the local path. Layers of one file in different folders
+   download separately.
+3. Above 10 downloads the user is asked to confirm; cancelling opens nothing.
+4. Each group is downloaded once. When the download finishes, one callback
+   opens every layer of the group; a layer that cannot be opened is reported
+   in the message bar and does not stop the others.
+
+Publication files are cached under
+`<root>/Projects/<project slug>/publications/<publication name>_<publication id>/<segment keys>/<file stem>/<file name>`.
+The publication id keeps publications apart; the segment keys keep same-named
+sibling maps and folders apart. A renamed publication starts a new folder.
+
+Styles belong to the publication layer (`style_id`), not to the file, so one
+download can need several styles. `PublicationFileDownloadContext.get_style_zips()`
+fetches one zip per distinct `style_id`, once each. A publication style zip
+holds the QML of one layer, named after it. Layers without a `style_id` use the
+file's own style, whose zip holds a QML per layer; it is extracted first so a
+layer's own style always overwrites it. The download holds a lock on the local
+path (see [Sync locking](sync_locking.md#download)).
 
 ## Signals
 

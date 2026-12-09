@@ -536,15 +536,12 @@ def get_file_descriptor_style(descriptor_id: str, file_name: str) -> Optional[by
         return None
 
 
-def get_publication_style(
-    publication_id: str, style_id: str, publication_version: int, file_name: str
-) -> Optional[bytes]:
+def get_publication_style(style_id: str, file_name: str) -> Optional[bytes]:
     authcfg_id = get_authcfg_id()
     tenant = get_tenant_id()
-    url = f"{api_url()}/tenants/{tenant}/publications/{publication_id}/styles/{style_id}/{file_name}"
-    params = {"version": publication_version}
+    url = f"{api_url()}/tenants/{tenant}/styles/{style_id}/{file_name}"
     network_manager = NetworkManager(url, authcfg_id)
-    status, redirect_url = network_manager.fetch(params)
+    status, redirect_url = network_manager.fetch()
     if status and redirect_url:
         try:
             headers = {"Content-Type": "application/zip"}

@@ -135,6 +135,16 @@ file, the item uses the file's icon and offers an Open action. If it does not
 resolve, the item shows a warning icon with the tooltip "File not found" and has
 no Open action.
 
+`publication_open_kind()` decides what can be opened: a vector layer with a
+`layer_in_file`, a raster, or a scenario layer with a `layer_in_file` (as WMS).
+For other layers the Open action is disabled with a tooltip, and a double-click
+shows the same message as a warning. Folders, maps and publications offer Open
+when any layer below them can be opened. Double-click, Open and multi-select
+build `OpenPublicationLayerRequest`s and call `Loader.open_publication_layers()`
+once; bulk Open reports how many layers it skipped. See
+[`download_workers.md`](download_workers.md#opening-publication-layers) and
+[`layer_management.md`](layer_management.md#publication-layers).
+
 
 ## Signals and error handling
 

@@ -108,6 +108,7 @@ class TestStripRanaPropertiesFromQml:
         layer.setCustomProperty("rana/style_dirty", True)
         layer.setCustomProperty("rana/data_sync_state", "dirty")
         layer.setCustomProperty("rana/data_fingerprint", "fingerprint")
+        layer.setCustomProperty("rana/ref_kind", "file")
         layer.setCustomProperty("rana/file_id", "roads.gpkg")
         layer.setCustomProperty("rana/project_id", "proj-1")
         layer.setCustomProperty("variableNames", ["keep_me"])

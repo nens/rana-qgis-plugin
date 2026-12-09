@@ -9,6 +9,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     is_data_dirty,
     is_style_dirty,
 )
+from rana_qgis_plugin.utils.data_models import PathSegment
 from rana_qgis_plugin.utils.qgis import get_qml_name_for_layer
 
 # --- Test rana refs ---
@@ -19,62 +20,162 @@ def test_rana_refs_round_trip():
 
     lm.set_rana_refs(
         layer,
-        lm.RanaLayerRef("project", "folder/file.gpkg", "descriptor", "layer"),
+        lm.RanaFileLayerRef("project", "folder/file.gpkg", "descriptor", "layer"),
     )
 
-    assert lm.get_rana_refs(layer) == lm.RanaLayerRef(
+    assert lm.RanaFileLayerRef.from_layer(layer) == lm.RanaFileLayerRef(
         project_id="project",
         file_id="folder/file.gpkg",
         descriptor_id="descriptor",
         layer_id="layer",
     )
-    assert lm.is_rana_linked(layer)
+    assert lm.is_rana_file_linked(layer)
 
 
 def test_unlinked_layer_has_no_rana_refs():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
 
-    assert lm.get_rana_refs(layer) is None
-    assert not lm.is_rana_linked(layer)
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+    assert not lm.is_rana_file_linked(layer)
 
 
 def test_project_name_round_trips_through_layer_property():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    ref = lm.RanaLayerRef("project", "file.gpkg", project_name="Project Alpha")
+    ref = lm.RanaFileLayerRef("project", "file.gpkg", project_name="Project Alpha")
 
     lm.set_rana_refs(layer, ref)
 
     assert layer.customProperty("rana/project_name") == "Project Alpha"
-    assert lm.get_rana_refs(layer) == ref
+    assert lm.RanaFileLayerRef.from_layer(layer) == ref
+
+
+def test_publication_ref_round_trips_and_is_not_a_file_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="folder/file.gpkg",
+        layer_in_file="points",
+    )
+
+    ref.apply_to(layer)
+
+    assert lm.RanaPublicationLayerRef.from_layer(layer) == ref
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
 
 
 def test_layer_without_project_name_still_has_a_valid_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "file")
     layer.setCustomProperty("rana/project_id", "project")
     layer.setCustomProperty("rana/file_id", "file.gpkg")
 
-    ref = lm.get_rana_refs(layer)
+    ref = lm.RanaFileLayerRef.from_layer(layer)
 
-    assert ref == lm.RanaLayerRef("project", "file.gpkg")
+    assert ref == lm.RanaFileLayerRef("project", "file.gpkg")
     assert ref.project_name is None
 
 
-def test_clear_rana_refs_removes_project_name():
+def test_clear_rana_file_ref_removes_project_name():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    lm.set_rana_refs(layer, lm.RanaLayerRef("project", "f", project_name="A"))
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "f", project_name="A"))
 
-    lm.clear_rana_refs(layer)
+    lm.clear_rana_file_ref(layer)
 
     assert layer.customProperty("rana/project_name") is None
 
 
-def test_clear_rana_refs():
+def test_clear_rana_file_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
-    lm.set_rana_refs(layer, lm.RanaLayerRef("project", "file.gpkg"))
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
 
-    lm.clear_rana_refs(layer)
+    lm.clear_rana_file_ref(layer)
 
-    assert lm.get_rana_refs(layer) is None
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+
+
+def test_clear_rana_file_ref_removes_kind():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    lm.clear_rana_file_ref(layer)
+
+    assert layer.customProperty("rana/ref_kind") is None
+
+
+def test_file_ref_stores_file_kind():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    assert layer.customProperty("rana/ref_kind") == "file"
+
+
+def test_publication_layer_is_not_read_as_file_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(
+        layer,
+        lm.RanaPublicationLayerRef(
+            project_id="proj-1",
+            publication_id="pub-1",
+            file_id="file-1",
+            node_path="node",
+            layer_in_file="points",
+        ),
+    )
+
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+    assert not lm.is_rana_file_linked(layer)
+
+
+def test_file_layer_is_not_read_as_publication_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    assert lm.RanaPublicationLayerRef.from_layer(layer) is None
+    assert lm.is_rana_file_linked(layer)
+
+
+def test_publication_ref_round_trips_project_id():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+    )
+
+    lm.set_rana_refs(layer, ref)
+
+    assert layer.customProperty("rana/project_id") == "proj-1"
+    assert lm.RanaPublicationLayerRef.from_layer(layer) == ref
+
+
+def test_publication_ref_without_project_id_is_not_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "publication")
+    layer.setCustomProperty("rana/publication_id", "pub-1")
+    layer.setCustomProperty("rana/file_id", "file-1")
+    layer.setCustomProperty("rana/publication_node_path", "node")
+
+    assert lm.RanaPublicationLayerRef.from_layer(layer) is None
+
+
+def test_unknown_kind_is_not_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "something-else")
+
+    assert not lm.is_rana_file_linked(layer)
+
+
+def test_missing_kind_is_not_linked_even_with_file_properties():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/project_id", "project")
+    layer.setCustomProperty("rana/file_id", "file.gpkg")
+
+    assert lm.RanaFileLayerRef.from_layer(layer) is None
+    assert not lm.is_rana_file_linked(layer)
 
 
 def test_find_schematisation_group_matches_normalized_path(tmp_path):
@@ -140,7 +241,7 @@ def clean_project(qgis_application):
     QgsProject.instance().clear()
 
 
-REF = lm.RanaLayerRef(
+REF = lm.RanaFileLayerRef(
     project_id="proj-1",
     file_id="folder/sub/data.gpkg",
     descriptor_id="desc-1",
@@ -148,45 +249,237 @@ REF = lm.RanaLayerRef(
 PARENTS = ["Project A", "files", "folder", "sub", "data.gpkg"]
 
 
-class TestFindOrCreateRanaGroups:
+def segments(*names: str) -> list[PathSegment]:
+    return [PathSegment.from_name(name) for name in names]
+
+
+def publication_path(publication: str, *tail: PathSegment) -> list[PathSegment]:
+    return [*segments("Project A", "publications", publication), *tail]
+
+
+MAP_SEGMENT = PathSegment("map:map-1", "Map")
+
+
+class TestFindOrCreateGroups:
     def test_creates_nested_groups(self):
-        group = lm.find_or_create_rana_groups(PARENTS, "proj-1")
-        assert group.name() == "data.gpkg"
-        root = QgsProject.instance().layerTreeRoot()
-        top = root.findGroup("Project A")
-        assert top is not None
-        assert top.customProperty("rana/project_id") == "proj-1"
-        assert top.customProperty("rana/path_segment") == "Project A"
+        group = lm.find_or_create_groups(
+            segments("Project A", "files", "folder"), {"rana/project_id": "proj-1"}
+        )
+        assert group.name() == "folder"
+        root_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+        assert root_group.customProperty("rana/project_id") == "proj-1"
 
     def test_reuses_existing_groups(self):
-        group1 = lm.find_or_create_rana_groups(PARENTS, "proj-1")
-        group2 = lm.find_or_create_rana_groups(PARENTS, "proj-1")
-        assert group1 is group2
+        first = lm.find_or_create_groups(
+            segments(*PARENTS), {"rana/project_id": "proj-1"}
+        )
+        second = lm.find_or_create_groups(
+            segments(*PARENTS), {"rana/project_id": "proj-1"}
+        )
+        assert first is second
 
-    def test_different_project_creates_separate_groups(self):
-        group1 = lm.find_or_create_rana_groups(["Project A"], "proj-1")
-        group2 = lm.find_or_create_rana_groups(["Project A"], "proj-2")
-        assert group1 is not group2
+    def test_different_identity_creates_separate_groups(self):
+        first = lm.find_or_create_groups(segments("Project A"), {"rana/id": "one"})
+        second = lm.find_or_create_groups(segments("Project A"), {"rana/id": "two"})
+        assert first is not second
+
+    def test_creates_and_updates_metadata(self):
+        group = lm.find_or_create_groups(
+            segments("Project A", "files"),
+            {"rana/project_id": "proj-1"},
+            {"rana/status": "current"},
+        )
+        assert group.name() == "files"
+        assert group.customProperty("rana/path_segment") == "files"
+        assert group.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/status") == "current"
+
+    def test_shows_name_and_stores_key(self):
+        group = lm.find_or_create_groups(
+            [*segments("Project A"), PathSegment("0:folder", "folder")],
+            {"rana/project_id": "proj-1"},
+        )
+        assert group.name() == "folder"
+        assert group.customProperty("rana/path_segment") == "0:folder"
+
+    def test_same_name_with_different_keys_creates_sibling_groups(self):
+        first = lm.find_or_create_groups(
+            [*segments("Project A"), PathSegment("0:foo", "foo")],
+            {"rana/project_id": "proj-1"},
+        )
+        second = lm.find_or_create_groups(
+            [*segments("Project A"), PathSegment("1:foo", "foo")],
+            {"rana/project_id": "proj-1"},
+        )
+        assert first is not second
+        assert first.parent() is second.parent()
+        assert [child.name() for child in first.parent().children()] == ["foo", "foo"]
+
+    def test_reuses_groups_created_by_name_and_tags_them(self):
         root = QgsProject.instance().layerTreeRoot()
-        assert len([c for c in root.children() if c.name() == "Project A"]) == 2
+        project_group = root.addGroup("Project A")
+        files_group = project_group.addGroup("files")
+        folder_group = files_group.addGroup("folder")
+
+        group = lm.find_or_create_rana_file_group(
+            ["Project A", "files", "folder"], "proj-1"
+        )
+
+        assert group is folder_group
+        assert len(root.children()) == 1
+        assert len(project_group.children()) == 1
+        assert len(files_group.children()) == 1
+        assert files_group.customProperty("rana/project_id") == "proj-1"
+        assert files_group.customProperty("rana/path_segment") == "files"
+        assert folder_group.customProperty("rana/project_id") == "proj-1"
+        assert folder_group.customProperty("rana/path_segment") == "folder"
+
+    def test_does_not_adopt_untagged_group_owned_by_another_project(self):
+        root = QgsProject.instance().layerTreeRoot()
+        other = root.addGroup("Project A")
+        other.setCustomProperty("rana/project_id", "proj-other")
+
+        group = lm.find_or_create_groups(
+            segments("Project A"), {"rana/project_id": "proj-1"}
+        )
+
+        assert group is not other
+        assert len(root.children()) == 2
+        assert other.customProperty("rana/project_id") == "proj-other"
+        assert other.customProperty("rana/path_segment") is None
+
+
+class TestCanonicalProjectChildOrder:
+    def _project_children(self):
+        project_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+        assert project_group is not None
+        return [child.name() for child in project_group.children()]
+
+    def test_publication_opened_first_then_file_puts_files_first(self):
+        lm.find_or_create_publication_groups(
+            publication_path("Publication A", MAP_SEGMENT),
+            "proj-1",
+            "pub-a",
+            1,
+        )
+        lm.find_or_create_rana_file_group(PARENTS, "proj-1")
+        assert self._project_children() == ["files", "publications"]
+
+    def test_file_opened_first_then_publication_keeps_files_first(self):
+        lm.find_or_create_rana_file_group(PARENTS, "proj-1")
+        lm.find_or_create_publication_groups(
+            publication_path("Publication A", MAP_SEGMENT),
+            "proj-1",
+            "pub-a",
+            1,
+        )
+        assert self._project_children() == ["files", "publications"]
+
+
+class TestFindOrCreateRanaFileGroup:
+    def test_applies_project_identity(self):
+        group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
+        assert group.name() == "data.gpkg"
+        assert group.customProperty("rana/project_id") == "proj-1"
+
+
+class TestFindOrCreatePublicationGroups:
+    parents = publication_path(
+        "Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")
+    )
+
+    def test_applies_publication_identity_and_version(self):
+        group = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        assert group.name() == "folder"
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        assert publication is not None
+        assert publication.customProperty("rana/publication_version") == 3
+        assert publication.customProperty("rana/publication_id") == "pub-1"
+        assert publication.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/publication_id") == "pub-1"
+
+    def test_version_only_on_publication_group(self):
+        group = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        map_group = publication.children()[0]
+        assert map_group.customProperty("rana/publication_version") is None
+        assert map_group.customProperty("rana/publication_id") == "pub-1"
+        assert map_group.customProperty("rana/project_id") == "proj-1"
+        assert group.customProperty("rana/publication_version") is None
+        assert group.customProperty("rana/publication_id") == "pub-1"
+        assert group.customProperty("rana/project_id") == "proj-1"
+
+    def test_path_ending_at_publication_returns_publication_with_version(self):
+        group = lm.find_or_create_publication_groups(
+            publication_path("Publication"), "proj-1", "pub-1", 5
+        )
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        assert group is publication
+        assert group.customProperty("rana/publication_version") == 5
+        assert group.customProperty("rana/publication_id") == "pub-1"
+
+    def test_publications_share_project_and_publications_root(self):
+        first = lm.find_or_create_publication_groups(
+            publication_path("Publication A", MAP_SEGMENT),
+            "proj-1",
+            "pub-a",
+            1,
+        )
+        second = lm.find_or_create_publication_groups(
+            publication_path("Publication B", MAP_SEGMENT),
+            "proj-1",
+            "pub-b",
+            2,
+        )
+        root = QgsProject.instance().layerTreeRoot()
+        project_groups = [g for g in root.children() if g.name() == "Project A"]
+        assert len(project_groups) == 1
+        publications_groups = [
+            g for g in project_groups[0].children() if g.name() == "publications"
+        ]
+        assert len(publications_groups) == 1
+        assert first.parent().parent() is publications_groups[0]
+        assert second.parent().parent() is publications_groups[0]
+        assert first is not second
+
+    def test_same_publication_reuses_group(self):
+        first = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        second = lm.find_or_create_publication_groups(
+            self.parents, "proj-1", "pub-1", 4
+        )
+        assert first is second
+        assert second.customProperty("rana/publication_id") == "pub-1"
+        publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+        assert publication.customProperty("rana/publication_version") == 4
+        assert second.customProperty("rana/publication_version") is None
+
+    def test_publications_with_same_name_stay_separate(self):
+        first = lm.find_or_create_publication_groups(self.parents, "proj-1", "pub-1", 3)
+        second = lm.find_or_create_publication_groups(
+            self.parents, "proj-1", "pub-2", 3
+        )
+        assert first is not second
+        assert first.customProperty("rana/publication_id") == "pub-1"
+        assert second.customProperty("rana/publication_id") == "pub-2"
 
 
 def test_open_vector_layer(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "test.gpkg", "points")
-    layer = lm.open_rana_vector_layer(str(gpkg), "points", PARENTS, REF)
+    layer = lm.open_rana_file_vector_layer(str(gpkg), "points", PARENTS, REF)
     assert layer is not None
     assert layer.isValid()
     assert layer.name() == "points"
-    refs = lm.get_rana_refs(layer)
+    refs = lm.RanaFileLayerRef.from_layer(layer)
     assert refs == REF
-    group = lm.find_or_create_rana_groups(PARENTS, "proj-1")
+    group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
     child_names = [
         c.layer().name() for c in group.children() if hasattr(c, "layer") and c.layer()
     ]
     assert ["points"] == child_names
     # check repeat open does not create a new layer
-    lm.open_rana_vector_layer(str(gpkg), "points", PARENTS, REF)
-    group = lm.find_or_create_rana_groups(PARENTS, "proj-1")
+    lm.open_rana_file_vector_layer(str(gpkg), "points", PARENTS, REF)
+    group = lm.find_or_create_rana_file_group(PARENTS, "proj-1")
     child_names = [
         c.layer().name() for c in group.children() if hasattr(c, "layer") and c.layer()
     ]
@@ -194,7 +487,7 @@ def test_open_vector_layer(tmp_path):
 
 
 def test_open_vector_layer_invalid(tmp_path):
-    layer = lm.open_rana_vector_layer(
+    layer = lm.open_rana_file_vector_layer(
         str(tmp_path / "nonexistent.gpkg"), "nope", PARENTS, REF
     )
     assert layer is None
@@ -203,7 +496,7 @@ def test_open_vector_layer_invalid(tmp_path):
 def test_open_rana_vector_table_invalid(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "test.gpkg", "points")
 
-    table = lm.open_rana_vector_layer(str(gpkg), "missing_table", PARENTS, REF)
+    table = lm.open_rana_file_vector_layer(str(gpkg), "missing_table", PARENTS, REF)
 
     assert table is None
 
@@ -217,11 +510,11 @@ def test_open_rana_vector_layers(tmp_path):
 
 def test_open_raster(tmp_path):
     tif = _create_test_raster(tmp_path, "dem.tif")
-    layer = lm.open_rana_raster(str(tif), PARENTS, REF)
+    layer = lm.open_rana_file_raster(str(tif), PARENTS, REF)
     assert layer is not None
     assert layer.isValid()
     assert layer.name() == "dem.tif"
-    assert lm.get_rana_refs(layer) == REF
+    assert lm.RanaFileLayerRef.from_layer(layer) == REF
 
 
 def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
@@ -239,21 +532,21 @@ def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
     qml_path = gpkg.parent / get_qml_name_for_layer(layer_name)
     styled.saveNamedStyle(str(qml_path))
 
-    layer = lm.open_rana_vector_layer(str(gpkg), layer_name, PARENTS, REF)
+    layer = lm.open_rana_file_vector_layer(str(gpkg), layer_name, PARENTS, REF)
 
     assert layer is not None
     assert not is_style_dirty(layer)
     assert not is_data_dirty(layer)
     # The stale reference in the QML must not override the real one.
-    assert lm.get_rana_refs(layer) == REF
+    assert lm.RanaFileLayerRef.from_layer(layer) == REF
 
 
 def test_open_raster_invalid(tmp_path):
-    layer = lm.open_rana_raster(str(tmp_path / "nonexistent.tif"), PARENTS, REF)
+    layer = lm.open_rana_file_raster(str(tmp_path / "nonexistent.tif"), PARENTS, REF)
     assert layer is None
 
 
-def test_open_rana_wms():
+def test_open_rana_file_wms():
     descriptor = {
         "links": [{"rel": "wms", "href": "https://example.test/wms"}],
     }
@@ -262,7 +555,9 @@ def test_open_rana_wms():
     with patch.object(lm, "QgsRasterLayer") as raster_layer:
         with patch.object(lm, "add_layer_to_group") as add_layer:
             raster_layer.return_value.isValid.return_value = True
-            opened = lm.open_rana_wms(descriptor, layers, PARENTS + ["wms"], "proj-1")
+            opened = lm.open_rana_file_wms(
+                descriptor, layers, PARENTS + ["wms"], "proj-1"
+            )
 
     raster_layer.assert_called_once()
     uri, name, provider = raster_layer.call_args.args
@@ -271,7 +566,7 @@ def test_open_rana_wms():
     assert name == "Depth (Maximum depth)"
     assert provider == "wms"
     assert opened == [raster_layer.return_value]
-    group = lm.find_or_create_rana_groups(PARENTS + ["wms"], "proj-1")
+    group = lm.find_or_create_rana_file_group(PARENTS + ["wms"], "proj-1")
     add_layer.assert_called_once_with(raster_layer.return_value, group)
 
 
@@ -283,8 +578,8 @@ def test_open_rana_wms():
         ({"links": [{"rel": "wms", "href": "https://example.test/wms"}]}, []),
     ],
 )
-def test_open_rana_wms_without_openable_layers(descriptor, layers):
-    assert lm.open_rana_wms(descriptor, layers, PARENTS, "proj-1") == []
+def test_open_rana_file_wms_without_openable_layers(descriptor, layers):
+    assert lm.open_rana_file_wms(descriptor, layers, PARENTS, "proj-1") == []
 
 
 @pytest.mark.parametrize(
@@ -327,7 +622,9 @@ def test_open_rana_schematisation_tags_loaded_group(
             group_name="schema",
         )
 
-    group = lm.find_or_create_rana_groups(["Project", "files", "folder"], "project-id")
+    group = lm.find_or_create_rana_file_group(
+        ["Project", "files", "folder"], "project-id"
+    )
     group = group.findGroup("Rana schematisation: schema")
     assert group is not None
     assert group.customProperty("rana/schematisation_id") == 42
@@ -342,3 +639,46 @@ def test_open_rana_schematisation_tags_loaded_group(
         "folder",
     ]
     assert load.call_args.kwargs["group_name"] == "schema"
+
+
+def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+        descriptor_id="desc-1",
+        layer_in_file="points",
+    )
+
+    layer = lm.open_rana_publication_vector_layer(
+        str(gpkg),
+        "Pub points",
+        publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
+        3,
+        ref,
+    )
+
+    assert layer is not None
+    assert layer.name() == "Pub points"
+    assert layer.readOnly()
+    assert layer.customProperty("rana/publication_id") == "pub-1"
+    assert layer.customProperty("rana/layer_in_file") == "points"
+
+
+def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+    )
+
+    layer = lm.open_rana_publication_vector_layer(
+        str(gpkg), "Pub points", publication_path("Publication", MAP_SEGMENT), 3, ref
+    )
+
+    assert layer is None
+    assert QgsProject.instance().layerTreeRoot().findGroup("Project A") is None

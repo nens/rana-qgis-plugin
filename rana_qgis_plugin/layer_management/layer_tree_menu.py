@@ -13,9 +13,8 @@ from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.icons import rana_icon
 from rana_qgis_plugin.layer_management.layer_manager import (
     _GROUP_SCHEMATISATION_ID_KEY,
-    RanaLayerRef,
-    get_rana_refs,
-    is_rana_linked,
+    RanaFileLayerRef,
+    is_rana_file_linked,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
@@ -319,7 +318,7 @@ class LayerTreeMenuProvider:
     @staticmethod
     def iterate_file_groups(
         groups: list[QgsLayerTreeGroup],
-    ) -> Iterator[tuple[QgsLayerTreeGroup, RanaLayerRef, QgsMapLayer]]:
+    ) -> Iterator[tuple[QgsLayerTreeGroup, RanaFileLayerRef, QgsMapLayer]]:
         """Yield file groups with their Rana reference and backing layer."""
         for group in LayerTreeMenuProvider.file_groups(groups):
             ref = LayerTreeMenuProvider.get_group_rana_ref(group)
@@ -328,13 +327,13 @@ class LayerTreeMenuProvider:
                 yield group, ref, layer
 
     @staticmethod
-    def get_group_rana_ref(group: QgsLayerTreeGroup) -> RanaLayerRef | None:
-        """Return the RanaLayerRef from the first rana-linked child layer."""
+    def get_group_rana_ref(group: QgsLayerTreeGroup) -> RanaFileLayerRef | None:
+        """Return the RanaFileLayerRef from the first rana-linked child layer."""
         for child in group.children():
             if isinstance(child, QgsLayerTreeLayer):
                 layer = child.layer()
-                if layer is not None and is_rana_linked(layer):
-                    return get_rana_refs(layer)
+                if layer is not None and is_rana_file_linked(layer):
+                    return RanaFileLayerRef.from_layer(layer)
             elif isinstance(child, QgsLayerTreeGroup):
                 ref = LayerTreeMenuProvider.get_group_rana_ref(child)
                 if ref is not None:

@@ -4,14 +4,13 @@ import pytest
 from qgis.core import QgsProject, QgsVectorLayer
 
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    get_rana_refs,
-    is_rana_linked,
+    RanaFileLayerRef,
+    is_rana_file_linked,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.local_linking import LocalLinkingListener
 
-REF = RanaLayerRef(
+REF = RanaFileLayerRef(
     project_id="proj-1",
     file_id="folder/sub/data.gpkg",
     descriptor_id="desc-1",
@@ -25,7 +24,7 @@ def clean_project(qgis_application):
     QgsProject.instance().clear()
 
 
-def _add_linked_layer(ref: RanaLayerRef) -> QgsVectorLayer:
+def _add_linked_layer(ref: RanaFileLayerRef) -> QgsVectorLayer:
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
     set_rana_refs(layer, ref)
     QgsProject.instance().addMapLayer(layer)
@@ -41,7 +40,7 @@ class TestOnItemRenamed:
             "folder/sub/data.gpkg", "folder/sub/renamed.gpkg", "proj-1", False
         )
 
-        updated = get_rana_refs(layer)
+        updated = RanaFileLayerRef.from_layer(layer)
         assert updated is not None
         assert updated.file_id == "folder/sub/renamed.gpkg"
         assert updated.descriptor_id == "desc-1"
@@ -52,7 +51,7 @@ class TestOnItemRenamed:
 
         listener.on_item_renamed("folder/sub", "folder/other", "proj-1", True)
 
-        updated = get_rana_refs(layer)
+        updated = RanaFileLayerRef.from_layer(layer)
         assert updated is not None
         assert updated.file_id == "folder/other/data.gpkg"
 
@@ -64,7 +63,7 @@ class TestOnItemRenamed:
             "unrelated/file.gpkg", "unrelated/new.gpkg", "proj-1", False
         )
 
-        assert get_rana_refs(layer) == REF
+        assert RanaFileLayerRef.from_layer(layer) == REF
 
 
 class TestOnItemDeleted:
@@ -74,7 +73,7 @@ class TestOnItemDeleted:
 
         listener.on_item_deleted("folder/sub/data.gpkg", "proj-1", False)
 
-        assert not is_rana_linked(layer)
+        assert not is_rana_file_linked(layer)
 
     def test_folder_delete_clears_children(self):
         layer = _add_linked_layer(REF)
@@ -82,7 +81,7 @@ class TestOnItemDeleted:
 
         listener.on_item_deleted("folder/sub", "proj-1", True)
 
-        assert not is_rana_linked(layer)
+        assert not is_rana_file_linked(layer)
 
     def test_unrelated_delete_is_ignored(self):
         layer = _add_linked_layer(REF)
@@ -90,7 +89,7 @@ class TestOnItemDeleted:
 
         listener.on_item_deleted("other/file.gpkg", "proj-1", False)
 
-        assert is_rana_linked(layer)
+        assert is_rana_file_linked(layer)
 
 
 def test_rename_does_not_cross_projects():
@@ -102,8 +101,8 @@ def test_rename_does_not_cross_projects():
         "folder/sub/data.gpkg", "folder/sub/renamed.gpkg", "proj-1", False
     )
 
-    assert get_rana_refs(first).file_id == "folder/sub/renamed.gpkg"
-    assert get_rana_refs(second) == replace(REF, project_id="proj-2")
+    assert RanaFileLayerRef.from_layer(first).file_id == "folder/sub/renamed.gpkg"
+    assert RanaFileLayerRef.from_layer(second) == replace(REF, project_id="proj-2")
 
 
 def test_delete_does_not_cross_projects():
@@ -113,5 +112,5 @@ def test_delete_does_not_cross_projects():
 
     listener.on_item_deleted("folder/sub/data.gpkg", "proj-1", False)
 
-    assert not is_rana_linked(first)
-    assert is_rana_linked(second)
+    assert not is_rana_file_linked(first)
+    assert is_rana_file_linked(second)

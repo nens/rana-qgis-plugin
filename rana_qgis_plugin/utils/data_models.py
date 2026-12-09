@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional, cast
 
 if TYPE_CHECKING:
-    from rana_qgis_plugin.layer_management.layer_manager import RanaLayerRef
+    from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
     from rana_qgis_plugin.workers.style_layers import LayerSource
 
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 class UploadableLayerItem:
     """A linked Rana file and its local source path."""
 
-    rana_ref: "RanaLayerRef"
+    rana_ref: "RanaFileLayerRef"
     local_file_path: Path
     layer_name: str
     project_name: str
@@ -47,6 +47,31 @@ class StyleUploadItem:
     layer_source: Optional["LayerSource"] = None
 
 
+class PublicationOpenKind(Enum):
+    VECTOR_LAYER = "vector_layer"
+    RASTER = "raster"
+    SCENARIO_WMS = "scenario_wms"
+
+
+@dataclass(frozen=True)
+class PathSegment:
+    """One step in a layer-tree path.
+
+    ``key`` identifies the group among its siblings and is stored as the
+    group's ``rana/path_segment``; ``name`` is what the layer panel shows.
+    Publication folders can share a name with a sibling, so their key holds
+    the position as well (``<index>:<name>``); maps use ``map:<map_id>``.
+    """
+
+    key: str
+    name: str
+
+    @classmethod
+    def from_name(cls, name: str) -> "PathSegment":
+        """Create a segment whose name is unique among its siblings."""
+        return cls(name, name)
+
+
 @dataclass
 class RanaFileData:
     file: dict
@@ -55,7 +80,7 @@ class RanaFileData:
 
 @dataclass(kw_only=True)
 class RanaPublicationFileData(RanaFileData):
-    file_tree: list[str]
+    file_tree: list[PathSegment]  # map and folders above the layer
     display_name: str  # name for layer in Qgis layer panel
     style_id: Optional[str] = None
     layer_in_file: Optional[str] = None
@@ -78,6 +103,21 @@ class OpenFileRequest:
 
     project: dict
     file_item: dict
+
+
+@dataclass(frozen=True)
+class OpenPublicationLayerRequest:
+    """Request to open one layer of a publication version.
+
+    ``open_kind`` comes from ``publication_open_kind``; None means the layer
+    cannot be opened and the loader reports it as unsupported.
+    """
+
+    project: dict
+    publication: dict
+    publication_version: dict
+    file_data: RanaPublicationFileData
+    open_kind: PublicationOpenKind | None
 
 
 @dataclass(frozen=True)

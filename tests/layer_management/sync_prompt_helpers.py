@@ -9,8 +9,7 @@ from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.layer_management.close_sync_prompt import SYNC_NOW
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    get_rana_refs,
+    RanaFileLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.layer_tree_menu import LayerTreeMenuProvider
@@ -50,7 +49,7 @@ def to_changed(files: dict[SyncFileKey, list[str]]) -> dict[SyncFileKey, Changed
 def make_linked_layer(
     layer: QgsMapLayer, file_id: str, project_id: str = "project"
 ) -> QgsMapLayer:
-    set_rana_refs(layer, RanaLayerRef(project_id, file_id, descriptor_id=file_id))
+    set_rana_refs(layer, RanaFileLayerRef(project_id, file_id, descriptor_id=file_id))
     return layer
 
 
@@ -66,7 +65,7 @@ def add_file_group(
 def file_id_for_group(group: QgsLayerTreeGroup) -> str:
     """Return the Rana file ID linked to a group's (first) layer."""
     layers = LayerTreeMenuProvider.collect_all_layers([group])
-    ref = get_rana_refs(layers[0])
+    ref = RanaFileLayerRef.from_layer(layers[0])
     assert ref is not None
     return ref.file_id
 
@@ -162,7 +161,7 @@ class FakeStyleItem:
 
 class FakeDataItem:
     def __init__(self, file_id: str):
-        self.rana_ref = RanaLayerRef("project", file_id, descriptor_id=file_id)
+        self.rana_ref = RanaFileLayerRef("project", file_id, descriptor_id=file_id)
         self.layer_name = None
 
 

@@ -25,7 +25,9 @@ flowchart LR
   a set of `(project_id, file_id)` keys, built with `sync_key()`. The stable
   `file_id` is used because the server assigns a new `descriptor_id` on every
   upload. It has `acquire()` (returns `False` if held), `release()` and
-  `is_locked()`. It has no signals and does not know who holds a key.
+  `is_locked()`. It has no signals and does not know who holds a key. Publication
+  downloads use the same registry with a key of `(project_id, local path)`,
+  because publication files are cached separately from the Files tree.
 - [`FileLock`](../rana_qgis_plugin/layer_management/upload_lock.py) is the
   handle for one held key plus the layers made read-only for it. Only the
   `FileLock` releases its key, and only once, so a repeated release cannot
@@ -38,7 +40,7 @@ flowchart LR
 | Check | Effect |
 |-------|--------|
 | Layer tree context menu (`is_locked`) | Disables the sync actions for a file already syncing. Read when the menu opens, so it is not updated live. |
-| `Loader` open/download (`acquire`) | Refuses a second open of a file being uploaded or downloaded. |
+| `Loader` open/download (`acquire`) | Refuses a second open of a file being uploaded or downloaded. A publication download only conflicts with a download of the same local path. |
 | Batch open | Skips files currently being uploaded. |
 | `lock_jobs()` (`acquire`) | Drops a file from the upload, with a warning, if its key is held. |
 | Style upload (`acquire_sync_keys`) | Refuses with "A sync is already in progress." |
@@ -109,6 +111,12 @@ released when `file_downloaded` fires, before the downloaded layer is opened,
 so the new layer is not seen as locked. `taskCompleted` and `taskTerminated`
 release it as well, in case of cancellation, and the release is also done if
 `addTask` raises.
+
+A publication download takes the key `(project_id, local path)` instead
+(`lock_key` of `Loader.download_and_open()`): a publication file is a separate
+copy, so it neither conflicts with an upload of the same Rana file nor blocks
+other publication files. A second open of the same group while it downloads is
+refused with "<file> is already being opened".
 
 ## Layer tree indicators
 

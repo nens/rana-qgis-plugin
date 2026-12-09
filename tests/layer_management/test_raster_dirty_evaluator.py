@@ -9,8 +9,8 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_SYNC_STATE_PROPERTY,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
-    RanaLayerRef,
-    clear_rana_refs,
+    RanaFileLayerRef,
+    clear_rana_file_ref,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
@@ -27,7 +27,7 @@ def _linked_raster(cache_dir: Path, qgis_application) -> tuple[QgsRasterLayer, P
     source_file = source_dir / "raster.tif"
     source_file.write_bytes(b"raster")
     layer = QgsRasterLayer(str(source_file), "raster", "gdal")
-    set_rana_refs(layer, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(layer, RanaFileLayerRef("project", "raster.tif"))
     return layer, source_dir
 
 
@@ -109,7 +109,7 @@ def test_ineligible_raster_is_unknown_and_clears_stale_dirty_flag(
     source) can never be evaluated, so it stays UNKNOWN regardless of any
     pre-existing baseline or stale dirty flag."""
     raster = QgsRasterLayer("/vsimem/nonexistent.tif", "raster", "gdal")
-    set_rana_refs(raster, RanaLayerRef("project", "raster.tif"))
+    set_rana_refs(raster, RanaFileLayerRef("project", "raster.tif"))
     raster.setCustomProperty(DATA_FINGERPRINT_PROPERTY, "stored-baseline")
     raster.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
 
@@ -119,7 +119,7 @@ def test_ineligible_raster_is_unknown_and_clears_stale_dirty_flag(
     )
 
 
-def test_clear_rana_refs_removes_fingerprint_without_changing_vector_dirty_state(
+def test_clear_rana_file_ref_removes_fingerprint_without_changing_vector_dirty_state(
     qgis_application,
 ):
     """Unlinking a layer removes the raster-specific fingerprint baseline
@@ -127,11 +127,11 @@ def test_clear_rana_refs_removes_fingerprint_without_changing_vector_dirty_state
     vector-only data_dirty flag, which belongs to a different tracking
     mechanism (afterCommitChanges, not fingerprinting)."""
     vector = QgsVectorLayer("Point?crs=EPSG:4326", "vector", "memory")
-    set_rana_refs(vector, RanaLayerRef("project", "data.gpkg"))
+    set_rana_refs(vector, RanaFileLayerRef("project", "data.gpkg"))
     vector.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
     vector.setCustomProperty(DATA_FINGERPRINT_PROPERTY, "fingerprint")
 
-    clear_rana_refs(vector)
+    clear_rana_file_ref(vector)
 
     assert vector.customProperty(DATA_FINGERPRINT_PROPERTY) is None
     assert vector.customProperty(DATA_SYNC_STATE_PROPERTY) is None

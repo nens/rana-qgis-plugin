@@ -10,13 +10,13 @@ date: 2026-09-21
 
 The legacy implementation opens scenario WMS layers through the old
 `FileLayerManager` class hierarchy. The active plugin has moved file and layer
-opening toward module-level functions such as `open_rana_raster` and
+opening toward module-level functions such as `open_rana_file_raster` and
 `open_rana_vector_layer`. The old layer-manager classes are not imported by
 the active loader and are only referenced by unreachable legacy code.
 
 ## Decision
 
-Implement a new module-level `open_rana_wms` function. Reuse the legacy WMS
+Implement a new module-level `open_rana_file_wms` function. Reuse the legacy WMS
 URI construction, but use current Rana group helpers to add layers. WMS
 layers remain plain `QgsRasterLayer` instances and do not receive
 `RanaLayerRef` metadata or dirty tracking.

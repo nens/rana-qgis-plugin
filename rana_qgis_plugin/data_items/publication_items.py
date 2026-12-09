@@ -22,6 +22,13 @@ from rana_qgis_plugin.utils.api import (
     get_publication_version_details,
     get_publication_version_files,
 )
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    OpenPublicationLayerRequest,
+    PathSegment,
+    PublicationOpenKind,
+    RanaPublicationFileData,
+)
 from rana_qgis_plugin.utils.generic import get_file_icon_name
 from rana_qgis_plugin.utils.settings import base_url, get_tenant_id
 from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDialog
@@ -30,45 +37,88 @@ if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
 
 
+def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:
+    """Return how a publication layer can be opened, if it can be opened."""
+    data_type = file.get("data_type")
+    if data_type == "raster":
+        return PublicationOpenKind.RASTER
+    if not layer.get("layer_in_file"):
+        return None
+    if data_type == "vector":
+        return PublicationOpenKind.VECTOR_LAYER
+    if data_type == "scenario":
+        return PublicationOpenKind.SCENARIO_WMS
+    return None
+
+
+def has_openable_descendant(item: QgsDataItem) -> bool:
+    """Return whether any layer below ``item`` can be opened from the publication."""
+    if isinstance(item, RanaPublicationLayerDataItem):
+        return item.is_openable()
+    return any(has_openable_descendant(child) for child in item.children())
+
+
 def notify_not_available(loader, action: RanaAction) -> None:
     """Show an info message that a publication action is not available yet."""
     loader.communication.bar_info(f"{action.value} is not available yet")
 
 
-def collect_publication_layers(
+def collect_publication_leaves(
     items: Sequence[QgsDataItem],
 ) -> list[RanaPublicationLayerDataItem]:
-    """Expand maps and folders into their layer items.
+    """Expand maps and folders into all their layer items, in tree order.
 
-    Layers whose file is missing are skipped. Each layer appears once, in
-    selection/tree order, even if it is selected both directly and through a
-    selected ancestor.
+    Each layer appears once, even if it is selected both directly and through
+    a selected ancestor.
     """
-    layers: list[RanaPublicationLayerDataItem] = []
+    leaves: list[RanaPublicationLayerDataItem] = []
     seen: set[int] = set()
 
     def visit(item: QgsDataItem) -> None:
         if isinstance(item, RanaPublicationLayerDataItem):
-            if item.file is not None and id(item) not in seen:
+            if id(item) not in seen:
                 seen.add(id(item))
-                layers.append(item)
+                leaves.append(item)
             return
         for child in item.children():
             visit(child)
 
     for item in items:
         visit(item)
-    return layers
+    return leaves
+
+
+def collect_publication_layers(
+    items: Sequence[QgsDataItem],
+) -> list[RanaPublicationLayerDataItem]:
+    """Expand maps and folders into their layer items whose file exists.
+
+    Layers whose file is missing are skipped. Each layer appears once, in
+    selection/tree order.
+    """
+    return [leaf for leaf in collect_publication_leaves(items) if leaf.file is not None]
 
 
 def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
-    """Open the layers under the given publication items.
+    """Open every openable layer under the given publication items.
 
-    Placeholder until the loader can open publication layers: the layers are
-    resolved, but opening shows the not-available message.
+    The loader receives all layers at once, so it can download each file once.
+    Layers that cannot be opened (unsupported type or missing file) are skipped
+    and counted in a message to the user.
     """
-    collect_publication_layers(items)
-    notify_not_available(loader, RanaAction.OPEN_IN_QGIS)
+    leaves = collect_publication_leaves(items)
+    openable = [leaf for leaf in leaves if leaf.is_openable()]
+    requests = [
+        request
+        for request in (leaf.open_request() for leaf in openable)
+        if request is not None
+    ]
+    loader.open_publication_layers(requests)
+    skipped = len(leaves) - len(openable)
+    if skipped:
+        loader.communication.bar_info(
+            f"Skipped {skipped} layer(s) that cannot be opened from the publication"
+        )
 
 
 class RanaPublicationLayerDataItem(QgsDataItem):
@@ -81,10 +131,14 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         layer: dict,
         file: dict | None,
         path: str,
+        publication: RanaPublicationDataItem,
+        file_tree: list[PathSegment],
     ):
         self.loader = loader
         self.layer = layer
         self.file = file
+        self.publication = publication
+        self.file_tree = file_tree
         super().__init__(
             Qgis.BrowserItemType.Custom, parent, layer["name"], path, "Rana"
         )
@@ -95,26 +149,93 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         else:
             self.setIconName(get_file_icon_name(file["data_type"]))
 
-    def handleDoubleClick(self) -> bool:
-        """Open this layer in QGIS (placeholder until opening is wired)."""
+    def is_openable(self) -> bool:
+        """Return whether this layer can be opened from the publication."""
+        return self.file is not None and (
+            publication_open_kind(self.layer, self.file) is not None
+        )
+
+    def not_openable_message(self) -> str:
+        """Explain to the user why this layer cannot be opened."""
         if self.file is None:
-            return False
-        open_publication_items(self.loader, [self])
+            return f"Could not open {self.layer['name']}: file not found."
+        return f"Opening {self.file['data_type']} from a publication is not supported"
+
+    def handleDoubleClick(self) -> bool:
+        """Open this layer in QGIS through the loader.
+
+        A layer that cannot be opened is reported to the user. True is returned
+        either way: the click has been handled, QGIS should not try its own.
+        """
+        if not self.is_openable():
+            self.loader.communication.bar_warn(self.not_openable_message())
+            return True
+        request = self.open_request()
+        if request is not None:
+            self.loader.open_publication_layers([request])
         return True
 
+    def open_request(self) -> OpenPublicationLayerRequest | None:
+        """Describe opening this layer, or None when that is not possible now."""
+        file = self.file
+        data_type = DataType.from_value(file["data_type"]) if file else None
+        if file is None or data_type is None:
+            return None
+        publication = self.publication
+        if publication.built_version is None:
+            self.loader.communication.bar_warn(
+                f"Could not open {self.layer['name']}: publication not loaded."
+            )
+            return None
+        return OpenPublicationLayerRequest(
+            project=publication.project,
+            publication=publication.publication,
+            publication_version={
+                "publication_id": publication.publication["id"],
+                "version": publication.built_version,
+            },
+            file_data=RanaPublicationFileData(
+                file=file,
+                data_type=data_type,
+                file_tree=self.file_tree,
+                display_name=self.layer["name"],
+                style_id=self.layer.get("style_id"),
+                layer_in_file=self.layer.get("layer_in_file"),
+            ),
+            open_kind=publication_open_kind(self.layer, file),
+        )
+
     def actions(self, parent) -> list:
-        """Return the Open action, only when the layer's file exists."""
+        """Return the Open action, only when the layer's file exists.
+
+        The action is disabled, with an explanatory tooltip, when the file's
+        data type cannot be opened from a publication.
+        """
         if self.file is None:
             return []
         action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
-        action.triggered.connect(lambda: self.handleDoubleClick())
+        if self.is_openable():
+            action.triggered.connect(lambda: self.handleDoubleClick())
+        else:
+            action.setEnabled(False)
+            action.setToolTip(self.not_openable_message())
         return [action]
 
 
 def build_layer_items(
-    parent: QgsDataItem, loader: Loader, layers: list[dict], files_by_id: dict
+    parent: QgsDataItem,
+    loader: Loader,
+    layers: list[dict],
+    files_by_id: dict,
+    publication: RanaPublicationDataItem,
+    file_tree: list[PathSegment],
 ) -> list[QgsDataItem]:
-    """Build publication folder and layer children in API order."""
+    """Build publication folder and layer children in API order.
+
+    ``file_tree`` holds the map and folder segments above ``parent``; each
+    leaf keeps a copy together with its owning publication. A folder's key
+    includes its index because sibling folders can share a name.
+    """
     children: list[QgsDataItem] = []
     for index, layer in enumerate(layers):
         name = layer["name"]
@@ -122,7 +243,12 @@ def build_layer_items(
         if layer["type"] == "folder":
             folder = RanaPublicationFolderDataItem(parent, loader, name, path, [])
             for child in build_layer_items(
-                folder, loader, layer["layers"], files_by_id
+                folder,
+                loader,
+                layer["layers"],
+                files_by_id,
+                publication,
+                [*file_tree, PathSegment(f"{index}:{name}", name)],
             ):
                 folder.addChildItem(child)
             children.append(folder)
@@ -134,6 +260,8 @@ def build_layer_items(
                     layer,
                     files_by_id.get(layer["file_path"]),
                     path,
+                    publication,
+                    file_tree,
                 )
             )
         else:
@@ -174,9 +302,10 @@ class RanaPublicationFolderDataItem(QgsDataItem):
         return super().icon()
 
     def actions(self, parent) -> list:
-        """Return the Open action, which opens every layer below this item."""
+        """Return the Open action, enabled when a layer below this item can be opened."""
         action = QAction(RanaAction.OPEN_IN_QGIS.value, parent)
         action.triggered.connect(lambda: open_publication_items(self.loader, [self]))
+        action.setEnabled(has_openable_descendant(self))
         return [action]
 
 
@@ -377,7 +506,12 @@ class RanaPublicationDataItem(QgsDataItem):
                 is_map=True,
             )
             for child in build_layer_items(
-                map_item, self.loader, map_data["layers"], files_by_id
+                map_item,
+                self.loader,
+                map_data["layers"],
+                files_by_id,
+                self,
+                [PathSegment(f"map:{map_data['map_id']}", map_data["name"])],
             ):
                 map_item.addChildItem(child)
             map_item.setSortKey(f"{index}:{map_data['name'].lower()}")
@@ -401,6 +535,11 @@ class RanaPublicationDataItem(QgsDataItem):
                 )
             elif action is RanaAction.OPEN_IN_QGIS:
                 q_action.triggered.connect(lambda: self.open_all_layers())
+                # Unfetched children cannot be judged yet; bulk open fetches them.
+                q_action.setEnabled(
+                    self.state() != Qgis.BrowserItemState.Populated
+                    or has_openable_descendant(self)
+                )
             elif action is RanaAction.REFRESH:
                 q_action.triggered.connect(lambda: self.full_refresh())
             elif action is RanaAction.PUBLICATION_INFO:
