@@ -73,3 +73,9 @@ own style zip holds one QML per layer in the file.
 - Layer order in the layer panel is not guaranteed to match the Browser: layers of
   different files in one folder open per download, scenario layers first, and downloads
   finish in any order. Deferred.
+
+## Updates
+
+- 2026-12-09: the cache path, the grouping key and the style-zip ordering are replaced
+  by `20261209-1349-publication-files-and-styling-storage` (one download per file per
+  publication, one QML per layer in `styling/`).

@@ -36,21 +36,22 @@ depopulates and rebuilds.
 
 Opened publication layers live under `<project>/publications/<publication>/...`,
 mirroring the Browser. Each group is identified by a `PathSegment(key, name)`: the
-key (`map:<map_id>`, or `<index>:<name>` for folders, so same-named siblings stay
+key (`<index>:<name>` for maps, folders and layers, so same-named siblings stay
 apart) is stored as `rana/path_segment` and the name is what the layer panel shows.
 Layers carry a `RanaPublicationLayerRef` (publication id, node path built from the
-segment keys, file refs) and the publication group carries the last opened version.
+keys of map, folders and layer, file refs) and the publication group carries the last opened version.
 Which nodes are openable is decided by one function, `publication_open_kind`. Vector
 publication layers are read-only.
 
 Browser items only build `OpenPublicationLayerRequest`s and hand all of them to
 `Loader.open_publication_layers` at once, for a double-click as well as for bulk
-Open. The loader groups requests by download target (project, publication, file and
-folder keys), asks for confirmation above 10 downloads, and downloads each file once;
-one callback then opens every layer of that file. Scenario layers stream from WMS and
-are not downloaded. Publication downloads are cached under
-`publications/<publication name>_<publication id>/<segment keys>/...` and lock on
-that local path, so they do not conflict with uploads of the same file.
+Open. The loader groups requests by download target (project, publication, file),
+asks for confirmation above 10 downloads, and downloads each file once per
+publication; one callback then opens every layer of that file. Scenario layers stream
+from WMS and are not downloaded. Publication downloads are cached under
+`publications/<publication name>_<publication id>/`: data in `files/<rana file path>`,
+one QML per layer in `styling/<node path keys>.qml` (no sidecars). Downloads lock on
+the local data path, so they do not conflict with uploads of the same file.
 
 Not implemented yet: removal, rename and move restrictions for publication layers
 (feat_567), and style sync and the dirty badge for them (feat_566).

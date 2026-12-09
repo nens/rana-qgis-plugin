@@ -59,3 +59,10 @@ layer panel shows. `RanaPublicationFileData.file_tree` is a list of segments.
 - The last part of the node path is still a display name, so two layers with the same
   name in one folder share a node path. Only relevant for sync (feat_566).
 - Groups from before this change are not matched (project saving is not supported).
+
+## Updates
+
+- 2026-12-09: maps are keyed `<index>:<name>` instead of `map:<map_id>`, and the layer
+  gets its own `<index>:<name>` segment, so the node path is built from keys only
+  (`20261209-1410-publication-index-keys-and-layer-segment`). The cache path no longer
+  uses the keys for data (`20261209-1349-publication-files-and-styling-storage`).
