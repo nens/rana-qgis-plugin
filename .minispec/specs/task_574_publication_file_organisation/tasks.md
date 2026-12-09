@@ -107,7 +107,7 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
 
 ## Progress
 - [x] Task 1: Index keys for maps and a segment per layer
-- [ ] Task 2: Publication path helpers
+- [x] Task 2: Publication path helpers
 - [ ] Task 3: Select one QML per publication layer
 - [ ] Task 4: Publication downloader writes `files/` and `styling/`
 - [ ] Task 5: Open with explicit QML path; group downloads per publication file

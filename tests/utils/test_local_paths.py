@@ -129,6 +129,34 @@ def test_get_local_publication_file_path():
     )
 
 
+def test_get_local_publication_data_path_mirrors_rana_path():
+    rana_root = f"/root/Rana/{RANA_PROJECTS_DIR_NAME}/"
+    path = local_paths.get_local_publication_data_path(
+        "foo", "map_1", "rasters/2024/dem.tif"
+    )
+    assert path == rana_root + "foo/publications/map_1/files/rasters/2024/dem.tif"
+
+
+def test_get_local_publication_data_path_distinct_for_same_name():
+    path_2024 = local_paths.get_local_publication_data_path(
+        "foo", "map_1", "rasters/2024/dem.tif"
+    )
+    path_2020 = local_paths.get_local_publication_data_path(
+        "foo", "map_1", "rasters/2020/dem.tif"
+    )
+    assert path_2024 != path_2020
+
+
+def test_get_local_publication_style_path():
+    rana_root = f"/root/Rana/{RANA_PROJECTS_DIR_NAME}/"
+    path = local_paths.get_local_publication_style_path(
+        "foo", "map_1", ["0:Overview", "1:Base", "0:DEM"]
+    )
+    assert (
+        path == rana_root + "foo/publications/map_1/styling/0_Overview/1_Base/0_DEM.qml"
+    )
+
+
 def test_get_local_results_dir_no_local_data(
     tmp_path, result_folder_info, results_folder_subpath
 ):
