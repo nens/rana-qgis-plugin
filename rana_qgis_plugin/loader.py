@@ -247,7 +247,10 @@ class Loader(QObject):
             )
             if layer_item.data_type in [DataType.vector, DataType.raster]:
                 downloader = RanaFileDownloader(
-                    project, layer_item.file, download_context=context
+                    project,
+                    layer_item.file,
+                    download_context=context,
+                    ref=layer_item.file.get("ref"),
                 )
                 downloaders.append(downloader)
                 local_item = LocalPublicationFileData.from_file_data(
