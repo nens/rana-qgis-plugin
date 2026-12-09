@@ -206,7 +206,7 @@ feedback).
 - **Style API.** The plugin reads the top-level `style_id` of a layer node, which the
   API spec marks deprecated and read-only (`properties.style_id` is the writable
   field), and fetches styles through `GET .../publications/{id}/styles/{style_id}/...`,
-  also marked deprecated in favour of `GET /tenants/{t}/styles/{style_id}/...`. To be
-  checked against a real publication response.
+  also marked deprecated in favour of `GET /tenants/{t}/styles/{style_id}/...`. The
+  style ID comes from the layer in the specific publication version being opened.
 - **Wording** for a vector layer without `layer_in_file`: it gets "Opening vector from
   a publication is not supported", which reads oddly.

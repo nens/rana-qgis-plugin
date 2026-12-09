@@ -178,12 +178,7 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
     def get_style_zip_for(self, style_id: Optional[str]) -> Optional[bytes]:
         """Fetch the publication style, or the file style when there is none."""
         if style_id:
-            return get_publication_style(
-                self.publication_version["publication_id"],
-                style_id,
-                self.publication_version["version"],
-                "qml.zip",
-            )
+            return get_publication_style(style_id, "qml.zip")
         file_context = FileDownloadContext(
             self.project_slug,
             file_id=self.file_data.file["id"],

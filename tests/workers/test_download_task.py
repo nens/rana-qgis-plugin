@@ -180,7 +180,7 @@ def postprocess_publication_layers(
         ),
         patch(
             "rana_qgis_plugin.workers.download.get_publication_style",
-            side_effect=lambda pub, style_id, version, name: styles[style_id],
+            side_effect=lambda style_id, name: styles[style_id],
         ) as publication_style,
         patch(
             "rana_qgis_plugin.workers.download.get_file_descriptor_style",
