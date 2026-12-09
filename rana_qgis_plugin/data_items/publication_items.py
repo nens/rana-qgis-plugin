@@ -494,7 +494,10 @@ class RanaPublicationDataItem(QgsDataItem):
             self.error_signals.fetch_error_occurred.emit(str(error), True)
             return [QgsErrorItem(self, "Failed to load publication", self.path())]
 
-        files_by_id = {item["file"]["id"]: item["file"] for item in files["items"]}
+        files_by_id = {
+            item["file"]["id"]: {**item["file"], "ref": item["ref"]}
+            for item in files["items"]
+        }
         maps = []
         for index, map_data in enumerate(version["maps"]):
             map_item = RanaPublicationFolderDataItem(
