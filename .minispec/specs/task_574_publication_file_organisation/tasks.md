@@ -28,9 +28,9 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
   `tests/data_items/test_publication_items.py`, `tests/**/test_layer_manager.py`
 - **Description:** Map `PathSegment` key and Browser item path become
   `<index>:<name>` (index in `version["maps"]`) instead of `map:<map_id>`. Each layer
-  item gets its own `PathSegment(<index>:<name>, name)`, stored as `segment` on
-  `RanaPublicationFileData` (`file_tree` keeps meaning "groups above the layer").
-  `publication_layer_path_and_ref` builds `node_path` from `file_tree` keys + the layer
+  item gets its own `PathSegment(<index>:<name>, name)`, stored as `layer_segment` on
+  `RanaPublicationFileData` (`parent_segments` keeps meaning "groups above the layer").
+  `publication_layer_path_and_ref` builds `node_path` from `parent_segments` keys + the layer
   segment key. Update the `PathSegment` docstring.
 - **Depends on:** None
 - **Acceptance:** Sibling maps/layers with the same name get distinct keys and node
@@ -106,7 +106,7 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
 - Style upload regenerates QMLs from layers; no change needed there.
 
 ## Progress
-- [ ] Task 1: Index keys for maps and a segment per layer
+- [x] Task 1: Index keys for maps and a segment per layer
 - [ ] Task 2: Publication path helpers
 - [ ] Task 3: Select one QML per publication layer
 - [ ] Task 4: Publication downloader writes `files/` and `styling/`

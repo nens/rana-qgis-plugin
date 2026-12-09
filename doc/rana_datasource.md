@@ -125,8 +125,8 @@ kept. The Refresh action on a publication depopulates it and rebuilds it fully.
 ### Maps, folders and publication layers
 
 `RanaPublicationFolderDataItem` is used for maps and folders. It is not fertile: its
-children are created at construction and it is marked populated. Maps use the path
-segment `map:<map_id>`. Folders and layers use `<index>:<name>`, where the name is
+children are created at construction and it is marked populated. Maps, folders and
+layers use the path segment `<index>:<name>`, where the name is
 processed with `QgsDataItem.pathComponent()`. The index makes paths unique even
 when sibling names are identical.
 

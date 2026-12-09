@@ -2460,7 +2460,7 @@ class Loader(QObject):
                     request.project["id"],
                     request.publication["id"],
                     request.file_data.file["id"],
-                    tuple(segment.key for segment in request.file_data.file_tree),
+                    tuple(segment.key for segment in request.file_data.parent_segments),
                 )
                 downloads.setdefault(key, []).append(request)
             else:

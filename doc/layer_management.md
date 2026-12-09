@@ -106,7 +106,7 @@ owner.
 Publication layers use the tree `<project>/publications/<publication>/<map>/<folder…>`,
 mirroring the Browser. The project and `publications` groups are shared by all
 publications of a project; the groups below carry `rana/project_id` and
-`rana/publication_id`. Maps use the key `map:<map_id>` and folders
+`rana/publication_id`. Maps and folders use the key
 `<index>:<name>`, the same segments as the Browser items, so same-named
 sibling maps or folders stay separate groups. The publication group carries
 `rana/publication_version`, the version of the most recent open; the groups
@@ -131,8 +131,8 @@ holds:
 - vector layer ID, where applicable.
 
 A publication reference (`RanaPublicationLayerRef`) holds the project ID,
-publication ID, Rana file path, a node path (the keys of the map and folders
-plus the layer name, for example `map:12/0:foo/Layer`), the descriptor ID and
+publication ID, Rana file path, a node path (the keys of the map, folders
+and layer, for example `0:Map/0:foo/0:Layer`), the descriptor ID and
 the layer name in the file. The metadata model for publication layers is not
 final.
 

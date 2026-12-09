@@ -72,9 +72,9 @@ stay for `legacy/loader.py`.
 
 ### Publication layer data (`data_items/publication_items.py`, `utils/data_models.py`)
 `build_layer_items` and the map loop build index keys for maps and give each layer its
-own `PathSegment`, stored on `RanaPublicationFileData` next to `file_tree` (which keeps
+own `PathSegment`, stored on `RanaPublicationFileData` next to `parent_segments` (which keeps
 meaning "groups above the layer"). The node path and style path are derived from
-`file_tree` + the layer segment.
+`parent_segments` + `layer_segment`.
 
 ### Download (`workers/download.py`)
 - `PublicationFileDownloadContext.local_file_path` → `files/<rana path>`.

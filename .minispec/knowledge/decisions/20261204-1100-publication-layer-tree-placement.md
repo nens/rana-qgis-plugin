@@ -51,7 +51,7 @@ Remaining bullets (tree, matching, re-open) still apply:
 - Tree: `<project>/publications/<publication>/<map>/<folder…>/<layer>`; no extra
   file group (a publication layer is already a single sub-layer/raster/WMS layer).
 - Groups are tagged and matched by path segment, using the Browser item path
-  segments (`map:<map_id>`, `<index>:<name>`, see
+  segments (`<index>:<name>`, see
   `20261130-1630-publication-item-paths`); the publication group additionally
   carries `rana/publication_id` and `rana/publication_version`.
 - Re-opening an already open node replaces the layer (fresh download + style).

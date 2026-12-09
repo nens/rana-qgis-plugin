@@ -46,7 +46,8 @@ def make_file_data(style_id: str | None = None) -> RanaPublicationFileData:
     return RanaPublicationFileData(
         file=FILE_ITEM,
         data_type=DataType.vector,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Roads", "Roads"),
         display_name="Roads",
         style_id=style_id,
         layer_in_file="points",
@@ -85,7 +86,9 @@ def test_open_publication_layers_opens_vector(tmp_path: Path, qgis_application):
     assert layer.name() == "Roads"
     assert layer.readOnly()
     assert layer.customProperty("rana/publication_id") == "pub-1"
-    assert layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/Roads"
+    assert (
+        layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/0:Roads"
+    )
     assert layer.customProperty("rana/file_id") == "roads/roads.gpkg"
     assert layer.customProperty("rana/descriptor_id") == "desc-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
@@ -121,7 +124,10 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
     ):
         for index in (0, 1):
             file_data = make_file_data()
-            file_data.file_tree = [map_segment, PathSegment(f"{index}:Foo", "Foo")]
+            file_data.parent_segments = [
+                map_segment,
+                PathSegment(f"{index}:Foo", "Foo"),
+            ]
             loader.open_publication_layers(
                 [open_request(file_data, PublicationOpenKind.VECTOR_LAYER)]
             )
@@ -148,7 +154,8 @@ def test_open_publication_raster_is_read_only_with_metadata(
     file_data = RanaPublicationFileData(
         file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
         data_type=DataType.raster,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Dem", "Dem"),
         display_name="Dem",
         style_id=None,
         layer_in_file=None,
@@ -180,7 +187,7 @@ def test_open_publication_raster_is_read_only_with_metadata(
     assert layer.type() == QgsMapLayerType.RasterLayer
     assert layer.name() == "Dem"
     assert layer.customProperty("rana/publication_id") == "pub-1"
-    assert layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/Dem"
+    assert layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/0:Dem"
     assert layer.customProperty("rana/file_id") == "dem/dem.tif"
     assert layer.customProperty("rana/descriptor_id") == "desc-2"
     assert layer.customProperty("rana/layer_in_file") is None
@@ -198,7 +205,8 @@ def test_open_publication_raster_applies_style_before_metadata(
     file_data = RanaPublicationFileData(
         file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
         data_type=DataType.raster,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Dem", "Dem"),
         display_name="Dem",
         style_id=None,
         layer_in_file=None,
@@ -253,7 +261,8 @@ def make_scenario_file_data(
     return RanaPublicationFileData(
         file=SCENARIO_FILE_ITEM,
         data_type=DataType.scenario,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Run 1", "Run 1"),
         display_name="Run 1",
         layer_in_file=layer_in_file,
     )
@@ -297,7 +306,7 @@ def test_open_publication_layers_streams_scenario_from_wms(
         project_id="project",
         publication_id="pub-1",
         file_id="scenarios/run-1",
-        node_path="map:1/0:Folder/Run 1",
+        node_path="map:1/0:Folder/0:Run 1",
         descriptor_id="desc-1",
         layer_in_file="velocity",
     )
@@ -400,7 +409,11 @@ def make_layer_request(
     file_data = RanaPublicationFileData(
         file={**FILE_ITEM, "id": file_id},
         data_type=DataType.vector,
-        file_tree=[PathSegment("map:1", "Map"), PathSegment(f"0:{folder}", folder)],
+        parent_segments=[
+            PathSegment("map:1", "Map"),
+            PathSegment(f"0:{folder}", folder),
+        ],
+        layer_segment=PathSegment(f"0:{layer_in_file}", layer_in_file),
         display_name=layer_in_file,
         layer_in_file=layer_in_file,
     )

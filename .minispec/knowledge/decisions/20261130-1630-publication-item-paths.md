@@ -39,7 +39,8 @@ Display names are always the API `name`. Paths:
 
 - Publications root: `<project path>/publications`
 - Publication: `<root>/<publication id>`
-- Map: `<publication>/map:<map_id>`
+- Map: `<publication>/<index>:<name>` (index = 0-based position in `maps[]`; name
+  passed through `QgsDataItem.pathComponent()`; was `map:<map_id>`, see Updates)
 - Folder / layer: `<parent>/<index>:<name>` (`index` = 0-based position in the
   parent's `layers[]`; `name` passed through `QgsDataItem.pathComponent()` so `/`
   cannot break the hierarchy)
@@ -48,3 +49,8 @@ Display names are always the API `name`. Paths:
 
 - No duplicate-name handling needed.
 - If the backend adds ids for folders/layers, they can replace `<index>:<name>`.
+
+## Updates
+
+- 2026-12-09: maps are keyed `<index>:<name>` like folders and layers
+  (`20261209-1410-publication-index-keys-and-layer-segment`).

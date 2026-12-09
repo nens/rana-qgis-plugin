@@ -163,7 +163,8 @@ def postprocess_publication_layers(
         RanaPublicationFileData(
             file=PUBLICATION_FILE,
             data_type=DataType.vector,
-            file_tree=[PathSegment("map:1", "Map")],
+            parent_segments=[PathSegment("0:Map", "Map")],
+            layer_segment=PathSegment(f"0:{name}", name),
             display_name=name,
             style_id=style_id,
             layer_in_file=name,

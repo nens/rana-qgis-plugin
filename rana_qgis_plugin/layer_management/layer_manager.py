@@ -324,13 +324,13 @@ def publication_layer_path_and_ref(
 
     The path runs from the project group through ``publications`` and the
     publication to the layer's map and folders. The reference's node path
-    uses the segment keys, so same-named sibling folders stay distinct.
+    uses the segment keys, so same-named siblings stay distinct.
     """
     parents = [
         PathSegment.from_name(project["name"]),
         PathSegment.from_name("publications"),
         PathSegment.from_name(publication["name"]),
-        *file_data.file_tree,
+        *file_data.parent_segments,
     ]
     file_item = file_data.file
     ref = RanaPublicationLayerRef(
@@ -338,7 +338,8 @@ def publication_layer_path_and_ref(
         publication_id=publication["id"],
         file_id=file_item["id"],
         node_path="/".join(
-            [*(segment.key for segment in file_data.file_tree), file_data.display_name]
+            segment.key
+            for segment in [*file_data.parent_segments, file_data.layer_segment]
         ),
         descriptor_id=file_item.get("descriptor_id"),
         layer_in_file=file_data.layer_in_file,

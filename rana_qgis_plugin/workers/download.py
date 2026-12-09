@@ -153,7 +153,7 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
                 self.file_data.file["id"],
                 [
                     self.publication_folder,
-                    *(segment.key for segment in self.file_data.file_tree),
+                    *(segment.key for segment in self.file_data.parent_segments),
                 ],
             )
         )

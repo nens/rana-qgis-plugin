@@ -48,7 +48,7 @@ layer items `<index>:<name>` in their item path
 
 **Option B.** The key (`map:<map_id>`, `<index>:<name>`) is stored as
 `rana/path_segment` and identifies the group among its siblings; the name is what the
-layer panel shows. `RanaPublicationFileData.file_tree` is a list of segments.
+layer panel shows. `RanaPublicationFileData.parent_segments` is a list of segments.
 
 ## Consequences
 
