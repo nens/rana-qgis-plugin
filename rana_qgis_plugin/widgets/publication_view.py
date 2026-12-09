@@ -329,7 +329,7 @@ class PublicationView(QWidget):
             self.current_version = None
         if self.current_version:
             self.file_map = {
-                item["file"]["id"]: item["file"]
+                item["file"]["id"]: {**item["file"], "ref": item["ref"]}
                 for item in get_publication_version_files(
                     self.publication["id"], self.current_version["version"]
                 )["items"]

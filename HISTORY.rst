@@ -8,6 +8,7 @@ History
 - Remove Lizard download option from results browser (nens/rana#5361)
 - Remove "Project" field from Simulation Wizard (nens/rana#3121)
 - Let user set folder for simulation results (nens/rana#3121)
+- Use file as added to publication instead of latest (nens/rana-qgis-plugin#568)
 
 
 1.2.25 (2026-11-19)

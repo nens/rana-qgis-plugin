@@ -280,15 +280,23 @@ class RanaDownloader(BaseDownloader):
     """
 
     def __init__(
-        self, project: dict, file: dict, download_context: AbstractDownloadContext
+        self,
+        project: dict,
+        file: dict,
+        download_context: AbstractDownloadContext,
+        ref: Optional[str] = None,
     ):
         super().__init__(download_context)
         self.project = project
         self.file = file
+        self.ref = ref
 
     @property
     def url(self) -> Optional[str]:
-        return get_tenant_file_url(self.project["id"], {"path": self.file["id"]})
+        params = {"path": self.file["id"]}
+        if self.ref:
+            params["ref"] = self.ref
+        return get_tenant_file_url(self.project["id"], params)
 
     @property
     def file_id(self) -> str:
