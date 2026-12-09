@@ -15,6 +15,7 @@ function for the downloaded resource:
 - `open_rana_file_vector_layer()` opens one named vector layer; and
 - `open_rana_file_raster()` opens a raster file;
 - `open_rana_file_wms()` adds the WMS layers of a descriptor (its `wms` link) to the Rana layer tree, skipping layers that are invalid or lack code, name or label; and
+- `open_rana_publication_vector_layer()`, `open_rana_publication_raster()` and `open_rana_publication_wms()` open one publication layer, read-only for data, into its publication group (see [Publication layers](#publication-layers)); and
 - `open_rana_schematisation()` loads a downloaded schematisation revision (or the WIP revision) into the schematisation editor and tags its group (see below).
 - `open_scenario_results_in_results_analysis()` opens a scenario using the Results Analysis plugin. See [`scenario_results.md`](scenario_results.md) for all details.
 
@@ -23,7 +24,21 @@ WMS opening is module-level, see
 
 The functions receive the local file path, Rana reference, and display-path
 segments. They create QGIS layers, add them to the current project, and attach
-dirty-state tracking to each linked layer.
+dirty-state tracking to each linked file layer.
+
+## Publication layers
+
+Publication layers are opened through `Loader.open_publication_layers()`, which
+receives all layers to open at once, downloads each file only once and then
+calls the `open_rana_publication_*` functions for every layer of it (see
+[`download_workers.md`](download_workers.md#opening-publication-layers)).
+Vector layers are made read-only with `setReadOnly(True)`; the publication
+style, if any, is applied before the Rana reference is written, so the style
+cannot overwrite it. Scenario layers stream from WMS and are not downloaded.
+Publication layers are not linked to a Rana file for syncing: they carry a
+publication reference instead (see [Rana references](#rana-references)).
+`publication_layer_path_and_ref()` builds the group path and the reference for
+a publication layer.
 
 ## Schematisation opening and saving
 
@@ -78,6 +93,25 @@ not display names alone. Reopening a file therefore reuses matching groups
 without creating duplicate hierarchies, while same-named paths from different
 projects remain distinct.
 
+Each step of a path is a `PathSegment(key, name)`: the key is stored as the
+group's `rana/path_segment` and identifies the group among its siblings, the
+name is what the layer panel shows. File paths are unique within a folder, so
+file groups use the name as key. A group without a path segment but with the
+same name, for example one the schematisation editor created by name, is
+adopted and tagged instead of duplicated, unless it already belongs to another
+owner.
+
+### Publication groups
+
+Publication layers use the tree `<project>/publications/<publication>/<map>/<folder…>`,
+mirroring the Browser. The project and `publications` groups are shared by all
+publications of a project; the groups below carry `rana/project_id` and
+`rana/publication_id`. Maps use the key `map:<map_id>` and folders
+`<index>:<name>`, the same segments as the Browser items, so same-named
+sibling maps or folders stay separate groups. The publication group carries
+`rana/publication_version`, the version of the most recent open; the groups
+below it carry none. Re-opening a layer replaces it in place.
+
 Vector files use the OGR provider and a `path|layername=...` data-source URI.
 Raster files create one `QgsRasterLayer`. If downloaded QML styling is
 available, it is applied while the layer is created.
@@ -85,7 +119,9 @@ available, it is applied while the layer is created.
 ## Rana references
 
 Each opened layer stores its Rana reference as QGIS custom properties under the
-`rana/` namespace:
+`rana/` namespace. The reference kind (`rana/ref_kind`) is `file` for layers
+opened from Files and `publication` for publication layers. A file reference
+holds:
 
 - project ID;
 - project name (`rana/project_name`, optional: absent on layers linked
@@ -93,6 +129,12 @@ Each opened layer stores its Rana reference as QGIS custom properties under the
 - Rana file path;
 - file descriptor ID; and
 - vector layer ID, where applicable.
+
+A publication reference (`RanaPublicationLayerRef`) holds the project ID,
+publication ID, Rana file path, a node path (the keys of the map and folders
+plus the layer name, for example `map:12/0:foo/Layer`), the descriptor ID and
+the layer name in the file. The metadata model for publication layers is not
+final.
 
 The reference helpers provide set, get, clear, and linked-state operations.
 Custom properties persist with the QGIS project, so no separate reference
