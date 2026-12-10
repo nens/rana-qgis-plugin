@@ -3,6 +3,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from rana_qgis_plugin.utils.data_models import (
     DataType,
     PathSegment,
@@ -12,7 +14,8 @@ from rana_qgis_plugin.workers.download import (
     DownloadTask,
     PublicationFileDownloadContext,
     RanaFileDownloader,
-    select_layer_qml,
+    select_raster_qml,
+    select_vector_qml,
 )
 
 
@@ -231,120 +234,50 @@ def test_postprocess_keeps_own_style_when_other_layer_uses_file_style(tmp_path: 
     assert written == {"a.qml": "<qgis>own-a</qgis>", "b.qml": "<qgis>file-b</qgis>"}
 
 
-def test_select_layer_qml_vector_from_file_zip_uses_layer_name():
-    file_zip = _style_zip(**{"other.qml": "<o/>", "points.qml": "<p/>"})
-
-    assert select_layer_qml(DataType.vector, "a.gpkg", "points", None, file_zip) == (
-        "points.qml",
-        b"<p/>",
-    )
-
-
-def test_select_layer_qml_vector_without_matching_entry_returns_none():
-    file_zip = _style_zip(**{"other.qml": "<o/>"})
-
-    assert select_layer_qml(DataType.vector, "a.gpkg", "points", None, file_zip) is None
+@pytest.mark.parametrize(
+    "zip_items",
+    [
+        {"other.qml": "<b/>", "points.qml": "<p/>"},
+        {"points.qml": "<p/>"},
+        {"styles/points.qml": "<p/>"},
+    ],
+)
+def test_select_vector_qml(zip_items):
+    zip_bytes = _style_zip(**zip_items)
+    assert select_vector_qml(zip_bytes, "points") == b"<p/>"
 
 
-def test_select_layer_qml_vector_without_layer_name_returns_none():
-    file_zip = _style_zip(**{"points.qml": "<p/>"})
-
-    assert select_layer_qml(DataType.vector, "a.gpkg", None, None, file_zip) is None
-
-
-def test_select_layer_qml_raster_prefers_physical_quantity():
-    file_zip = _style_zip(**{"dem.qml": "<stem/>", "physical_quantity.qml": "<pq/>"})
-
-    assert select_layer_qml(DataType.raster, "dem.tif", None, None, file_zip) == (
-        "physical_quantity.qml",
-        b"<pq/>",
-    )
+def test_select_vector_qml_never_falls_back_to_another_layer():
+    zip_bytes = _style_zip(**{"roads.qml": "<r/>"})
+    assert select_vector_qml(zip_bytes, "points") is None
 
 
-def test_select_layer_qml_raster_falls_back_to_file_stem():
-    file_zip = _style_zip(**{"dem.qml": "<stem/>"})
-
-    assert select_layer_qml(DataType.raster, "dem.tif", None, None, file_zip) == (
-        "dem.qml",
-        b"<stem/>",
-    )
+def test_select_vector_qml_without_zip_returns_none():
+    assert select_vector_qml(None, "points") is None
 
 
-def test_select_layer_qml_raster_without_matching_entry_returns_none():
-    file_zip = _style_zip(**{"other.qml": "<o/>"})
-
-    assert select_layer_qml(DataType.raster, "dem.tif", None, None, file_zip) is None
-
-
-def test_select_layer_qml_publication_zip_with_single_qml_uses_it():
-    publication_zip = _style_zip(**{"anything.qml": "<x/>"})
-
-    assert select_layer_qml(
-        DataType.vector, "a.gpkg", "points", publication_zip, None
-    ) == (
-        "anything.qml",
-        b"<x/>",
-    )
-
-
-def test_select_layer_qml_publication_zip_with_several_qmls_matches_layer_name():
-    publication_zip = _style_zip(**{"a.qml": "<a/>", "points.qml": "<p/>"})
-
-    assert select_layer_qml(
-        DataType.vector, "a.gpkg", "points", publication_zip, None
-    ) == (
-        "points.qml",
-        b"<p/>",
-    )
+@pytest.mark.parametrize(
+    "zip_items, expected_result_layer",
+    [
+        (["physical_quantity", "dem"], "physical_quantity.qml"),
+        (["other", "dem"], "dem.qml"),
+        (["dem"], "dem.qml"),
+        (["styles/dem"], "dem.qml"),
+    ],
+)
+def test_select_raster_qml(zip_items, expected_result_layer):
+    qml_contents = "<p/>"
+    zip_bytes = _style_zip(**{f"{layer}.qml": qml_contents for layer in zip_items})
+    result = select_raster_qml(zip_bytes, "dem.tif")
+    assert result is not None
+    assert result[0] == expected_result_layer
+    assert result[1].decode("utf-8") == qml_contents
 
 
-def test_select_layer_qml_publication_zip_with_several_qmls_and_no_match_returns_none():
-    publication_zip = _style_zip(**{"a.qml": "<a/>", "b.qml": "<b/>"})
-
-    assert (
-        select_layer_qml(DataType.raster, "dem.tif", "points", publication_zip, None)
-        is None
-    )
+def test_select_raster_qml_ignores_other_qmls_and_files():
+    zip_bytes = _style_zip(**{"anything.qml": "<x/>", "colormap.json": "{}"})
+    assert select_raster_qml(zip_bytes, "dem.tif") is None
 
 
-def test_select_layer_qml_publication_zip_ignores_colormap_json():
-    publication_zip = _style_zip(**{"dem.qml": "<d/>", "colormap.json": "{}"})
-
-    assert select_layer_qml(
-        DataType.raster, "dem.tif", None, publication_zip, None
-    ) == (
-        "dem.qml",
-        b"<d/>",
-    )
-
-
-def test_select_layer_qml_publication_zip_takes_precedence_over_file_zip():
-    publication_zip = _style_zip(**{"pub.qml": "<pub/>"})
-    file_zip = _style_zip(**{"points.qml": "<file/>"})
-
-    assert select_layer_qml(
-        DataType.vector, "a.gpkg", "points", publication_zip, file_zip
-    ) == (
-        "pub.qml",
-        b"<pub/>",
-    )
-
-
-def test_select_layer_qml_ignores_directory_prefixes_in_entry_names():
-    publication_zip = _style_zip(**{"styles/nested/points.qml": "<p/>"})
-    file_zip = _style_zip(**{"styles/dem.qml": "<d/>"})
-
-    assert select_layer_qml(
-        DataType.vector, "a.gpkg", "points", publication_zip, None
-    ) == (
-        "points.qml",
-        b"<p/>",
-    )
-    assert select_layer_qml(DataType.raster, "dem.tif", None, None, file_zip) == (
-        "dem.qml",
-        b"<d/>",
-    )
-
-
-def test_select_layer_qml_missing_zips_returns_none():
-    assert select_layer_qml(DataType.raster, "dem.tif", None, None, None) is None
+def test_select_raster_qml_without_zip_returns_none():
+    assert select_raster_qml(None, "dem.tif") is None

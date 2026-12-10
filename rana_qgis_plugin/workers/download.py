@@ -117,55 +117,46 @@ class FileDownloadContext(AbstractDownloadContext):
         return get_file_descriptor_style(self.file_descriptor_id, "qml.zip")
 
 
-def select_layer_qml(
-    data_type: DataType,
-    file_name: str,
-    layer_in_file: str | None,
-    publication_zip: bytes | None,
-    file_zip: bytes | None,
-) -> tuple[str, bytes] | None:
-    """Pick the QML (entry name, content) to apply to a publication file layer.
+def select_vector_qml(zip_bytes: bytes | None, layer_in_file: str) -> bytes | None:
+    """Return the QML of a vector layer from a style zip, matched by name.
 
-    With a publication style zip: the only .qml in it, or else '<layer_in_file>.qml'.
-    Without one, vector: '<layer_in_file>.qml' from the file zip.
-    Without one, raster: 'physical_quantity.qml', else '<file stem>.qml'.
-    Entries are matched by base name; directories and non-.qml entries are ignored.
+    Only '<layer_in_file>.qml' qualifies, wherever it sits in the zip. A file
+    style zip holds the styles of several layers, so another layer's QML must
+    never be used as a fallback.
     """
-    if data_type not in (DataType.vector, DataType.raster):
+    if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
         return None
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
+        for info in zip_file.infolist():
+            if not info.is_dir() and Path(info.filename).name == f"{layer_in_file}.qml":
+                return zip_file.read(info)
+    return None
 
-    def read_qml(zip_bytes: bytes | None, pick) -> tuple[str, bytes] | None:
-        """Read only the entry that ``pick`` chooses among the zip's .qml names."""
-        if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
-            return None
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
-            entries = {
-                Path(info.filename).name: info
-                for info in zip_file.infolist()
-                if not info.is_dir() and Path(info.filename).suffix == ".qml"
-            }
-            name = pick(list(entries))
-            return (name, zip_file.read(entries[name])) if name in entries else None
 
-    layer_qml = f"{layer_in_file}.qml" if layer_in_file else None
-    if publication_zip is not None:
-        return read_qml(
-            publication_zip,
-            lambda names: names[0] if len(names) == 1 else layer_qml,
-        )
-    if data_type == DataType.vector:
-        return read_qml(file_zip, lambda names: layer_qml)
-    return read_qml(
-        file_zip,
-        lambda names: next(
-            (
-                name
-                for name in ("physical_quantity.qml", f"{Path(file_name).stem}.qml")
-                if name in names
-            ),
-            None,
-        ),
-    )
+def select_raster_qml(
+    zip_bytes: bytes | None, file_name: str
+) -> tuple[str, bytes] | None:
+    """Return the (entry name, QML) of a raster from a style zip.
+
+    'physical_quantity.qml' (the server's default style, to be rescaled) wins
+    over '<file stem>.qml' (a style uploaded from QGIS). Any other entry is
+    ignored. Entries are matched by base name, wherever they sit in the zip.
+    """
+    if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+        return None
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
+        infos = {
+            Path(info.filename).name: info
+            for info in zip_file.infolist()
+            if not info.is_dir()
+        }
+        pq_qml = "physical_quantity.qml"
+        stem_qml = f"{Path(file_name).stem}.qml"
+        if pq_qml in infos:
+            return pq_qml, zip_file.read(infos[pq_qml])
+        elif stem_qml in infos:
+            return stem_qml, zip_file.read(infos[stem_qml])
+    return None
 
 
 class PublicationFileDownloadContext(AbstractDownloadContext):
