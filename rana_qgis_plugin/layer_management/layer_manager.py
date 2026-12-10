@@ -324,13 +324,13 @@ def publication_layer_path_and_ref(
 
     The path runs from the project group through ``publications`` and the
     publication to the layer's map and folders. The reference's node path
-    uses the segment keys, so same-named sibling folders stay distinct.
+    uses the segment keys, so same-named siblings stay distinct.
     """
     parents = [
         PathSegment.from_name(project["name"]),
         PathSegment.from_name("publications"),
         PathSegment.from_name(publication["name"]),
-        *file_data.file_tree,
+        *file_data.parent_segments,
     ]
     file_item = file_data.file
     ref = RanaPublicationLayerRef(
@@ -338,7 +338,8 @@ def publication_layer_path_and_ref(
         publication_id=publication["id"],
         file_id=file_item["id"],
         node_path="/".join(
-            [*(segment.key for segment in file_data.file_tree), file_data.display_name]
+            segment.key
+            for segment in [*file_data.parent_segments, file_data.layer_segment]
         ),
         descriptor_id=file_item.get("descriptor_id"),
         layer_in_file=file_data.layer_in_file,
@@ -407,8 +408,12 @@ def open_raster_layer_from_file(
     local_file_path: str,
     display_name: str,
     group: QgsLayerTreeGroup,
+    qml_path: Optional[Path] = None,
 ) -> Optional[QgsRasterLayer]:
-    """Construct a raster layer and apply its QML sidecar, without adding it.
+    """Construct a raster layer and apply its QML, without adding it.
+
+    The QML is ``qml_path``, or the sidecar next to the raster when omitted.
+    A QML that does not exist means the raster has no style.
 
     The caller adds the returned layer to the group and writes any Rana
     bookkeeping afterwards, since loading a style replaces custom properties.
@@ -421,7 +426,8 @@ def open_raster_layer_from_file(
         ):
             parent.removeChildNode(group)
         return None
-    qml_path = get_qml_path_for_raster(local_file_path)
+    if qml_path is None:
+        qml_path = get_qml_path_for_raster(local_file_path)
     if qml_path.exists():
         # The download already strips freshly fetched styles. This repeat is
         # an idempotent safety net for sidecars it never saw: files left in
@@ -530,8 +536,12 @@ def open_vector_layer_from_file(
     layer_in_file: str,
     display_name: str,
     group: QgsLayerTreeGroup,
+    qml_path: Optional[Path] = None,
 ) -> Optional[QgsVectorLayer]:
-    """Construct an OGR vector layer, apply its QML sidecar, and add it to a group.
+    """Construct an OGR vector layer, apply its QML, and add it to a group.
+
+    The QML is ``qml_path``, or the layer's sidecar next to the file when
+    omitted. A QML that does not exist means the layer has no style.
 
     The caller can configure the returned layer after this function returns.
     This is deliberately after styling, since loading a style replaces custom
@@ -545,7 +555,8 @@ def open_vector_layer_from_file(
         ):
             parent.removeChildNode(group)
         return None
-    qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_in_file)
+    if qml_path is None:
+        qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_in_file)
     if qml_path.exists():
         strip_rana_properties_from_qml(qml_path)
         layer.loadNamedStyle(str(qml_path))
@@ -580,10 +591,11 @@ def open_rana_publication_vector_layer(
     parents: list[PathSegment],
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
+    qml_path: Path,
 ) -> Optional[QgsVectorLayer]:
     """Open a publication vector layer read-only into its publication group.
 
-    The publication style, if one was downloaded, is applied before the
+    The layer's style, if one was downloaded to ``qml_path``, is applied before the
     metadata is written so the style cannot overwrite it. Returns None, without
     creating any group, when the reference has no layer name to open.
     """
@@ -597,6 +609,7 @@ def open_rana_publication_vector_layer(
         ref.layer_in_file,
         display_name,
         group,
+        qml_path,
     )
     if layer is not None:
         ref.apply_to(layer)
@@ -610,17 +623,18 @@ def open_rana_publication_raster(
     parents: list[PathSegment],
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
+    qml_path: Path,
 ) -> Optional[QgsRasterLayer]:
     """Open a publication raster into its publication group.
 
-    The publication style sidecar, if one was downloaded, is applied before the
+    The layer's style, if one was downloaded to ``qml_path``, is applied before the
     metadata is written so the style cannot overwrite it. Rasters have no
     setReadOnly(), so only the metadata is stamped.
     """
     group = find_or_create_publication_groups(
         parents, ref.project_id, ref.publication_id, publication_version
     )
-    layer = open_raster_layer_from_file(local_file_path, display_name, group)
+    layer = open_raster_layer_from_file(local_file_path, display_name, group, qml_path)
     if layer is None:
         return None
     add_layer_to_group(layer, group)

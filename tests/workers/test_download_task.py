@@ -3,6 +3,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from rana_qgis_plugin.utils.data_models import (
     DataType,
     PathSegment,
@@ -10,8 +12,11 @@ from rana_qgis_plugin.utils.data_models import (
 )
 from rana_qgis_plugin.workers.download import (
     DownloadTask,
+    FileDownloadContext,
     PublicationFileDownloadContext,
     RanaFileDownloader,
+    select_raster_qml,
+    select_vector_qml,
 )
 
 
@@ -74,23 +79,32 @@ QML_WITH_RANA_PROPERTIES = """<!DOCTYPE qgis>
 """
 
 
-def _downloader_for(tmp_path: Path, data_type: str, file_name: str, zip_bytes: bytes):
-    context = MagicMock()
-    context.local_dir = tmp_path
-    context.local_file_path = tmp_path / file_name
-    context.get_style_zips.return_value = [zip_bytes]
-    return RanaFileDownloader(
+def _downloader_for(
+    tmp_path: Path, monkeypatch, data_type: str, file_name: str, zip_bytes: bytes
+) -> tuple[RanaFileDownloader, Path]:
+    """Return a downloader for a Files-tree file and the directory it writes to."""
+    monkeypatch.setattr(
+        "rana_qgis_plugin.utils.local_paths.rana_cache_dir", lambda: str(tmp_path)
+    )
+    monkeypatch.setattr(
+        "rana_qgis_plugin.workers.download.get_file_descriptor_style",
+        lambda *_: zip_bytes,
+    )
+    context = FileDownloadContext("slug", file_name, "descriptor", data_type)
+    downloader = RanaFileDownloader(
         {"id": "project"},
         {"id": file_name, "data_type": data_type, "descriptor_id": "descriptor"},
         context,
     )
+    return downloader, context.local_dir
 
 
 def test_postprocess_strips_rana_properties_from_downloaded_vector_style(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ):
-    downloader = _downloader_for(
+    downloader, local_dir = _downloader_for(
         tmp_path,
+        monkeypatch,
         "vector",
         "roads.gpkg",
         _style_zip(**{"points.qml": QML_WITH_RANA_PROPERTIES}),
@@ -98,132 +112,258 @@ def test_postprocess_strips_rana_properties_from_downloaded_vector_style(
 
     downloader.postprocess()
 
-    text = (tmp_path / "points.qml").read_text()
+    text = (local_dir / "points.qml").read_text()
     assert "rana/" not in text
     assert "keep-me" in text
 
 
 def test_postprocess_strips_rana_properties_from_downloaded_raster_style(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ):
     """The raster style is renamed to the sidecar name QGIS auto-loads, so it
     must be clean on disk before any layer is ever constructed from it."""
-    downloader = _downloader_for(
+    downloader, local_dir = _downloader_for(
         tmp_path,
+        monkeypatch,
         "raster",
         "dem.tif",
         _style_zip(**{"physical_quantity.qml": QML_WITH_RANA_PROPERTIES}),
     )
-    downloader._rescale_qml_to_raster_range = lambda qml_path: None
+    downloader._rescale_qml_to_raster_range = MagicMock()
 
     downloader.postprocess()
 
-    sidecar = tmp_path / "dem.qml"
+    sidecar = local_dir / "dem.qml"
     assert sidecar.exists(), "physical_quantity.qml should be renamed to <stem>.qml"
+    assert not (local_dir / "physical_quantity.qml").exists()
     text = sidecar.read_text()
     assert "rana/" not in text
     assert "keep-me" in text
+    downloader._rescale_qml_to_raster_range.assert_called_once_with(sidecar)
 
 
-def test_postprocess_leaves_unrelated_sibling_styles_alone(tmp_path: Path):
-    """Cached files from one Rana folder share a directory, so the strip must
-    touch only what this download extracted."""
-    sibling = tmp_path / "other.qml"
-    sibling.write_text(QML_WITH_RANA_PROPERTIES)
-    downloader = _downloader_for(
-        tmp_path,
-        "vector",
-        "roads.gpkg",
-        _style_zip(**{"points.qml": QML_WITH_RANA_PROPERTIES}),
-    )
-
-    downloader.postprocess()
-
-    assert "rana/" not in (tmp_path / "points.qml").read_text()
-    assert sibling.read_text() == QML_WITH_RANA_PROPERTIES
-
-
-PUBLICATION_FILE = {
+VECTOR_FILE = {
     "id": "roads/roads.gpkg",
     "data_type": "vector",
     "descriptor_id": "descriptor",
 }
+RASTER_FILE = {
+    "id": "rasters/dem.tif",
+    "data_type": "raster",
+    "descriptor_id": "descriptor",
+}
 
 
-def postprocess_publication_layers(
-    tmp_path: Path, styles: dict[str | None, bytes], *style_ids: str | None
-) -> tuple[dict[str, str], MagicMock]:
-    """Run postprocess for layers a, b, ... with the given style ids.
-
-    ``styles`` maps a style id to its zip; the key None is the file's own
-    style. Returns the QML contents next to the file and the publication
-    style fetch mock.
-    """
-    layers = [
-        RanaPublicationFileData(
-            file=PUBLICATION_FILE,
-            data_type=DataType.vector,
-            file_tree=[PathSegment("map:1", "Map")],
-            display_name=name,
-            style_id=style_id,
-            layer_in_file=name,
-        )
-        for name, style_id in zip("abcdef", style_ids)
-    ]
-    context = PublicationFileDownloadContext(
-        "slug", {"publication_id": "pub", "version": 1}, layers, "Pub"
+@pytest.fixture
+def cache_dir(tmp_path: Path, monkeypatch) -> Path:
+    monkeypatch.setattr(
+        "rana_qgis_plugin.utils.local_paths.rana_cache_dir", lambda: str(tmp_path)
     )
+    return tmp_path / "slug" / "publications" / "Pub_pub"
+
+
+def publication_layer(
+    name: str,
+    file: dict = VECTOR_FILE,
+    index: int = 0,
+    style_id: str | None = None,
+    layer_in_file: str | None = None,
+) -> RanaPublicationFileData:
+    return RanaPublicationFileData(
+        file=file,
+        data_type=DataType(file["data_type"]),
+        parent_segments=[PathSegment("0:Map", "Map")],
+        layer_segment=PathSegment(f"{index}:{name}", name),
+        display_name=name,
+        style_id=style_id,
+        layer_in_file=layer_in_file or name,
+    )
+
+
+def publication_context(*layers: RanaPublicationFileData):
+    return PublicationFileDownloadContext(
+        "slug", {"publication_id": "pub", "version": 1}, list(layers), "Pub"
+    )
+
+
+def get_style_files(
+    context: PublicationFileDownloadContext,
+    publication_zips: dict[str, bytes | None] | None = None,
+    file_zip: bytes | None = None,
+):
+    """Return the style files and the publication/file style fetch mocks."""
+    zips = publication_zips or {}
     with (
         patch(
-            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
-            return_value=str(tmp_path),
-        ),
-        patch(
             "rana_qgis_plugin.workers.download.get_publication_style",
-            side_effect=lambda style_id, name: styles[style_id],
+            side_effect=lambda style_id, name: zips[style_id],
         ) as publication_style,
         patch(
             "rana_qgis_plugin.workers.download.get_file_descriptor_style",
-            return_value=styles.get(None),
-        ),
+            return_value=file_zip,
+        ) as file_style,
     ):
-        local_dir = context.local_dir
-        local_dir.mkdir(parents=True)
-        RanaFileDownloader({"id": "project"}, PUBLICATION_FILE, context).postprocess()
-    written = {path.name: path.read_text() for path in local_dir.glob("*.qml")}
-    return written, publication_style
+        style_files = context.get_style_files()
+    return style_files, publication_style, file_style
 
 
-def test_postprocess_extracts_style_of_every_publication_layer(tmp_path: Path):
-    styles = {
-        "style-a": _style_zip(**{"a.qml": "<qgis>style-a</qgis>"}),
-        "style-b": _style_zip(**{"b.qml": "<qgis>style-b</qgis>"}),
+def test_style_files_are_one_qml_per_layer_in_the_styling_folder(cache_dir: Path):
+    context = publication_context(
+        publication_layer("a", index=0, style_id="style-a"),
+        publication_layer("b", index=1),
+    )
+    publication_zips = {"style-a": _style_zip(**{"a.qml": "<own-a/>"})}
+    file_zip = _style_zip(**{"a.qml": "<file-a/>", "b.qml": "<file-b/>"})
+
+    style_files, _, _ = get_style_files(context, publication_zips, file_zip)
+
+    assert {(f.path, f.content) for f in style_files} == {
+        (cache_dir / "styling" / "0_Map" / "0_a.qml", b"<own-a/>"),
+        (cache_dir / "styling" / "0_Map" / "1_b.qml", b"<file-b/>"),
     }
 
-    written, _ = postprocess_publication_layers(tmp_path, styles, "style-a", "style-b")
 
-    assert written == {"a.qml": "<qgis>style-a</qgis>", "b.qml": "<qgis>style-b</qgis>"}
+def test_same_vector_layer_with_and_without_publication_style_stays_separate(
+    cache_dir: Path,
+):
+    context = publication_context(
+        publication_layer("Same", index=0, style_id="style", layer_in_file="points"),
+        publication_layer("Same", index=1, layer_in_file="points"),
+    )
+    publication_zips = {"style": _style_zip(**{"points.qml": "<publication/>"})}
+    file_zip = _style_zip(**{"points.qml": "<file/>"})
+
+    style_files, _, _ = get_style_files(context, publication_zips, file_zip)
+
+    assert [(f.path.name, f.content) for f in style_files] == [
+        ("0_Same.qml", b"<publication/>"),
+        ("1_Same.qml", b"<file/>"),
+    ]
 
 
-def test_postprocess_fetches_style_shared_by_layers_once(tmp_path: Path):
-    styles = {"shared": _style_zip(**{"a.qml": "<qgis>shared</qgis>"})}
+def test_every_style_zip_is_fetched_once(cache_dir: Path):
+    context = publication_context(
+        publication_layer("a", index=0, style_id="shared"),
+        publication_layer("b", index=1, style_id="shared"),
+        publication_layer("c", index=2),
+        publication_layer("d", index=3),
+    )
+    publication_zips = {
+        "shared": _style_zip(**{"a.qml": "<a/>", "b.qml": "<b/>"}),
+    }
+    file_zip = _style_zip(**{"c.qml": "<c/>", "d.qml": "<d/>"})
 
-    _, publication_style = postprocess_publication_layers(
-        tmp_path, styles, "shared", "shared"
+    style_files, publication_style, file_style = get_style_files(
+        context, publication_zips, file_zip
     )
 
+    assert len(style_files) == 4
     assert publication_style.call_count == 1
+    assert file_style.call_count == 1
 
 
-def test_postprocess_keeps_own_style_when_other_layer_uses_file_style(tmp_path: Path):
-    """The file style holds a QML for every layer, including the styled one."""
-    styles = {
-        None: _style_zip(
-            **{"a.qml": "<qgis>file-a</qgis>", "b.qml": "<qgis>file-b</qgis>"}
-        ),
-        "style-a": _style_zip(**{"a.qml": "<qgis>own-a</qgis>"}),
-    }
+@pytest.mark.parametrize("publication_zip", [None, _style_zip(**{"other.qml": "<o/>"})])
+def test_publication_style_without_qml_for_layer_falls_back_to_file_style(
+    cache_dir: Path, publication_zip
+):
+    context = publication_context(publication_layer("a", style_id="style"))
+    file_zip = _style_zip(**{"a.qml": "<file/>"})
 
-    written, _ = postprocess_publication_layers(tmp_path, styles, "style-a", None)
+    style_files, _, _ = get_style_files(context, {"style": publication_zip}, file_zip)
 
-    assert written == {"a.qml": "<qgis>own-a</qgis>", "b.qml": "<qgis>file-b</qgis>"}
+    assert [f.content for f in style_files] == [b"<file/>"]
+
+
+@pytest.mark.parametrize(
+    "qml_name, rescale", [("physical_quantity.qml", True), ("dem.qml", False)]
+)
+def test_raster_style_is_rescaled_only_for_physical_quantity(
+    cache_dir: Path, qml_name: str, rescale: bool
+):
+    context = publication_context(publication_layer("Dem", file=RASTER_FILE))
+    file_zip = _style_zip(**{qml_name: "<raster/>"})
+
+    style_files, _, _ = get_style_files(context, file_zip=file_zip)
+
+    assert [(f.path.name, f.rescale) for f in style_files] == [("0_Dem.qml", rescale)]
+
+
+def test_vector_layer_named_physical_quantity_is_not_rescaled(cache_dir: Path):
+    context = publication_context(publication_layer("physical_quantity"))
+    file_zip = _style_zip(**{"physical_quantity.qml": "<vector/>"})
+
+    style_files, _, _ = get_style_files(context, file_zip=file_zip)
+
+    assert [(f.content, f.rescale) for f in style_files] == [(b"<vector/>", False)]
+
+
+def test_postprocess_writes_clean_styles_to_styling_not_next_to_data(cache_dir: Path):
+    context = publication_context(
+        publication_layer("Dem", file=RASTER_FILE),
+    )
+    file_zip = _style_zip(**{"physical_quantity.qml": QML_WITH_RANA_PROPERTIES})
+    downloader = RanaFileDownloader({"id": "project"}, RASTER_FILE, context)
+    downloader._rescale_qml_to_raster_range = MagicMock()
+
+    with (
+        patch("rana_qgis_plugin.workers.download.get_file_descriptor_style") as style,
+        patch("rana_qgis_plugin.workers.download.get_publication_style"),
+    ):
+        style.return_value = file_zip
+        context.local_dir.mkdir(parents=True)
+        downloader.postprocess()
+
+    style_path = cache_dir / "styling" / "0_Map" / "0_Dem.qml"
+    assert "rana/" not in style_path.read_text()
+    assert "keep-me" in style_path.read_text()
+    assert not list((cache_dir / "files").rglob("*.qml"))
+    downloader._rescale_qml_to_raster_range.assert_called_once_with(style_path)
+
+
+@pytest.mark.parametrize(
+    "zip_items",
+    [
+        {"other.qml": "<b/>", "points.qml": "<p/>"},
+        {"points.qml": "<p/>"},
+        {"styles/points.qml": "<p/>"},
+    ],
+)
+def test_select_vector_qml(zip_items):
+    zip_bytes = _style_zip(**zip_items)
+    assert select_vector_qml(zip_bytes, "points") == b"<p/>"
+
+
+def test_select_vector_qml_never_falls_back_to_another_layer():
+    zip_bytes = _style_zip(**{"roads.qml": "<r/>"})
+    assert select_vector_qml(zip_bytes, "points") is None
+
+
+def test_select_vector_qml_without_zip_returns_none():
+    assert select_vector_qml(None, "points") is None
+
+
+@pytest.mark.parametrize(
+    "zip_items, expected_result_layer",
+    [
+        (["physical_quantity", "dem"], "physical_quantity.qml"),
+        (["other", "dem"], "dem.qml"),
+        (["dem"], "dem.qml"),
+        (["styles/dem"], "dem.qml"),
+    ],
+)
+def test_select_raster_qml(zip_items, expected_result_layer):
+    qml_contents = "<p/>"
+    zip_bytes = _style_zip(**{f"{layer}.qml": qml_contents for layer in zip_items})
+    result = select_raster_qml(zip_bytes, "dem.tif")
+    assert result is not None
+    assert result[0] == expected_result_layer
+    assert result[1].decode("utf-8") == qml_contents
+
+
+def test_select_raster_qml_ignores_other_qmls_and_files():
+    zip_bytes = _style_zip(**{"anything.qml": "<x/>", "colormap.json": "{}"})
+    assert select_raster_qml(zip_bytes, "dem.tif") is None
+
+
+def test_select_raster_qml_without_zip_returns_none():
+    assert select_raster_qml(None, "dem.tif") is None

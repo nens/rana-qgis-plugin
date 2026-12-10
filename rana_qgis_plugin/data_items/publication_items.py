@@ -132,13 +132,15 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         file: dict | None,
         path: str,
         publication: RanaPublicationDataItem,
-        file_tree: list[PathSegment],
+        parent_segments: list[PathSegment],
+        layer_segment: PathSegment,
     ):
         self.loader = loader
         self.layer = layer
         self.file = file
         self.publication = publication
-        self.file_tree = file_tree
+        self.parent_segments = parent_segments
+        self.layer_segment = layer_segment
         super().__init__(
             Qgis.BrowserItemType.Custom, parent, layer["name"], path, "Rana"
         )
@@ -197,7 +199,8 @@ class RanaPublicationLayerDataItem(QgsDataItem):
             file_data=RanaPublicationFileData(
                 file=file,
                 data_type=data_type,
-                file_tree=self.file_tree,
+                parent_segments=self.parent_segments,
+                layer_segment=self.layer_segment,
                 display_name=self.layer["name"],
                 style_id=self.layer.get("style_id"),
                 layer_in_file=self.layer.get("layer_in_file"),
@@ -228,13 +231,13 @@ def build_layer_items(
     layers: list[dict],
     files_by_id: dict,
     publication: RanaPublicationDataItem,
-    file_tree: list[PathSegment],
+    parent_segments: list[PathSegment],
 ) -> list[QgsDataItem]:
     """Build publication folder and layer children in API order.
 
-    ``file_tree`` holds the map and folder segments above ``parent``; each
-    leaf keeps a copy together with its owning publication. A folder's key
-    includes its index because sibling folders can share a name.
+    ``parent_segments`` holds the map and folder segments above ``parent``; each
+    leaf keeps a copy together with its owning publication. Folder and layer
+    keys include their index because siblings can share a name.
     """
     children: list[QgsDataItem] = []
     for index, layer in enumerate(layers):
@@ -248,7 +251,7 @@ def build_layer_items(
                 layer["layers"],
                 files_by_id,
                 publication,
-                [*file_tree, PathSegment(f"{index}:{name}", name)],
+                [*parent_segments, PathSegment(f"{index}:{name}", name)],
             ):
                 folder.addChildItem(child)
             children.append(folder)
@@ -261,7 +264,8 @@ def build_layer_items(
                     files_by_id.get(layer["file_path"]),
                     path,
                     publication,
-                    file_tree,
+                    parent_segments,
+                    PathSegment(f"{index}:{name}", name),
                 )
             )
         else:
@@ -500,11 +504,13 @@ class RanaPublicationDataItem(QgsDataItem):
         }
         maps = []
         for index, map_data in enumerate(version["maps"]):
+            map_key = f"{index}:{map_data['name']}"
+            map_path_key = f"{index}:{QgsDataItem.pathComponent(map_data['name'])}"
             map_item = RanaPublicationFolderDataItem(
                 self,
                 self.loader,
                 map_data["name"],
-                f"{self.path()}/map:{map_data['map_id']}",
+                f"{self.path()}/{map_path_key}",
                 [],
                 is_map=True,
             )
@@ -514,7 +520,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 map_data["layers"],
                 files_by_id,
                 self,
-                [PathSegment(f"map:{map_data['map_id']}", map_data["name"])],
+                [PathSegment(map_key, map_data["name"])],
             ):
                 map_item.addChildItem(child)
             map_item.setSortKey(f"{index}:{map_data['name'].lower()}")

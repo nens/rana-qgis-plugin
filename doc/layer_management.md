@@ -32,9 +32,11 @@ Publication layers are opened through `Loader.open_publication_layers()`, which
 receives all layers to open at once, downloads each file only once and then
 calls the `open_rana_publication_*` functions for every layer of it (see
 [`download_workers.md`](download_workers.md#opening-publication-layers)).
-Vector layers are made read-only with `setReadOnly(True)`; the publication
-style, if any, is applied before the Rana reference is written, so the style
-cannot overwrite it. Scenario layers stream from WMS and are not downloaded.
+Vector layers are made read-only with `setReadOnly(True)`. The layer's style is
+read from the explicit style path the loader passes in (the QML the download wrote
+under `styling/`, see [`download_workers.md`](download_workers.md#opening-publication-layers));
+a layer without a style file opens unstyled. The style is applied before the Rana
+reference is written, so the style cannot overwrite it. Scenario layers stream from WMS and are not downloaded.
 Publication layers are not linked to a Rana file for syncing: they carry a
 publication reference instead (see [Rana references](#rana-references)).
 `publication_layer_path_and_ref()` builds the group path and the reference for
@@ -106,7 +108,7 @@ owner.
 Publication layers use the tree `<project>/publications/<publication>/<map>/<folder…>`,
 mirroring the Browser. The project and `publications` groups are shared by all
 publications of a project; the groups below carry `rana/project_id` and
-`rana/publication_id`. Maps use the key `map:<map_id>` and folders
+`rana/publication_id`. Maps and folders use the key
 `<index>:<name>`, the same segments as the Browser items, so same-named
 sibling maps or folders stay separate groups. The publication group carries
 `rana/publication_version`, the version of the most recent open; the groups
@@ -114,7 +116,8 @@ below it carry none. Re-opening a layer replaces it in place.
 
 Vector files use the OGR provider and a `path|layername=...` data-source URI.
 Raster files create one `QgsRasterLayer`. If downloaded QML styling is
-available, it is applied while the layer is created.
+available, it is applied while the layer is created: files opened from the Files
+tree use the sidecar next to the file, publication layers an explicit `qml_path`.
 
 ## Rana references
 
@@ -131,8 +134,8 @@ holds:
 - vector layer ID, where applicable.
 
 A publication reference (`RanaPublicationLayerRef`) holds the project ID,
-publication ID, Rana file path, a node path (the keys of the map and folders
-plus the layer name, for example `map:12/0:foo/Layer`), the descriptor ID and
+publication ID, Rana file path, a node path (the keys of the map, folders
+and layer, for example `0:Map/0:foo/0:Layer`), the descriptor ID and
 the layer name in the file. The metadata model for publication layers is not
 final.
 

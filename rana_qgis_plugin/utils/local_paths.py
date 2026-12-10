@@ -124,6 +124,29 @@ def get_local_publication_file_path(
     return get_safe_local_path(local_file_path)
 
 
+def get_local_publication_data_path(
+    project_slug: str, publication_folder: str, file_path: str
+) -> str:
+    """Return the local path of a publication data file, mirroring its Rana file path."""
+    parts = [sanitize_path_segment(part) for part in file_path.split("/")]
+    local_file_path = Path(rana_cache_dir()).joinpath(
+        project_slug, "publications", publication_folder, "files", *parts
+    )
+    return get_safe_local_path(local_file_path)
+
+
+def get_local_publication_style_path(
+    project_slug: str, publication_folder: str, node_keys: list[str]
+) -> str:
+    """Return the local QML path of a publication layer node, from its node path keys."""
+    parts = [sanitize_path_segment(key) for key in node_keys]
+    parts[-1] += ".qml"
+    local_style_path = Path(rana_cache_dir()).joinpath(
+        project_slug, "publications", publication_folder, "styling", *parts
+    )
+    return get_safe_local_path(local_style_path)
+
+
 def get_local_schematisation_revision_dir(
     working_dir: str,
     schematisation_id: int,

@@ -76,6 +76,7 @@ def make_layer_item(
         "map:1/0:Layer",
         publication or make_built_publication(loader),
         [MAP_SEGMENT],
+        PathSegment("0:Layer", "Layer"),
     )
 
 
@@ -206,6 +207,51 @@ def test_same_name_folders_get_unique_paths(qgis_application):
     )
 
     assert items[0].path() != items[1].path()
+
+
+def test_same_name_sibling_layers_get_distinct_segments(qgis_application):
+    parent = make_parent()
+    layers = [layer_node("Same"), layer_node("Same")]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(
+        parent, MagicMock(), layers, files, make_built_publication(), [MAP_SEGMENT]
+    )
+
+    assert [item.layer_segment for item in items] == [
+        PathSegment("0:Same", "Same"),
+        PathSegment("1:Same", "Same"),
+    ]
+
+
+def test_same_name_sibling_maps_get_distinct_keys(qgis_application):
+    version = {
+        "version": 1,
+        "maps": [
+            {"map_id": 7, "name": "Map", "layers": []},
+            {"map_id": 8, "name": "Map", "layers": [layer_node("Layer")]},
+            {"map_id": 9, "name": "a/b", "layers": []},
+        ],
+    }
+    files = {"items": [{"file": {"id": "file-id", "data_type": "vector"}, "ref": "r"}]}
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value=version,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            return_value=files,
+        ),
+    ):
+        maps = make_publication_item().createChildren()
+
+    assert maps[0].path() != maps[1].path()
+    assert maps[1].path().endswith("/1:Map")
+    assert maps[2].path().endswith(f"/2:{QgsDataItem.pathComponent('a/b')}")
+    layer = maps[1].children()[0]
+    assert layer.parent_segments == [PathSegment("1:Map", "Map")]
+    assert layer.layer_segment == PathSegment("0:Layer", "Layer")
 
 
 def test_slash_in_name_does_not_add_path_levels(qgis_application):
@@ -504,13 +550,13 @@ def test_publication_create_children_builds_maps_and_resolves_files(qgis_applica
         item = make_publication_item()
         children = item.createChildren()
 
-    assert children[0].path().endswith("/map:7")
+    assert children[0].path().endswith("/0:Map")
     assert children[0].children()[0].file == {
         "id": "file-id",
         "data_type": "vector",
         "ref": "ref-1",
     }
-    assert children[0].children()[0].file_tree == [PathSegment("map:7", "Map")]
+    assert children[0].children()[0].parent_segments == [PathSegment("0:Map", "Map")]
 
 
 def test_publication_version_network_error_reports_connection_loss(qgis_application):
@@ -950,7 +996,7 @@ def test_double_click_vector_sends_open_request_to_loader(qgis_application):
     assert request.open_kind is PublicationOpenKind.VECTOR_LAYER
     assert file_data.file == file
     assert file_data.data_type is DataType.vector
-    assert file_data.file_tree == [MAP_SEGMENT]
+    assert file_data.parent_segments == [MAP_SEGMENT]
     assert file_data.display_name == "Layer"
     assert file_data.style_id == "style-1"
     assert file_data.layer_in_file == "roads"
@@ -1004,7 +1050,7 @@ def test_double_click_nested_layer_passes_folder_segments_in_file_tree(
     folder.children()[0].handleDoubleClick()
 
     (request,) = loader.open_publication_layers.call_args.args[0]
-    assert request.file_data.file_tree == [
+    assert request.file_data.parent_segments == [
         MAP_SEGMENT,
         PathSegment("1:Inner", "Inner"),
     ]
@@ -1022,7 +1068,7 @@ def test_build_layer_items_keys_same_named_sibling_folders_by_index(
         make_parent(), MagicMock(), nodes, files, make_built_publication(), []
     )
 
-    assert [folder.children()[0].file_tree for folder in folders] == [
+    assert [folder.children()[0].parent_segments for folder in folders] == [
         [PathSegment("0:Foo", "Foo")],
         [PathSegment("1:Foo", "Foo")],
     ]

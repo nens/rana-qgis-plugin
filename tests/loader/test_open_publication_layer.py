@@ -3,7 +3,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from qgis.core import QgsMapLayerType, QgsProject, QgsRasterLayer
+from qgis.core import QgsMapLayerType, QgsProject, QgsRasterLayer, QgsVectorLayer
+from qgis.PyQt.QtGui import QColor
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
@@ -17,7 +18,6 @@ from rana_qgis_plugin.utils.data_models import (
     PublicationOpenKind,
     RanaPublicationFileData,
 )
-from rana_qgis_plugin.utils.qgis import get_qml_path_for_raster
 from rana_qgis_plugin.workers.download import PublicationFileDownloadContext
 from tests.loader.test_open import create_test_raster, create_test_vector
 
@@ -46,7 +46,8 @@ def make_file_data(style_id: str | None = None) -> RanaPublicationFileData:
     return RanaPublicationFileData(
         file=FILE_ITEM,
         data_type=DataType.vector,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Roads", "Roads"),
         display_name="Roads",
         style_id=style_id,
         layer_in_file="points",
@@ -85,7 +86,9 @@ def test_open_publication_layers_opens_vector(tmp_path: Path, qgis_application):
     assert layer.name() == "Roads"
     assert layer.readOnly()
     assert layer.customProperty("rana/publication_id") == "pub-1"
-    assert layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/Roads"
+    assert (
+        layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/0:Roads"
+    )
     assert layer.customProperty("rana/file_id") == "roads/roads.gpkg"
     assert layer.customProperty("rana/descriptor_id") == "desc-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
@@ -121,7 +124,10 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
     ):
         for index in (0, 1):
             file_data = make_file_data()
-            file_data.file_tree = [map_segment, PathSegment(f"{index}:Foo", "Foo")]
+            file_data.parent_segments = [
+                map_segment,
+                PathSegment(f"{index}:Foo", "Foo"),
+            ]
             loader.open_publication_layers(
                 [open_request(file_data, PublicationOpenKind.VECTOR_LAYER)]
             )
@@ -135,7 +141,7 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
         "1:Foo",
     ]
     assert [len(folder.findLayers()) for folder in folders] == [1, 1]
-    assert contexts[0].local_file_path != contexts[1].local_file_path
+    assert len(contexts) == 2
     project.clear()
 
 
@@ -148,7 +154,8 @@ def test_open_publication_raster_is_read_only_with_metadata(
     file_data = RanaPublicationFileData(
         file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
         data_type=DataType.raster,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Dem", "Dem"),
         display_name="Dem",
         style_id=None,
         layer_in_file=None,
@@ -180,7 +187,7 @@ def test_open_publication_raster_is_read_only_with_metadata(
     assert layer.type() == QgsMapLayerType.RasterLayer
     assert layer.name() == "Dem"
     assert layer.customProperty("rana/publication_id") == "pub-1"
-    assert layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/Dem"
+    assert layer.customProperty("rana/publication_node_path") == "map:1/0:Folder/0:Dem"
     assert layer.customProperty("rana/file_id") == "dem/dem.tif"
     assert layer.customProperty("rana/descriptor_id") == "desc-2"
     assert layer.customProperty("rana/layer_in_file") is None
@@ -198,7 +205,8 @@ def test_open_publication_raster_applies_style_before_metadata(
     file_data = RanaPublicationFileData(
         file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
         data_type=DataType.raster,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Dem", "Dem"),
         display_name="Dem",
         style_id=None,
         layer_in_file=None,
@@ -208,8 +216,15 @@ def test_open_publication_raster_applies_style_before_metadata(
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_test_raster(local_path)
-        get_qml_path_for_raster(local_path).write_text(
-            '<qgis><rasterrenderer type="singlebandgray"/></qgis>'
+        context.style_path(context.layers[0]).parent.mkdir(parents=True)
+        context.style_path(context.layers[0]).write_text(
+            '<qgis><rasterrenderer type="singlebandpseudocolor" band="1" opacity="1" '
+            'alphaBand="-1" classificationMin="0" classificationMax="1">'
+            '<rastershader><colorrampshader colorRampType="INTERPOLATED" '
+            'classificationMode="1" clip="0" minimumValue="0" maximumValue="1">'
+            '<item alpha="255" value="0" label="0" color="#000000"/>'
+            '<item alpha="255" value="1" label="1" color="#ffffff"/>'
+            "</colorrampshader></rastershader></rasterrenderer></qgis>"
         )
         callback(str(local_path), request.project, request.file_item)
 
@@ -225,7 +240,7 @@ def test_open_publication_raster_applies_style_before_metadata(
         )
 
     layer = next(iter(project.mapLayers().values()))
-    assert layer.renderer().type() == "singlebandgray"
+    assert layer.renderer().type() == "singlebandpseudocolor"
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/publication_id") == "pub-1"
     project.clear()
@@ -253,7 +268,8 @@ def make_scenario_file_data(
     return RanaPublicationFileData(
         file=SCENARIO_FILE_ITEM,
         data_type=DataType.scenario,
-        file_tree=FILE_TREE,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Run 1", "Run 1"),
         display_name="Run 1",
         layer_in_file=layer_in_file,
     )
@@ -297,7 +313,7 @@ def test_open_publication_layers_streams_scenario_from_wms(
         project_id="project",
         publication_id="pub-1",
         file_id="scenarios/run-1",
-        node_path="map:1/0:Folder/Run 1",
+        node_path="map:1/0:Folder/0:Run 1",
         descriptor_id="desc-1",
         layer_in_file="velocity",
     )
@@ -377,7 +393,7 @@ def test_publication_cache_path_has_readable_unique_publication_folder(tmp_path:
         "project-slug",
         "publications",
         "Pub_pub-1",
-        "map_1",
+        "files",
     )
 
 
@@ -400,16 +416,31 @@ def make_layer_request(
     file_data = RanaPublicationFileData(
         file={**FILE_ITEM, "id": file_id},
         data_type=DataType.vector,
-        file_tree=[PathSegment("map:1", "Map"), PathSegment(f"0:{folder}", folder)],
+        parent_segments=[
+            PathSegment("map:1", "Map"),
+            PathSegment(f"0:{folder}", folder),
+        ],
+        layer_segment=PathSegment(f"0:{layer_in_file}", layer_in_file),
         display_name=layer_in_file,
         layer_in_file=layer_in_file,
     )
     return open_request(file_data, PublicationOpenKind.VECTOR_LAYER)
 
 
+def write_vector_style(path: Path, color: str) -> None:
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "style", "memory")
+    layer.renderer().symbol().setColor(QColor(color))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    layer.saveNamedStyle(str(path))
+
+
 @contextmanager
-def fake_downloads(tmp_path: Path, *layer_names: str):
-    """Replace the download by writing a geopackage; yields the downloads made."""
+def fake_downloads(tmp_path: Path, *layer_names: str, style_colors: tuple = ()):
+    """Replace the download by writing a geopackage; yields the downloads made.
+
+    The download writes a style in the given colour for each layer of the
+    download, in order, at the layer's style path.
+    """
     downloads = []
 
     def fake_download_and_open(self, request, callback, context, lock_key=None):
@@ -417,6 +448,8 @@ def fake_downloads(tmp_path: Path, *layer_names: str):
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_gpkg(local_path, *layer_names)
+        for layer, color in zip(context.layers, style_colors):
+            write_vector_style(context.style_path(layer), color)
         callback(str(local_path), request.project, request.file_item)
 
     with (
@@ -449,7 +482,7 @@ def test_open_publication_layers_downloads_a_shared_file_once(
     project.clear()
 
 
-def test_open_publication_layers_downloads_same_file_in_two_folders_twice(
+def test_open_publication_layers_downloads_same_file_in_two_folders_once(
     tmp_path: Path, qgis_application
 ):
     project = QgsProject.instance()
@@ -457,13 +490,23 @@ def test_open_publication_layers_downloads_same_file_in_two_folders_twice(
     loader, _ = make_loader()
     requests = [make_layer_request("roads", "A"), make_layer_request("roads", "B")]
 
-    with fake_downloads(tmp_path, "roads") as downloads:
+    with fake_downloads(
+        tmp_path, "roads", style_colors=("#ff0000", "#0000ff")
+    ) as downloads:
         loader.open_publication_layers(requests)
 
-    assert len(downloads) == 2
-    assert downloads[0][0].local_file_path != downloads[1][0].local_file_path
-    assert downloads[0][1] != downloads[1][1]
-    assert len(project.mapLayers()) == 2
+    assert len(downloads) == 1
+    colors = {
+        layer.customProperty("rana/publication_node_path"): layer.renderer()
+        .symbol()
+        .color()
+        .name()
+        for layer in project.mapLayers().values()
+    }
+    assert colors == {
+        "map:1/0:A/0:roads": "#ff0000",
+        "map:1/0:B/0:roads": "#0000ff",
+    }
     project.clear()
 
 
