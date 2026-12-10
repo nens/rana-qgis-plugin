@@ -480,10 +480,6 @@ class RanaPublicationDataItem(QgsDataItem):
         publication_id = self.publication["id"]
         try:
             version = get_publication_version_details(publication_id, latest=True)
-            from rana_qgis_plugin.utils.log import plugin_log_info
-
-            plugin_log_info(f"Fetched latest version: {version}")
-
         except NetworkUnavailableError:
             self.error_signals.connection_lost.emit()
             return [QgsErrorItem(self, "No connection to Rana", self.path())]
