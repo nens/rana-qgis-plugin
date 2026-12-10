@@ -3,7 +3,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from qgis.core import QgsMapLayerType, QgsProject, QgsRasterLayer
+from qgis.core import QgsMapLayerType, QgsProject, QgsRasterLayer, QgsVectorLayer
+from qgis.PyQt.QtGui import QColor
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
@@ -17,7 +18,6 @@ from rana_qgis_plugin.utils.data_models import (
     PublicationOpenKind,
     RanaPublicationFileData,
 )
-from rana_qgis_plugin.utils.qgis import get_qml_path_for_raster
 from rana_qgis_plugin.workers.download import PublicationFileDownloadContext
 from tests.loader.test_open import create_test_raster, create_test_vector
 
@@ -216,8 +216,15 @@ def test_open_publication_raster_applies_style_before_metadata(
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_test_raster(local_path)
-        get_qml_path_for_raster(local_path).write_text(
-            '<qgis><rasterrenderer type="singlebandgray"/></qgis>'
+        context.style_path(context.layers[0]).parent.mkdir(parents=True)
+        context.style_path(context.layers[0]).write_text(
+            '<qgis><rasterrenderer type="singlebandpseudocolor" band="1" opacity="1" '
+            'alphaBand="-1" classificationMin="0" classificationMax="1">'
+            '<rastershader><colorrampshader colorRampType="INTERPOLATED" '
+            'classificationMode="1" clip="0" minimumValue="0" maximumValue="1">'
+            '<item alpha="255" value="0" label="0" color="#000000"/>'
+            '<item alpha="255" value="1" label="1" color="#ffffff"/>'
+            "</colorrampshader></rastershader></rasterrenderer></qgis>"
         )
         callback(str(local_path), request.project, request.file_item)
 
@@ -233,7 +240,7 @@ def test_open_publication_raster_applies_style_before_metadata(
         )
 
     layer = next(iter(project.mapLayers().values()))
-    assert layer.renderer().type() == "singlebandgray"
+    assert layer.renderer().type() == "singlebandpseudocolor"
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/publication_id") == "pub-1"
     project.clear()
@@ -420,9 +427,20 @@ def make_layer_request(
     return open_request(file_data, PublicationOpenKind.VECTOR_LAYER)
 
 
+def write_vector_style(path: Path, color: str) -> None:
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "style", "memory")
+    layer.renderer().symbol().setColor(QColor(color))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    layer.saveNamedStyle(str(path))
+
+
 @contextmanager
-def fake_downloads(tmp_path: Path, *layer_names: str):
-    """Replace the download by writing a geopackage; yields the downloads made."""
+def fake_downloads(tmp_path: Path, *layer_names: str, style_colors: tuple = ()):
+    """Replace the download by writing a geopackage; yields the downloads made.
+
+    The download writes a style in the given colour for each layer of the
+    download, in order, at the layer's style path.
+    """
     downloads = []
 
     def fake_download_and_open(self, request, callback, context, lock_key=None):
@@ -430,6 +448,8 @@ def fake_downloads(tmp_path: Path, *layer_names: str):
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_gpkg(local_path, *layer_names)
+        for layer, color in zip(context.layers, style_colors):
+            write_vector_style(context.style_path(layer), color)
         callback(str(local_path), request.project, request.file_item)
 
     with (
@@ -462,7 +482,7 @@ def test_open_publication_layers_downloads_a_shared_file_once(
     project.clear()
 
 
-def test_open_publication_layers_downloads_same_file_in_two_folders_twice(
+def test_open_publication_layers_downloads_same_file_in_two_folders_once(
     tmp_path: Path, qgis_application
 ):
     project = QgsProject.instance()
@@ -470,11 +490,23 @@ def test_open_publication_layers_downloads_same_file_in_two_folders_twice(
     loader, _ = make_loader()
     requests = [make_layer_request("roads", "A"), make_layer_request("roads", "B")]
 
-    with fake_downloads(tmp_path, "roads") as downloads:
+    with fake_downloads(
+        tmp_path, "roads", style_colors=("#ff0000", "#0000ff")
+    ) as downloads:
         loader.open_publication_layers(requests)
 
-    assert len(downloads) == 2
-    assert len(project.mapLayers()) == 2
+    assert len(downloads) == 1
+    colors = {
+        layer.customProperty("rana/publication_node_path"): layer.renderer()
+        .symbol()
+        .color()
+        .name()
+        for layer in project.mapLayers().values()
+    }
+    assert colors == {
+        "map:1/0:A/0:roads": "#ff0000",
+        "map:1/0:B/0:roads": "#0000ff",
+    }
     project.clear()
 
 

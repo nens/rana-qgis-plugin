@@ -1,6 +1,6 @@
 ---
 feature: task_574_publication_file_organisation
-status: planned
+status: implemented
 created: 2026-12-09
 decisions:
   - 20261209-1349-publication-files-and-styling-storage

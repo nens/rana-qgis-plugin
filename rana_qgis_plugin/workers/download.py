@@ -203,8 +203,8 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
     ):
         """Describe one downloaded file and the publication layers read from it.
 
-        All ``layers`` come from the same file and folder: that pair decides the
-        local path, and the layers share the one download.
+        All ``layers`` come from the same file of the publication: the file
+        decides the local path, and the layers share the one download.
         """
         self.project_slug = project_slug
         self.publication_version = publication_version

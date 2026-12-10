@@ -658,6 +658,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
         publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
         3,
         ref,
+        tmp_path / "no-style.qml",
     )
 
     assert layer is not None
@@ -677,7 +678,12 @@ def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_p
     )
 
     layer = lm.open_rana_publication_vector_layer(
-        str(gpkg), "Pub points", publication_path("Publication", MAP_SEGMENT), 3, ref
+        str(gpkg),
+        "Pub points",
+        publication_path("Publication", MAP_SEGMENT),
+        3,
+        ref,
+        tmp_path / "no-style.qml",
     )
 
     assert layer is None

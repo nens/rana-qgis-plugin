@@ -1,6 +1,6 @@
 ---
 feature: task_574_publication_file_organisation
-status: planned
+status: implemented
 created: 2026-12-09
 chunk_size: adaptive
 total_tasks: 5
@@ -115,4 +115,4 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
 - [x] Task 2: Publication path helpers
 - [x] Task 3: Select one QML per publication layer
 - [x] Task 4: Publication context writes `files/` and `styling/`
-- [ ] Task 5: Open with explicit QML path; group downloads per publication file
+- [x] Task 5: Open with explicit QML path; group downloads per publication file

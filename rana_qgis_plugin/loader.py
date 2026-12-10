@@ -2441,8 +2441,8 @@ class Loader(QObject):
         """Open publication layers, downloading each file only once.
 
         Requests are grouped by download target: layers of one file in one
-        folder of one publication share a single download and open together
-        once it finishes. Scenario layers stream from WMS and are not
+        publication share a single download, wherever they sit in its maps and
+        folders, and open together once it finishes. Scenario layers stream from WMS and are not
         downloaded. Requests whose open kind cannot be handled are reported as
         not supported. A user confirmation is asked above
         ``PUBLICATION_OPEN_CONFIRM_THRESHOLD`` downloads.
@@ -2460,7 +2460,6 @@ class Loader(QObject):
                     request.project["id"],
                     request.publication["id"],
                     request.file_data.file["id"],
-                    tuple(segment.key for segment in request.file_data.parent_segments),
                 )
                 downloads.setdefault(key, []).append(request)
             else:
@@ -2505,7 +2504,9 @@ class Loader(QObject):
 
         def open_layers(local_path, project, file_item) -> None:
             for request in group:
-                self.open_downloaded_publication_layer(local_path, request)
+                self.open_downloaded_publication_layer(
+                    local_path, request, context.style_path(request.file_data)
+                )
 
         self.download_and_open(
             OpenFileRequest(project=project, file_item=first.file_data.file),
@@ -2515,9 +2516,12 @@ class Loader(QObject):
         )
 
     def open_downloaded_publication_layer(
-        self, local_path: str, request: OpenPublicationLayerRequest
+        self, local_path: str, request: OpenPublicationLayerRequest, qml_path: Path
     ) -> None:
-        """Open one downloaded publication layer, reporting a failure to the user."""
+        """Open one downloaded publication layer, reporting a failure to the user.
+
+        ``qml_path`` is where the download wrote the layer's style, if it has one.
+        """
         open_layer: Callable[..., QgsMapLayer | None]
         if request.open_kind is PublicationOpenKind.RASTER:
             open_layer = open_rana_publication_raster
@@ -2533,6 +2537,7 @@ class Loader(QObject):
             parents,
             request.publication_version["version"],
             ref,
+            qml_path,
         )
         if layer is None:
             self.communication.bar_error(f"Could not open {file_data.display_name}.")
