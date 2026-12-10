@@ -4,9 +4,10 @@
 
 Downloads are split into three responsibilities:
 
-- **Download contexts** determine where a file is stored and how associated
-  styling is retrieved.
-- **Downloaders** know how to fetch and post-process a particular resource.
+- **Download contexts** determine where a file is stored and which style files
+  are written where.
+- **Downloaders** know how to fetch a particular resource from Rana and write
+  what the context asks for.
 - **`DownloadTask`** runs one or more downloaders sequentially in the QGIS
   task manager, keeping the UI responsive.
 
@@ -66,11 +67,15 @@ classDiagram
 current tenant-file flow uses `FileDownloadContext`, which derives paths from
 the Rana project/file information and can retrieve the file's QML styling.
 
-Contexts implement the destination and optional styling lookup:
+Contexts implement the destination and the style files to write
+(`get_style_files()`, which returns `StyleFile`s: target path, content and
+whether to rescale; none by default):
 
 - `TempDownloadContext` manages transient files in a temporary directory.
-- `FileDownloadContext` stores tenant files using the Rana cache and retrieves
-  descriptor styling where applicable.
+- `FileDownloadContext` stores tenant files using the Rana cache and returns the
+  entries of the file's descriptor style zip as style files next to the file. A
+  raster's `physical_quantity.qml` is returned under the sidecar name and marked
+  for rescaling.
 - `PublicationFileDownloadContext` describes one file of a publication and all
   publication layers read from it. It resolves the local path and the QML of
   each layer (see [Opening publication layers](#opening-publication-layers)).
@@ -126,14 +131,19 @@ sequenceDiagram
     participant Loader
     participant Task as DownloadTask
     participant Downloader as RanaFileDownloader
+    participant Context as Download context
     participant API
     participant QGIS as Layer panel
 
     Browser->>Loader: Open in QGIS
     Loader->>Task: addTask(download jobs)
     Task->>Downloader: download_file()
-    Downloader->>API: fetch file and style
+    Downloader->>API: fetch file
     API-->>Downloader: file data
+    Downloader->>Context: get_style_files()
+    Context->>API: fetch style zip(s)
+    API-->>Context: style data
+    Context-->>Downloader: style files to write
     Downloader-->>Task: success or failure
     Task-->>Loader: progress/signals
     Loader->>QGIS: create linked layer(s)

@@ -5,6 +5,7 @@ created: 2026-12-09
 decisions:
   - 20261209-1349-publication-files-and-styling-storage
   - 20261209-1410-publication-index-keys-and-layer-segment
+  - 20261210-1000-download-context-style-files
 ---
 
 # Publication File Organisation Design

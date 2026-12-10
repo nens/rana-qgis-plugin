@@ -91,3 +91,11 @@ the storage folder names (`map_12/0_Base`) are not recognisable.
   work, and does not affect this layout.
 - Existing caches are not migrated; files download again under the new layout.
 - The Files-tree flow (sidecar styles) is unchanged.
+
+## Updates
+
+- 2026-12-10: the download writes the styles through the context's
+  `get_style_files()` and the layer's style path is passed explicitly to the layer
+  opener (`20261210-1000-download-context-style-files`). A layer whose style cannot
+  be found gets no QML and opens unstyled; a publication style without a QML for the
+  layer falls back to the file's own style.

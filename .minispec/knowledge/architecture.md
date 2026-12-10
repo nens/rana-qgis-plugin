@@ -51,7 +51,9 @@ publication; one callback then opens every layer of that file. Scenario layers s
 from WMS and are not downloaded. Publication downloads are cached under
 `publications/<publication name>_<publication id>/`: data in `files/<rana file path>`,
 one QML per layer in `styling/<node path keys>.qml` (no sidecars). Downloads lock on
-the local data path, so they do not conflict with uploads of the same file.
+the local data path, so they do not conflict with uploads of the same file. Download
+contexts decide which style files are written where (`get_style_files()`); the
+downloader only writes them (`20261210-1000-download-context-style-files`).
 
 Not implemented yet: removal, rename and move restrictions for publication layers
 (feat_567), and style sync and the dirty badge for them (feat_566).

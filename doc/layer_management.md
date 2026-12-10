@@ -32,9 +32,11 @@ Publication layers are opened through `Loader.open_publication_layers()`, which
 receives all layers to open at once, downloads each file only once and then
 calls the `open_rana_publication_*` functions for every layer of it (see
 [`download_workers.md`](download_workers.md#opening-publication-layers)).
-Vector layers are made read-only with `setReadOnly(True)`; the publication
-style, if any, is applied before the Rana reference is written, so the style
-cannot overwrite it. Scenario layers stream from WMS and are not downloaded.
+Vector layers are made read-only with `setReadOnly(True)`. The layer's style is
+read from the explicit style path the loader passes in (the QML the download wrote
+under `styling/`, see [`download_workers.md`](download_workers.md#opening-publication-layers));
+a layer without a style file opens unstyled. The style is applied before the Rana
+reference is written, so the style cannot overwrite it. Scenario layers stream from WMS and are not downloaded.
 Publication layers are not linked to a Rana file for syncing: they carry a
 publication reference instead (see [Rana references](#rana-references)).
 `publication_layer_path_and_ref()` builds the group path and the reference for
@@ -114,7 +116,8 @@ below it carry none. Re-opening a layer replaces it in place.
 
 Vector files use the OGR provider and a `path|layername=...` data-source URI.
 Raster files create one `QgsRasterLayer`. If downloaded QML styling is
-available, it is applied while the layer is created.
+available, it is applied while the layer is created: files opened from the Files
+tree use the sidecar next to the file, publication layers an explicit `qml_path`.
 
 ## Rana references
 

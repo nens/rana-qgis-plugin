@@ -115,8 +115,10 @@ release it as well, in case of cancellation, and the release is also done if
 A publication download takes the key `(project_id, local path)` instead
 (`lock_key` of `Loader.download_and_open()`): a publication file is a separate
 copy, so it neither conflicts with an upload of the same Rana file nor blocks
-other publication files. A second open of the same group while it downloads is
-refused with "<file> is already being opened".
+other publication files. The local path is the file's single copy in the
+publication's `files/` folder, shared by all layers of that file. A second open of
+the same file while it downloads is refused with "<file> is already being opened".
+Re-opening a file that is open in another map is not guarded yet.
 
 ## Layer tree indicators
 
