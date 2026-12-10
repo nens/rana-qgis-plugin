@@ -79,9 +79,11 @@ meaning "groups above the layer"). The node path and style path are derived from
 ### Download (`workers/download.py`)
 - `PublicationFileDownloadContext.local_file_path` → `files/<rana path>`.
 - Publication style handling no longer extracts zips into the data folder. Per layer:
-  - with `style_id`: the single QML of its publication style zip;
-  - without: the matching entry of the file's own style zip — `<layer_in_file>.qml`
-    (vector) or `physical_quantity.qml` (raster), rescaled to the raster range as today;
+  - the zip is its publication style zip when it has a `style_id`, otherwise the file's
+    own style zip; a vector layer takes `<layer_in_file>.qml` by name (no fallback to
+    another QML), a raster takes `physical_quantity.qml` (rescaled to the raster range
+    as today), else `<file stem>.qml`; anything else is ignored
+    (`select_vector_qml`, `select_raster_qml`);
   - Rana properties stripped; written to the layer's `styling/` path.
 - Each distinct `style_id` and the file style are fetched at most once per download.
 - Likely a publication-specific downloader subclass; Files-tree post-processing

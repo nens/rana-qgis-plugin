@@ -58,11 +58,11 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
 - **Estimate:** ~50 lines + tests
 - **Files:** `rana_qgis_plugin/workers/download.py` (or a small function next to it),
   `tests/**/test_download_task.py`
-- **Description:** Pure logic, no network: given a layer (`style_id`,
-  `layer_in_file`, data type) and the fetched zips (publication style zip per
-  `style_id`, the file's own style zip), return the QML bytes for that layer:
-  the single QML of its publication zip; else `<layer_in_file>.qml` (vector) or
-  `physical_quantity.qml` / the raster QML (raster) from the file zip; else none.
+- **Description:** Pure logic, no network, one style zip per call (the caller picks
+  the publication zip or the file zip). `select_vector_qml` returns
+  `<layer_in_file>.qml` by name, never another layer's QML. `select_raster_qml`
+  returns `physical_quantity.qml`, else `<file stem>.qml`, with the entry name so the
+  caller can rescale; anything else is ignored.
 - **Depends on:** None (can start after or alongside 1/2)
 - **Acceptance:** Correct QML picked for vector with/without `style_id`, raster
   with/without `style_id`, missing entries return none.
