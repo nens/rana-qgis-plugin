@@ -68,16 +68,21 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
   with/without `style_id`, missing entries return none.
 - **Evidence:** Unit tests with real in-memory zips pass.
 
-#### Task 4: Publication downloader writes `files/` and `styling/`
+#### Task 4: Publication context writes `files/` and `styling/`
 - **Estimate:** ~50 lines + tests
-- **Files:** `rana_qgis_plugin/workers/download.py`, `rana_qgis_plugin/loader.py`,
-  `tests/**/test_download_task.py`
+- **Files:** `rana_qgis_plugin/workers/download.py`,
+  `tests/workers/test_download_task.py`
 - **Description:** `PublicationFileDownloadContext.local_file_path` uses the Task 2
-  data path. New `PublicationFileDownloader(RanaFileDownloader)` whose `postprocess`
-  fetches each distinct style zip once, uses Task 3 per layer, strips Rana properties,
-  rescales raster styles from the file zip as today, and writes to the Task 2 style
-  path. Nothing is extracted next to the data. `Loader.download_and_open` gets a
-  downloader-class parameter (default `RanaFileDownloader`).
+  data path. The context gets `get_style_files()` (default: none): per layer it takes
+  the publication zip (if `style_id`), else the file's zip (each fetched once, and also
+  as a fallback when the publication style gives no QML), picks the QML with Task 3 and
+  returns it with its Task 2 style path and a rescale flag (raster
+  `physical_quantity.qml`). `get_style_files()` is the only style method of the
+  context interface: `FileDownloadContext` implements it from the file's style zip
+  (flat entries next to the file, raster `physical_quantity.qml` as the sidecar),
+  replacing `get_style_zip(s)` and `extract_flat`. `RanaFileDownloader.postprocess`
+  writes these files, strips Rana properties and rescales. Nothing is extracted next
+  to the data. No new downloader class.
 - **Depends on:** Tasks 1, 2, 3
 - **Acceptance:** After a publication download, data is under `files/…`, no `.qml`
   under `files/`, one QML per layer under `styling/…`.
@@ -91,7 +96,7 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
   take an optional `qml_path`; the Files-tree callers keep the derived sidecar path,
   the publication open functions pass the layer's style path. `open_publication_layers`
   groups by `(project, publication, file)`; `download_and_open_publication_layers`
-  uses `PublicationFileDownloader` and locks on the `files/` path.
+  locks on the `files/` path.
 - **Depends on:** Task 4
 - **Acceptance:** The same file in two maps, opened in one action, downloads once and
   both layers get their own style.
@@ -109,5 +114,5 @@ Store publication downloads as `files/<rana file path>` plus one QML per layer i
 - [x] Task 1: Index keys for maps and a segment per layer
 - [x] Task 2: Publication path helpers
 - [x] Task 3: Select one QML per publication layer
-- [ ] Task 4: Publication downloader writes `files/` and `styling/`
+- [x] Task 4: Publication context writes `files/` and `styling/`
 - [ ] Task 5: Open with explicit QML path; group downloads per publication file

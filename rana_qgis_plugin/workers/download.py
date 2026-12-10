@@ -2,6 +2,7 @@ import io
 import tempfile
 import warnings
 import zipfile
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Optional, cast
@@ -27,7 +28,8 @@ from rana_qgis_plugin.utils.generic import (
 from rana_qgis_plugin.utils.local_paths import (
     get_local_dir_structure,
     get_local_file_path,
-    get_local_publication_file_path,
+    get_local_publication_data_path,
+    get_local_publication_style_path,
     get_local_results_dir,
     get_safe_local_path,
 )
@@ -38,7 +40,7 @@ from rana_qgis_plugin.utils.qgis import (
 )
 from rana_qgis_plugin.utils.scenario import ScenarioInfo
 from rana_qgis_plugin.utils.settings import hcc_working_dir
-from rana_qgis_plugin.utils.zip import extract_flat
+from rana_qgis_plugin.utils.zip import read_flat
 
 CHUNK_SIZE = 1024 * 1024  # 1 MB
 
@@ -59,6 +61,15 @@ class FileDownloadWorkerSignals(QObject):
     warning = pyqtSignal(str)
 
 
+@dataclass
+class StyleFile:
+    """A QML to write: where it goes, its content and whether to rescale it."""
+
+    path: Path
+    content: bytes
+    rescale: bool = False
+
+
 class AbstractDownloadContext:
     @property
     def local_dir(self) -> Path:
@@ -68,13 +79,13 @@ class AbstractDownloadContext:
     def local_file_path(self) -> Path:
         raise NotImplementedError
 
-    def get_style_zip(self):
-        raise NotImplementedError
+    def get_style_files(self) -> list[StyleFile]:
+        """Return the style files to write for this download, none by default.
 
-    def get_style_zips(self) -> list[bytes]:
-        """Return every style zip to extract next to the downloaded file."""
-        style_zip = self.get_style_zip()
-        return [style_zip] if style_zip else []
+        The context knows where its files are stored, so it decides where each
+        style goes; the downloader only writes them.
+        """
+        return []
 
 
 class TempDownloadContext(AbstractDownloadContext):
@@ -113,8 +124,31 @@ class FileDownloadContext(AbstractDownloadContext):
     def local_file_path(self) -> Path:
         return Path(get_local_file_path(self.project_slug, self.file_id))
 
-    def get_style_zip(self):
-        return get_file_descriptor_style(self.file_descriptor_id, "qml.zip")
+    def get_style_files(self) -> list[StyleFile]:
+        """Return the entries of the file's style zip, written next to the file.
+
+        A raster's 'physical_quantity.qml' is written under the sidecar name
+        QGIS loads, replacing any '<stem>.qml' in the zip, and gets rescaled.
+        """
+        if self.file_data_type not in ("vector", "raster"):
+            return []
+        zip_bytes = get_file_descriptor_style(self.file_descriptor_id, "qml.zip")
+        if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+            return []
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
+            contents = read_flat(zip_file)
+        is_raster = self.file_data_type == "raster"
+        style_files = {
+            self.local_dir / name: StyleFile(self.local_dir / name, content)
+            for name, content in contents.items()
+            if not (is_raster and name == "physical_quantity.qml")
+        }
+        if is_raster and "physical_quantity.qml" in contents:
+            sidecar = get_qml_path_for_raster(self.local_file_path)
+            style_files[sidecar] = StyleFile(
+                sidecar, contents["physical_quantity.qml"], rescale=True
+            )
+        return list(style_files.values())
 
 
 def select_vector_qml(zip_bytes: bytes | None, layer_in_file: str) -> bytes | None:
@@ -177,6 +211,7 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
         self.layers = layers
         self.file_data = layers[0]
         self.publication_name = publication_name
+        self.style_zips: dict[Optional[str], Optional[bytes]] = {}
 
     @property
     def publication_folder(self) -> str:
@@ -190,44 +225,74 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
     @property
     def local_file_path(self) -> Path:
         return Path(
-            get_local_publication_file_path(
-                self.project_slug,
-                self.file_data.file["id"],
-                [
-                    self.publication_folder,
-                    *(segment.key for segment in self.file_data.parent_segments),
-                ],
+            get_local_publication_data_path(
+                self.project_slug, self.publication_folder, self.file_data.file["id"]
             )
         )
 
-    def get_style_zips(self) -> list[bytes]:
-        """Return the style zip of each distinct style, fetched once.
+    def style_path(self, layer: RanaPublicationFileData) -> Path:
+        """Return the QML path of a layer, named after its node path."""
+        keys = [
+            segment.key for segment in [*layer.parent_segments, layer.layer_segment]
+        ]
+        return Path(
+            get_local_publication_style_path(
+                self.project_slug, self.publication_folder, keys
+            )
+        )
 
-        Layers without a publication style fall back to the file's own style.
-        That zip holds a QML for every layer in the file, including layers that
-        have their own style, and extracting overwrites same-named files. So the
-        fallback comes first and the publication styles after it: a layer's own
-        style always wins. Publication styles hold one QML named after their
-        layer, so zips of different layers do not collide.
+    def get_style_files(self) -> list[StyleFile]:
+        """Return the QML of every layer that has a style.
+
+        A layer takes the QML of its publication style, falling back to the
+        file's own style when there is no publication style or it holds no QML
+        for the layer. Each zip is fetched once.
         """
         if self.file_data.data_type not in (DataType.raster, DataType.vector):
             return []
-        style_ids = list(dict.fromkeys(layer.style_id for layer in self.layers))
-        style_ids.sort(key=lambda style_id: style_id is not None)
-        style_zips = [self.get_style_zip_for(style_id) for style_id in style_ids]
-        return [style_zip for style_zip in style_zips if style_zip]
+        style_files = []
+        for layer in self.layers:
+            style_ids = [layer.style_id, None] if layer.style_id else [None]
+            for style_id in style_ids:
+                qml = self.select_qml(layer, self.get_style_zip_for(style_id))
+                if qml is not None:
+                    name, content = qml
+                    style_files.append(
+                        StyleFile(
+                            self.style_path(layer),
+                            content,
+                            rescale=layer.data_type == DataType.raster
+                            and name == "physical_quantity.qml",
+                        )
+                    )
+                    break
+        return style_files
+
+    @staticmethod
+    def select_qml(
+        layer: RanaPublicationFileData, zip_bytes: Optional[bytes]
+    ) -> tuple[str, bytes] | None:
+        """Pick the layer's QML from a style zip as (entry name, content)."""
+        if layer.data_type == DataType.raster:
+            return select_raster_qml(zip_bytes, layer.file["id"])
+        if layer.layer_in_file is None:
+            return None
+        content = select_vector_qml(zip_bytes, layer.layer_in_file)
+        return None if content is None else (f"{layer.layer_in_file}.qml", content)
 
     def get_style_zip_for(self, style_id: Optional[str]) -> Optional[bytes]:
-        """Fetch the publication style, or the file style when there is none."""
-        if style_id:
-            return get_publication_style(style_id, "qml.zip")
-        file_context = FileDownloadContext(
-            self.project_slug,
-            file_id=self.file_data.file["id"],
-            file_descriptor_id=self.file_data.file["descriptor_id"],
-            file_data_type=self.file_data.data_type.value,
-        )
-        return file_context.get_style_zip()
+        """Fetch the publication style, or the file style when there is none.
+
+        Each zip is fetched once, also when it is asked for again.
+        """
+        if style_id not in self.style_zips:
+            if style_id:
+                self.style_zips[style_id] = get_publication_style(style_id, "qml.zip")
+            else:
+                self.style_zips[style_id] = get_file_descriptor_style(
+                    self.file_data.file["descriptor_id"], "qml.zip"
+                )
+        return self.style_zips[style_id]
 
 
 class ResultsDownloadContext(AbstractDownloadContext):
@@ -382,51 +447,18 @@ class RanaFileDownloader(RanaDownloader):
     """
 
     def postprocess(self):
-        """Handles the extraction of QML zip file and matching/renaming for rasters."""
-        if self.file["data_type"] in ["vector", "raster"]:
-            qml_zips = self.download_context.get_style_zips()
-            from rana_qgis_plugin.utils.log import plugin_log_info
-
-            plugin_log_info(
-                f"Downloaded {len(qml_zips)} QML zip(s) for file {self.file_id}"
-            )
-            for qml_zip_content in qml_zips:
-                stream = io.BytesIO(qml_zip_content)
-                if zipfile.is_zipfile(stream):
-                    with zipfile.ZipFile(stream, "r") as zip_file:
-                        extracted = extract_flat(
-                            zip_file, self.download_context.local_dir
-                        )
-                    self._strip_rana_properties(extracted)
-
-        # For rasters, handle QML file matching and physical_quantity.qml renaming
-        if self.file["data_type"] == "raster":
-            self._handle_raster_qml_files()
-
-    @staticmethod
-    def _strip_rana_properties(extracted_paths: list[Path]) -> None:
-        """Remove Rana bookkeeping from freshly downloaded QML styles.
-
-        A style uploaded while its layer was dirty can carry `rana/` custom
-        properties, which QGIS would re-apply to every layer that later loads
-        it. Stripping here means the file is already safe by the time it is
-        on disk, before QGIS can auto-load it as a layer's default style.
-        """
-        for path in extracted_paths:
-            if path.suffix.lower() == ".qml":
-                strip_rana_properties_from_qml(path)
-
-    def _handle_raster_qml_files(self):
-        # Check if physical_quantity.qml exists, if so rename to match downloaded filename
-        pq_path = self.download_context.local_dir / "physical_quantity.qml"
-        if pq_path.exists():
-            final_qml_path = get_qml_path_for_raster(
-                self.download_context.local_file_path
-            )
-            pq_path.replace(final_qml_path)
-
-            # Attempt to rescale the QML to match the actual raster data range
-            self._rescale_qml_to_raster_range(final_qml_path)
+        """Write the style files the download context asks for, cleaned up."""
+        style_files = self.download_context.get_style_files()
+        for style_file in style_files:
+            style_file.path.parent.mkdir(parents=True, exist_ok=True)
+            style_file.path.write_bytes(style_file.content)
+            # A style uploaded while its layer was dirty can carry `rana/`
+            # custom properties, which QGIS would re-apply to every layer that
+            # later loads it. Strip them before QGIS can auto-load the file.
+            if style_file.path.suffix.lower() == ".qml":
+                strip_rana_properties_from_qml(style_file.path)
+            if style_file.rescale:
+                self._rescale_qml_to_raster_range(style_file.path)
 
     def _rescale_qml_to_raster_range(self, qml_path: Path) -> None:
         """Rescale QML file to match actual raster data range from descriptor.
@@ -648,9 +680,6 @@ class SchematisationRevisionDownloadContext(AbstractDownloadContext):
     @property
     def local_file_path(self) -> Path:
         return self.local_dir / "schematisation.zip"
-
-    def get_style_zip(self):
-        return None
 
 
 class SchematisationRevisionDownloader(BaseDownloader):

@@ -141,7 +141,7 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
         "1:Foo",
     ]
     assert [len(folder.findLayers()) for folder in folders] == [1, 1]
-    assert contexts[0].local_file_path != contexts[1].local_file_path
+    assert len(contexts) == 2
     project.clear()
 
 
@@ -386,7 +386,7 @@ def test_publication_cache_path_has_readable_unique_publication_folder(tmp_path:
         "project-slug",
         "publications",
         "Pub_pub-1",
-        "map_1",
+        "files",
     )
 
 
@@ -474,8 +474,6 @@ def test_open_publication_layers_downloads_same_file_in_two_folders_twice(
         loader.open_publication_layers(requests)
 
     assert len(downloads) == 2
-    assert downloads[0][0].local_file_path != downloads[1][0].local_file_path
-    assert downloads[0][1] != downloads[1][1]
     assert len(project.mapLayers()) == 2
     project.clear()
 

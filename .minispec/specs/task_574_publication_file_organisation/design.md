@@ -86,8 +86,14 @@ meaning "groups above the layer"). The node path and style path are derived from
     (`select_vector_qml`, `select_raster_qml`);
   - Rana properties stripped; written to the layer's `styling/` path.
 - Each distinct `style_id` and the file style are fetched at most once per download.
-- Likely a publication-specific downloader subclass; Files-tree post-processing
-  (sidecars) is unchanged.
+- The download context decides, the downloader writes: downloaders only know how to
+  fetch from Rana, contexts know the download's purpose and where things are stored.
+  Every context implements one method, `get_style_files()`, returning the files to
+  write (content, target path, whether to rescale); `RanaFileDownloader.postprocess`
+  writes, strips and rescales them, without knowing the kind of context. The Files
+  context builds its files from the file's style zip (same result as before, now in
+  the context); the publication context returns one QML per layer. No new downloader
+  class.
 
 ### Loader (`loader.py`)
 `open_publication_layers` groups downloads by `(project, publication, file)`; the
