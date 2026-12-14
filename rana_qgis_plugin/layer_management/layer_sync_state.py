@@ -11,7 +11,10 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     is_style_dirty,
     set_data_sync_state,
 )
-from rana_qgis_plugin.layer_management.layer_manager import is_rana_file_linked
+from rana_qgis_plugin.layer_management.layer_manager import (
+    is_rana_file_linked,
+    is_rana_publication_linked,
+)
 
 
 class LayerSyncState(str, Enum):
@@ -50,7 +53,8 @@ def layer_sync_state(layer: QgsMapLayer) -> LayerSyncState:
 
 def has_unsynced_style(layer: QgsMapLayer) -> bool:
     """Return whether a linked layer has unsynced style changes."""
-    return is_rana_file_linked(layer) and is_style_dirty(layer)
+    linked = is_rana_file_linked(layer) or is_rana_publication_linked(layer)
+    return linked and is_style_dirty(layer)
 
 
 def should_badge(layer: QgsMapLayer) -> bool:

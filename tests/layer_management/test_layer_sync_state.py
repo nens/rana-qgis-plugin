@@ -7,6 +7,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import (
@@ -55,6 +56,26 @@ def test_consumer_dirty_state(
     assert should_badge(layer) is (
         expected_dirty_style or expected_dirty_data is LayerSyncState.DIRTY
     )
+
+
+@pytest.mark.parametrize("style_dirty", [False, True])
+def test_publication_layer_style_state(qgis_application, style_dirty: bool):
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            project_id="project",
+            publication_id="pub-1",
+            file_id="file-1",
+            node_path="node",
+        ),
+    )
+    if style_dirty:
+        layer.setCustomProperty("rana/style_dirty", True)
+
+    assert layer_sync_state(layer) is LayerSyncState.CLEAN
+    assert has_unsynced_style(layer) is style_dirty
+    assert should_badge(layer) is style_dirty
 
 
 def test_raster_data_state_is_unknown(qgis_application):

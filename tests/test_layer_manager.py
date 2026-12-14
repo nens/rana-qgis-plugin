@@ -162,6 +162,37 @@ def test_publication_ref_without_project_id_is_not_linked():
     assert lm.RanaPublicationLayerRef.from_layer(layer) is None
 
 
+def test_publication_layer_is_publication_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(
+        layer,
+        lm.RanaPublicationLayerRef(
+            project_id="proj-1",
+            publication_id="pub-1",
+            file_id="file-1",
+            node_path="node",
+        ),
+    )
+
+    assert lm.is_rana_publication_linked(layer)
+    assert not lm.is_rana_file_linked(layer)
+
+
+def test_file_layer_is_not_publication_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    assert not lm.is_rana_publication_linked(layer)
+
+
+def test_incomplete_publication_ref_is_not_publication_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    layer.setCustomProperty("rana/ref_kind", "publication")
+    layer.setCustomProperty("rana/publication_id", "pub-1")
+
+    assert not lm.is_rana_publication_linked(layer)
+
+
 def test_unknown_kind_is_not_linked():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
     layer.setCustomProperty("rana/ref_kind", "something-else")

@@ -163,6 +163,11 @@ def is_rana_file_linked(layer: QgsMapLayer) -> bool:
     return RanaFileLayerRef.from_layer(layer) is not None
 
 
+def is_rana_publication_linked(layer: QgsMapLayer) -> bool:
+    """Return whether a map layer has a complete Rana publication reference."""
+    return RanaPublicationLayerRef.from_layer(layer) is not None
+
+
 _CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
 
 
