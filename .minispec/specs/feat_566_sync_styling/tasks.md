@@ -183,7 +183,7 @@ See `design.md` → "Manual test paths".
 ## Progress
 
 - [x] Task 1: `has_unsynced_style` for publication layers
-- [ ] Task 2: Style-only dirty tracking on publication open
+- [x] Task 2: Style-only dirty tracking on publication open
 - [ ] Task 3: Opening reads `properties.style_id`
 - [ ] Task 4: Conflict details
 - [ ] Task 5: Version payload with new style ids

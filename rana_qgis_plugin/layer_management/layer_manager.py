@@ -17,6 +17,7 @@ from rana_qgis_plugin.auth import get_authcfg_id
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     attach_dirty_tracking,
+    attach_style_dirty_tracking,
     clear_data_sync_state,
 )
 from rana_qgis_plugin.simulation.utils import (
@@ -619,6 +620,7 @@ def open_rana_publication_vector_layer(
     if layer is not None:
         ref.apply_to(layer)
         layer.setReadOnly(True)
+        attach_style_dirty_tracking(layer)
     return layer
 
 
@@ -644,6 +646,7 @@ def open_rana_publication_raster(
         return None
     add_layer_to_group(layer, group)
     ref.apply_to(layer)
+    attach_style_dirty_tracking(layer)
     # QGIS rasters have no edit mode and no setReadOnly(), so they are already
     # read-only in the sense that matters here: nothing in the panel writes them.
     return layer

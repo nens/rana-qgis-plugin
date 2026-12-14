@@ -6,6 +6,7 @@ import pytest
 from qgis.core import QgsMapLayerType, QgsProject, QgsRasterLayer, QgsVectorLayer
 from qgis.PyQt.QtGui import QColor
 
+from rana_qgis_plugin.layer_management.layer_dirty_flags import is_style_dirty
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
     RanaPublicationLayerRef,
@@ -193,6 +194,47 @@ def test_open_publication_raster_is_read_only_with_metadata(
     assert layer.customProperty("rana/layer_in_file") is None
     group = project.layerTreeRoot().findGroup("Project")
     assert group.findLayer(layer.id()) is not None
+    project.clear()
+
+
+def test_open_publication_raster_is_clean_until_style_changes(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader = Loader(None)
+    file_data = RanaPublicationFileData(
+        file={"id": "dem/dem.tif", "data_type": "raster", "descriptor_id": "desc-2"},
+        data_type=DataType.raster,
+        parent_segments=FILE_TREE,
+        layer_segment=PathSegment("0:Dem", "Dem"),
+        display_name="Dem",
+        style_id=None,
+        layer_in_file=None,
+    )
+
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
+        local_path = context.local_file_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        create_test_raster(local_path)
+        callback(str(local_path), request.project, request.file_item)
+
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path / "cache"),
+        ),
+        patch.object(Loader, "download_and_open", fake_download_and_open),
+    ):
+        loader.open_publication_layers(
+            [open_request(file_data, PublicationOpenKind.RASTER)]
+        )
+
+    layer = next(iter(project.mapLayers().values()))
+    assert not is_style_dirty(layer)
+    assert layer.customProperty("rana/data_sync_state") is None
+    layer.styleChanged.emit()
+    assert is_style_dirty(layer)
     project.clear()
 
 
