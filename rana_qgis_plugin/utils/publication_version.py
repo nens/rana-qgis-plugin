@@ -1,0 +1,63 @@
+import copy
+from typing import Any, Optional
+
+
+def find_publication_map_layer_from_tree(
+    publication_version: dict[str, Any], tree: list[str]
+) -> Optional[dict[str, Any]]:
+    def traverse_layers(
+        layers: list[dict[str, Any]], path: list[str]
+    ) -> Optional[dict[str, Any]]:
+        for layer in layers:
+            if layer["name"] == path[0]:
+                if layer["type"] == "layer" and len(path) == 1:
+                    return layer
+                return traverse_layers(layer.get("layers", []), path[1:])
+        return None
+
+    for map_ in publication_version.get("maps", []):
+        if map_["name"] == tree[0]:
+            return traverse_layers(map_.get("layers", []), tree[1:])
+    return None
+
+
+def copy_publication_version_with_style_ids(
+    base: dict[str, Any],
+    style_ids_by_node_path: dict[str, str],
+    version: int,
+) -> tuple[dict[str, Any], list[str]]:
+    """Copy a publication version and apply style IDs by indexed node path."""
+    payload = copy.deepcopy(base)
+    missing_node_paths: list[str] = []
+
+    for node_path, style_id in style_ids_by_node_path.items():
+        node = find_publication_node_by_path(payload, node_path)
+        if node is None:
+            missing_node_paths.append(node_path)
+            continue
+        if node.get("properties") is None:
+            node["properties"] = {}
+        node["properties"]["style_id"] = style_id
+
+    payload["version"] = version
+    return payload, missing_node_paths
+
+
+def find_publication_node_by_path(
+    payload: dict[str, Any], node_path: str
+) -> Optional[dict[str, Any]]:
+    """Find a publication node by its indexed name path."""
+    container: list[dict[str, Any]] = payload.get("maps", [])
+    node: Optional[dict[str, Any]] = None
+    for segment in node_path.split("/"):
+        index_text, _, name = segment.partition(":")
+        if not index_text.isdigit() or not name:
+            return None
+        index = int(index_text)
+        if index >= len(container):
+            return None
+        node = container[index]
+        if node.get("name") != name:
+            return None
+        container = node.get("layers") or []
+    return node

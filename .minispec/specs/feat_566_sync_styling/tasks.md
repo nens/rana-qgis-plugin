@@ -20,7 +20,7 @@ each task.
 
 Reused as is: `StyleUploadTask` and the style builders, `make_publication_style_upload_item`,
 `upload_publication_version`, `ConflictError`, `capture_layer_styles`, `busy_cursor`,
-`LayerLockRegistry`, `SyncDialog`, `IndicatorManager`. No new modules.
+`LayerLockRegistry`, `SyncDialog`, `IndicatorManager`.
 
 ## Model assignment
 
@@ -75,7 +75,7 @@ Summary: Haiku – Tasks 1–6; Luna – Tasks 7, 8, 11, 12, 14; Sonnet – Task
 #### Task 5: Version payload with new style ids [P]
 - **Estimate:** ~30 lines
 - **Model:** Haiku 5.5 · build agent — pure function with parametrized tests; key format and rules are exact
-- **Files:** `utils/generic.py`, tests
+- **Files:** `utils/publication_version.py`, tests
 - **Description:** Variant of `find_publication_map_layer_from_tree` that walks a version by node path keys (`<index>:<name>`, index into `maps` / `layers`, name checked). `with_style_ids(base, style_ids_by_node_path, version) -> (payload, missing_node_paths)`: `copy.deepcopy(base)`, set `properties.style_id` (create `properties` if `None`), set `version`. The read shape is posted as is (legacy behaviour).
 - **Depends on:** None
 - **Acceptance:** nested folders and same-named siblings resolve to the right node; unknown paths are returned as missing; base dict is not modified.
@@ -186,7 +186,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 2: Style-only dirty tracking on publication open
 - [x] Task 3: Opening reads `properties.style_id`
 - [x] Task 4: Conflict details
-- [ ] Task 5: Version payload with new style ids
+- [x] Task 5: Version payload with new style ids
 - [ ] Task 6: Style ids from the upload
 - [ ] Task 7: Publication sync helpers
 - [ ] Task 8: Capture, select and dispatch publication style items

@@ -6,8 +6,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from rana_qgis_plugin.constant import RANA_PROJECTS_DIR_NAME
-from rana_qgis_plugin.utils import generic as utils
 from rana_qgis_plugin.utils import local_paths
+from rana_qgis_plugin.utils.publication_version import (
+    find_publication_map_layer_from_tree,
+)
 
 
 @pytest.fixture
@@ -357,15 +359,11 @@ def test_get_local_results_dir_from_meta_no_local_revision(tmp_path):
     tree_1 = ["map_1", "foo"]
     tree_2 = ["map_1", "bar", "foo"]
     assert (
-        utils.find_publication_map_layer_from_tree(publication_version, tree_1)[
-            "some_id"
-        ]
+        find_publication_map_layer_from_tree(publication_version, tree_1)["some_id"]
         == 1
     )
     assert (
-        utils.find_publication_map_layer_from_tree(publication_version, tree_2)[
-            "some_id"
-        ]
+        find_publication_map_layer_from_tree(publication_version, tree_2)["some_id"]
         == 2
     )
 
