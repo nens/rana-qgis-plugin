@@ -818,7 +818,7 @@ class Loader(QObject):
         # Initiate upload when download is finished
         online_dir = ""
         if len(Path(file["id"]).parents) > 1:
-            online_dir = Path().joinpath(*Path(file["id"]).parents).as_posix()
+            online_dir = Path(file["id"]).parent.as_posix()
         self.file_download_worker.signals.finished.connect(
             lambda: self.on_download_schematisation_finished(
                 project,
