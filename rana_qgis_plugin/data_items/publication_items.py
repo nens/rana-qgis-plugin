@@ -202,7 +202,7 @@ class RanaPublicationLayerDataItem(QgsDataItem):
                 parent_segments=self.parent_segments,
                 layer_segment=self.layer_segment,
                 display_name=self.layer["name"],
-                style_id=self.layer.get("style_id"),
+                style_id=(self.layer.get("properties") or {}).get("style_id"),
                 layer_in_file=self.layer.get("layer_in_file"),
             ),
             open_kind=publication_open_kind(self.layer, file),

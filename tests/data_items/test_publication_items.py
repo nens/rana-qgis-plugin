@@ -67,7 +67,7 @@ def make_layer_item(
     if layer_in_file is not None:
         layer["layer_in_file"] = layer_in_file
     if style_id is not None:
-        layer["style_id"] = style_id
+        layer["properties"] = {"style_id": style_id}
     return RanaPublicationLayerDataItem(
         make_parent(),
         loader,
