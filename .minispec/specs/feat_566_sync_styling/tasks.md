@@ -65,11 +65,11 @@ Summary: Haiku – Tasks 1–6; Luna – Tasks 7, 8, 11, 12, 14; Sonnet – Task
 
 #### Task 4: Conflict details [P]
 - **Estimate:** ~25 lines
-- **Model:** Haiku 5.5 · build agent — extend exception and one fetch helper; shapes given in design
+- **Model:** Haiku 5.5 · build agent — extend the exception; shapes given in design
 - **Files:** `utils/api.py`, tests
-- **Description:** `ConflictError` also carries `version` from the `PublicationVersionConflict` detail (409 of `POST versions`). For the pre-check, a helper returns the latest version's number, creator name and relative `created_at` from `get_publication_version_details(id, latest=True)` (the API has no conflict-check endpoint, so this is the only way to see a conflict before uploading). Base content uses `get_publication_version_details(id, version, latest=False)`.
+- **Description:** `ConflictError` also carries `version` from the `PublicationVersionConflict` detail (409 of `POST versions`). The pre-check uses `get_publication_version_details(id, latest=True)` directly; callers keep raw API metadata and format timestamps for presentation. Base content uses `get_publication_version_details(id, version, latest=False)`.
 - **Depends on:** None
-- **Acceptance:** 409 detail fields end up on the exception; helper returns the three values.
+- **Acceptance:** 409 detail fields end up on the exception; latest and fixed-version details are fetched through `get_publication_version_details`.
 - **Evidence:** unit tests pass (network layer stubbed at `NetworkManager`/`simple_fetch` level only).
 
 #### Task 5: Version payload with new style ids [P]
@@ -185,7 +185,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 1: `has_unsynced_style` for publication layers
 - [x] Task 2: Style-only dirty tracking on publication open
 - [x] Task 3: Opening reads `properties.style_id`
-- [ ] Task 4: Conflict details
+- [x] Task 4: Conflict details
 - [ ] Task 5: Version payload with new style ids
 - [ ] Task 6: Style ids from the upload
 - [ ] Task 7: Publication sync helpers

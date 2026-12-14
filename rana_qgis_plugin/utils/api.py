@@ -89,9 +89,16 @@ class RanaUploadError(Exception):
 
 
 class ConflictError(Exception):
-    def __init__(self, msg: str, created_by: str, created_at: str):
+    def __init__(
+        self,
+        msg: str,
+        created_by: str,
+        created_at: str,
+        version: Optional[int] = None,
+    ):
         self.created_by = created_by
         self.created_at = created_at
+        self.version = version
         super().__init__(msg)
 
 
@@ -839,7 +846,10 @@ def upload_publication_version(publication_id: str, publication_version: dict) -
             else:
                 created_at = "unknown"
             raise ConflictError(
-                msg=error or "", created_by=created_by, created_at=created_at
+                msg=error or "",
+                created_by=created_by,
+                created_at=created_at,
+                version=detail.get("version"),
             )
         else:
             # Raise when upload failed, error should be handled downstream
