@@ -559,6 +559,7 @@ def upload_publication_style(
     authcfg_id = get_authcfg_id()
     tenant = get_tenant_id()
     url = f"{api_url()}/tenants/{tenant}/publications/{publication_id}/version/{publication_version}/styles"
+
     network_manager = NetworkManager(url, authcfg_id)
     status, msg = network_manager.post_multipart(
         files=files, multipart_data={"file_path": file_path}

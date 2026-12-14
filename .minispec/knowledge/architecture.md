@@ -55,8 +55,13 @@ the local data path, so they do not conflict with uploads of the same file. Down
 contexts decide which style files are written where (`get_style_files()`); the
 downloader only writes them (`20261210-1000-download-context-style-files`).
 
-Not implemented yet: removal, rename and move restrictions for publication layers
-(feat_567), and style sync and the dirty badge for them (feat_566).
+Publication style sync (feat_566) runs from the layer panel and the shared
+`SyncDialog`/removal/close prompts. Per publication it creates a new version from the
+opened version (the publication group's `rana/publication_version`) with the new style
+ids: pre-check against the latest version and a 409 guard, Overwrite/Cancel per
+publication, then the group stamp is updated and only the synced layers are marked
+clean. Not implemented yet: removal, rename and move restrictions for publication
+layers (feat_567).
 
 ## File and revision history
 
