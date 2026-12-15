@@ -187,7 +187,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 3: Opening reads `properties.style_id`
 - [x] Task 4: Conflict details
 - [x] Task 5: Version payload with new style ids
-- [ ] Task 6: Style ids from the upload
+- [x] Task 6: Style ids from the upload
 - [ ] Task 7: Publication sync helpers
 - [ ] Task 8: Capture, select and dispatch publication style items
 - [ ] Task 9: Loader – start a publication sync

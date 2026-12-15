@@ -288,6 +288,7 @@ class StyleUploadTask(QgsTask):
         self.items = items
         self.failed_items: list[tuple[str, str]] = []
         self.rana_sync_keys: list[tuple[str, str]] = []
+        self.results: dict[int, Any] = {}
 
     def run(self) -> bool:
         for index, item in enumerate(self.items):
@@ -304,7 +305,7 @@ class StyleUploadTask(QgsTask):
                     files = write_style_files(item.style, Path(directory))
                     if not files:
                         raise RuntimeError(f"No style files generated for {name}")
-                    item.upload_func(files)
+                    self.results[index] = item.upload_func(files)
                 self.item_finished.emit(name)
             except Exception as error:
                 self.failed_items.append((name, str(error)))

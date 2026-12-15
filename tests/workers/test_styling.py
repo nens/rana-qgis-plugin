@@ -267,3 +267,20 @@ def test_upload_task_writes_prepared_style_and_reports_failures(
         assert archive.read("roads.qml") == b"<qgis/>"
     assert json.loads(files["style.json"]) == {"version": 8}
     assert files["sprite.png"] == b"\x89PNG"
+
+
+def test_upload_task_stores_upload_results_per_item_index(tmp_path, qgis_application):
+    from rana_qgis_plugin.workers.styling import PreparedStyle
+
+    def style() -> PreparedStyle:
+        return PreparedStyle(qml_files={"roads.qml": b"<qgis/>"})
+
+    ok_first = PreparedStyleItem("first", lambda files: "id-1", style=style())
+    failing = PreparedStyleItem("bad", lambda files: "never", error="broke")
+    ok_last = PreparedStyleItem("last", lambda files: "id-3", style=style())
+    task = StyleUploadTask([ok_first, failing, ok_last])
+
+    assert task.run() is False
+
+    assert task.results == {0: "id-1", 2: "id-3"}
+    assert task.failed_items == [("bad", "broke")]
