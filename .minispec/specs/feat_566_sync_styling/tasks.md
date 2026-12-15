@@ -121,7 +121,7 @@ Summary: Haiku – Tasks 1–6; Luna – Tasks 7, 8, 11, 12, 14; Sonnet – Task
 - **Estimate:** ~80 lines
 - **Model:** Sonnet 5.5 · switch — correctness-critical: 409 loop, all-or-nothing, per-node dirty clearing, termination; the 'bar stays dirty' guarantee lives here
 - **Files:** `loader.py`, tests
-- **Description:** On task completion: any failed item → no version, all layers stay dirty, report. Otherwise `with_style_ids` → `upload_publication_version` with `opened + 1` (or `latest + 1` after Overwrite), under `busy_cursor()`; on `ConflictError` restore the cursor and show the prompt with its details, Overwrite re-fetches latest and posts `latest + 1`, Cancel stops (never the same number twice). On success: stamp the group, clear `rana/style_dirty` only for the synced node paths (layers looked up again; absent layers are a no-op), report missing nodes. Always release the key; a terminated task does the same.
+- **Description:** On task completion: any failed item → no version, all layers stay dirty, report. Otherwise `copy_publication_version_with_style_ids` (raises on an unresolved node: nothing is posted, layers stay dirty) → `upload_publication_version` with `opened + 1` (or `latest + 1` after Overwrite), under `busy_cursor()`; on `ConflictError` restore the cursor and show the prompt with its details, Overwrite re-fetches latest and posts `latest + 1`, Cancel stops (never the same number twice). On success: stamp the group, clear `rana/style_dirty` only for the synced node paths (layers looked up again; absent layers are a no-op). Always release the key; a terminated task does the same.
 - **Depends on:** Tasks 5, 9
 - **Acceptance:** foo synced/bar not → bar still dirty; 409 → prompt → new number; failure → no post; stamp updated.
 - **Evidence:** unit tests pass.
@@ -191,7 +191,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 7: Publication sync helpers
 - [x] Task 8: Capture, select and dispatch publication style items
 - [x] Task 9: Loader – start a publication sync
-- [ ] Task 10: Loader – complete a publication sync
+- [x] Task 10: Loader – complete a publication sync
 - [ ] Task 11: Publication layers as style entries in `SyncChanges`
 - [ ] Task 12: Context menu on publication layers and groups
 - [ ] Task 13: Removal and close prompts include publication layers
