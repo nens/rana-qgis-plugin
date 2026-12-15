@@ -41,6 +41,18 @@ class PublicationStyleTarget:
     node_path: str
 
 
+@dataclass
+class PublicationSyncContext:
+    """State of one publication's style sync, carried by its upload task."""
+
+    project_id: str
+    publication_id: str
+    opened_version: int
+    target_version: int
+    base: dict
+    node_paths: list[str]
+
+
 @dataclass(frozen=True)
 class StyleUploadItem:
     """Inputs for one style upload operation."""

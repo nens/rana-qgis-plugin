@@ -16,7 +16,11 @@ from rana_qgis_plugin.utils.api import (
     upload_file_styling,
     upload_publication_style,
 )
-from rana_qgis_plugin.utils.data_models import DataType, StyleUploadItem
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    PublicationSyncContext,
+    StyleUploadItem,
+)
 from rana_qgis_plugin.utils.generic import (
     image_to_bytes,
 )
@@ -289,6 +293,7 @@ class StyleUploadTask(QgsTask):
         self.failed_items: list[tuple[str, str]] = []
         self.rana_sync_keys: list[tuple[str, str]] = []
         self.results: dict[int, Any] = {}
+        self.publication_sync: PublicationSyncContext | None = None
 
     def run(self) -> bool:
         for index, item in enumerate(self.items):

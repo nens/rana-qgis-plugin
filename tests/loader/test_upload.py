@@ -21,8 +21,13 @@ from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
 )
 from rana_qgis_plugin.layer_management.sync_lock import sync_key
 from rana_qgis_plugin.loader import Loader, UploadChoice
-from rana_qgis_plugin.utils.data_models import DataType, StyleUploadItem
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    PublicationStyleTarget,
+    StyleUploadItem,
+)
 from rana_qgis_plugin.workers.upload import UploadJob, UploadPreparationResult
+from tests.layer_management.sync_prompt_helpers import FakeLayerSource
 
 
 def make_loader():
@@ -548,7 +553,7 @@ class FakeTaskManager:
 
 
 @pytest.fixture
-def task_manager():
+def task_manager(qgis_application):
     manager = FakeTaskManager()
     with (
         patch(
@@ -601,3 +606,103 @@ def test_upload_styles_returns_none_when_style_target_fails(task_manager):
 
     assert task_manager.tasks == []
     assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+
+
+def make_publication_style_item(
+    publication_id: str, node_path: str, opened: int = 3
+) -> tuple[StyleUploadItem, FakeLayerSource]:
+    source = FakeLayerSource()
+    item = StyleUploadItem(
+        data_type=DataType.vector,
+        local_file_path="file.gpkg",
+        file_ref_str=f"publication {publication_id} {node_path}",
+        upload_func=lambda files: "style-id",
+        project_id="project",
+        layer_source=source,
+        publication=PublicationStyleTarget(publication_id, opened, node_path),
+    )
+    return item, source
+
+
+def stub_publication_versions(latest_version: int):
+    """Stub the version API: the latest version, or a base for a given version."""
+
+    def details(publication_id, version=None, latest=True):
+        if latest:
+            return {
+                "version": latest_version,
+                "created_at": "2026-12-14T10:00:00Z",
+                "creator": {"given_name": "Jane", "family_name": "Doe"},
+            }
+        return {"version": version, "maps": []}
+
+    return patch("rana_qgis_plugin.loader.get_publication_version_details", details)
+
+
+def test_sync_publication_styles_starts_one_task_per_publication(task_manager):
+    loader, _ = make_loader()
+    first, _ = make_publication_style_item("pub-1", "0:a")
+    second, _ = make_publication_style_item("pub-1", "0:b")
+    other, _ = make_publication_style_item("pub-2", "0:c")
+
+    with stub_publication_versions(3):
+        loader.sync_publication_styles([first, second, other])
+
+    assert len(task_manager.tasks) == 2
+    context = task_manager.tasks[0].publication_sync
+    assert context.publication_id == "pub-1"
+    assert context.opened_version == 3
+    assert context.target_version == 4
+    assert context.node_paths == ["0:a", "0:b"]
+    assert loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    assert loader.layer_lock_registry.is_locked(("project", "pub-2"))
+
+
+def test_sync_publication_styles_is_refused_while_sync_in_progress(task_manager):
+    loader, communication = make_loader()
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+    item, source = make_publication_style_item("pub-1", "0:a")
+
+    with stub_publication_versions(3):
+        loader.sync_publication_styles([item])
+
+    assert task_manager.tasks == []
+    communication.bar_warn.assert_called_once_with("A sync is already in progress.")
+    assert source.discarded
+
+
+def test_publication_overwrite_targets_one_above_latest(task_manager):
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Overwrite"
+    item, _ = make_publication_style_item("pub-1", "0:a", opened=3)
+
+    with stub_publication_versions(5):
+        loader.sync_publication_styles([item])
+
+    assert task_manager.tasks[0].publication_sync.target_version == 6
+    prompt = communication.custom_ask.call_args.args[2]
+    assert "newer version (5, by Jane Doe" in prompt
+    assert "you opened (3)" in prompt
+
+
+def test_publication_conflict_cancel_releases_key_and_other_publications_continue(
+    task_manager,
+):
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Cancel"
+    conflicting, conflicting_source = make_publication_style_item(
+        "pub-1", "0:a", opened=3
+    )
+    current, _ = make_publication_style_item("pub-2", "0:b", opened=5)
+
+    def details(publication_id, version=None, latest=True):
+        newest = 4 if publication_id == "pub-1" else 5
+        return {"version": newest if latest else version, "maps": []}
+
+    with patch("rana_qgis_plugin.loader.get_publication_version_details", details):
+        loader.sync_publication_styles([conflicting, current])
+
+    assert [t.publication_sync.publication_id for t in task_manager.tasks] == ["pub-2"]
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    assert loader.layer_lock_registry.is_locked(("project", "pub-2"))
+    assert conflicting_source.discarded

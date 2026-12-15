@@ -13,7 +13,7 @@ def make_network_manager(result, content=None, last_http_status=None):
     return network_manager
 
 
-def test_conflict_error_carries_version_from_409_detail():
+def test_conflict_error_carries_409_detail():
     content = {
         "detail": {
             "version": 7,
@@ -30,14 +30,8 @@ def test_conflict_error_carries_version_from_409_detail():
         patch.object(api, "get_authcfg_id", return_value="cfg"),
         patch.object(api, "get_tenant_id", return_value="t"),
         patch.object(api, "api_url", return_value="https://api"),
-        patch(
-            "rana_qgis_plugin.utils.time.convert_timestamp_str_to_relative_time",
-            return_value="1 hour ago",
-        ),
         pytest.raises(api.ConflictError) as error,
     ):
         api.upload_publication_version("p", {"version": 7})
 
-    assert error.value.version == 7
-    assert error.value.created_by == "Jane"
-    assert error.value.created_at == "1 hour ago"
+    assert error.value.detail == content["detail"]
