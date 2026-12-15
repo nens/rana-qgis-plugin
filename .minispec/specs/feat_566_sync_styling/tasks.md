@@ -94,9 +94,9 @@ Summary: Haiku – Tasks 1–6; Luna – Tasks 7, 8, 11, 12, 14; Sonnet – Task
 - **Estimate:** ~30 lines
 - **Model:** Luna 5.6 · main agent — needs the group tagging/matching of `find_or_create_publication_groups` and ref lookup
 - **Files:** `layer_management/layer_manager.py`, `layer_management/sync_lock.py`, tests
-- **Description:** `opened_publication_version(layer)` / `set_opened_publication_version(project_id, publication_id, version)` reading/writing `rana/publication_version` on the publication group (single place, `20261214-0925`); `publication_layers(publication_id, node_paths)` finding live layers by ref. The syncing mark uses the existing `sync_key(project_id, publication_id)`; no new key function. Rename `sync_key`'s second parameter to `resource_id` and make its docstring cover files and publications (callers use positional arguments).
+- **Description:** `opened_publication_version(layer)` reads `rana/publication_version` directly from the layer so reparenting does not break lookup. `set_opened_publication_version(project_id, publication_id, version)` updates matching publication layers and the publication root metadata; publication roots are matched by stable Rana metadata, not display names. Publication open paths stamp the layer. The syncing mark uses the existing `sync_key(project_id, publication_id)`; no new key function. Rename `sync_key`'s second parameter to `resource_id` and make its docstring cover files and publications (callers use positional arguments).
 - **Depends on:** None
-- **Acceptance:** helpers round-trip on a real layer tree; missing group/layers give `None`/empty.
+- **Acceptance:** layer and publication-root metadata round-trip on real layer trees, including reparenting/renaming; missing layers/groups are harmless.
 - **Evidence:** unit tests pass.
 
 #### Task 8: Capture, select and dispatch publication style items
@@ -188,7 +188,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 4: Conflict details
 - [x] Task 5: Version payload with new style ids
 - [x] Task 6: Style ids from the upload
-- [ ] Task 7: Publication sync helpers
+- [x] Task 7: Publication sync helpers
 - [ ] Task 8: Capture, select and dispatch publication style items
 - [ ] Task 9: Loader – start a publication sync
 - [ ] Task 10: Loader – complete a publication sync

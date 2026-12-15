@@ -719,3 +719,115 @@ def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_p
 
     assert layer is None
     assert QgsProject.instance().layerTreeRoot().findGroup("Project A") is None
+
+
+def publication_layer(node_path: str, publication_id: str = "pub-1") -> QgsVectorLayer:
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", node_path, "memory")
+    lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id=publication_id,
+        file_id=f"file-{node_path}",
+        node_path=node_path,
+    ).apply_to(layer)
+    QgsProject.instance().addMapLayer(layer, False)
+    return layer
+
+
+def stamped_publication_layer(node_path: str, version: int = 2) -> QgsVectorLayer:
+    layer = publication_layer(node_path)
+    lm.stamp_publication_version(layer, version)
+    return layer
+
+
+def open_publication_group(publication_id: str = "pub-1", version: int = 2):
+    return lm.find_or_create_publication_groups(
+        publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
+        "proj-1",
+        publication_id,
+        version,
+    )
+
+
+def test_opened_version_reads_layer_property_without_tree():
+    layer = stamped_publication_layer("map-1/folder/a")
+    assert layer.customProperty("rana/publication_version") == 2
+    assert lm.opened_publication_version(layer) == 2
+
+
+def test_opened_version_survives_move_into_other_group():
+    layer = stamped_publication_layer("map-1/folder/a")
+    group = QgsProject.instance().layerTreeRoot().addGroup("Elsewhere")
+    lm.add_layer_to_group(layer, group)
+    assert lm.opened_publication_version(layer) == 2
+
+
+def test_opened_version_is_none_without_stamp():
+    layer = publication_layer("map-1/folder/a")
+    assert lm.opened_publication_version(layer) is None
+
+
+def test_opened_version_is_none_for_non_integer_stamp():
+    layer = publication_layer("map-1/folder/a")
+    layer.setCustomProperty("rana/publication_version", "not-a-number")
+    assert lm.opened_publication_version(layer) is None
+
+
+def test_open_publication_vector_layer_stamps_layer_and_group_version(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+        layer_in_file="points",
+    )
+
+    layer = lm.open_rana_publication_vector_layer(
+        str(gpkg),
+        "Pub points",
+        publication_path("Publication", MAP_SEGMENT),
+        4,
+        ref,
+        tmp_path / "no-style.qml",
+    )
+
+    assert layer is not None
+    assert lm.opened_publication_version(layer) == 4
+    publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+    assert publication.customProperty("rana/publication_version") == 4
+
+
+def test_set_version_updates_all_matching_layers_after_reparenting():
+    first = stamped_publication_layer("map-1/folder/a")
+    second = publication_layer("map-1/folder/b")
+    group = QgsProject.instance().layerTreeRoot().addGroup("Moved")
+    lm.add_layer_to_group(second, group)
+    lm.set_opened_publication_version("proj-1", "pub-1", 7)
+    assert lm.opened_publication_version(first) == 7
+    assert lm.opened_publication_version(second) == 7
+
+
+def test_set_version_updates_publication_group_by_metadata_not_name():
+    open_publication_group(version=2)
+    publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+    publication.setName("Renamed by user")
+    lm.set_opened_publication_version("proj-1", "pub-1", 5)
+    assert publication.customProperty("rana/publication_version") == 5
+
+
+def test_set_version_skips_other_publications_and_plain_layers():
+    other = stamped_publication_layer("map-1/folder/a", version=2)
+    other_pub = publication_layer("map-1/folder/a", "pub-2")
+    lm.stamp_publication_version(other_pub, 2)
+    plain = QgsVectorLayer("Point?crs=EPSG:4326", "loose", "memory")
+    QgsProject.instance().addMapLayer(plain, False)
+    lm.set_opened_publication_version("proj-1", "pub-1", 9)
+    assert lm.opened_publication_version(other) == 9
+    assert lm.opened_publication_version(other_pub) == 2
+    assert lm.opened_publication_version(plain) is None
+
+
+def test_set_version_for_unopened_publication_is_noop():
+    layer = stamped_publication_layer("map-1/folder/a")
+    lm.set_opened_publication_version("proj-1", "other", 9)
+    assert lm.opened_publication_version(layer) == 2

@@ -44,6 +44,7 @@ _GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 _GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
 _GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
 _GROUP_PUBLICATION_VERSION_KEY = "rana/publication_version"
+_LAYER_PUBLICATION_VERSION_KEY = "rana/publication_version"
 # Project group and "publications" group, shared by all publications of a project.
 _PUBLICATION_SHARED_DEPTH = 2
 
@@ -353,6 +354,82 @@ def publication_layer_path_and_ref(
     return parents, ref
 
 
+def opened_publication_version(layer: QgsMapLayer) -> Optional[int]:
+    """Return the publication version stored on *layer*.
+
+    Returns None when the layer has no ``rana/publication_version`` property or
+    the stored value is not an integer.
+    """
+    value = layer.customProperty(_LAYER_PUBLICATION_VERSION_KEY)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def stamp_publication_version(
+    layer: QgsMapLayer, publication_version: int | str
+) -> None:
+    """Store the publication version directly on a publication layer."""
+    layer.setCustomProperty(_LAYER_PUBLICATION_VERSION_KEY, publication_version)
+
+
+def find_publication_root_groups(
+    project_id: str, publication_id: str
+) -> list[QgsLayerTreeGroup]:
+    """Return the publication-root groups identified by stable metadata.
+
+    A publication root carries ``project_id`` and ``publication_id`` and its
+    parent does not carry the same ``publication_id``. Display names are not
+    used, so renamed or moved groups are still found.
+    """
+    project = QgsProject.instance()
+    assert project is not None
+    root = project.layerTreeRoot()
+    assert root is not None
+    roots = []
+    for group in root.findGroups(recursive=True):
+        if (
+            group.customProperty(_GROUP_PROJECT_ID_KEY) != project_id
+            or group.customProperty(_GROUP_PUBLICATION_ID_KEY) != publication_id
+        ):
+            continue
+        parent = group.parent()
+        if (
+            isinstance(parent, QgsLayerTreeGroup)
+            and parent.customProperty(_GROUP_PUBLICATION_ID_KEY) == publication_id
+        ):
+            continue
+        roots.append(group)
+    return roots
+
+
+def set_opened_publication_version(
+    project_id: str, publication_id: str, version: int
+) -> None:
+    """Stamp *version* on every open publication layer and publication group.
+
+    Layers are matched on their publication reference and groups on stable
+    ``project_id``/``publication_id`` metadata, so neither depends on where
+    they sit in the layer tree or on display names. Does nothing when the
+    publication is not open.
+    """
+    project = QgsProject.instance()
+    assert project is not None
+    for layer in project.mapLayers().values():
+        ref = RanaPublicationLayerRef.from_layer(layer)
+        if (
+            ref is not None
+            and ref.project_id == project_id
+            and ref.publication_id == publication_id
+        ):
+            stamp_publication_version(layer, version)
+    for group in find_publication_root_groups(project_id, publication_id):
+        group.setCustomProperty(_GROUP_PUBLICATION_VERSION_KEY, version)
+
+
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
     """Find the open schematisation group for a database path."""
     project = QgsProject.instance()
@@ -501,6 +578,7 @@ def open_rana_publication_wms(
         return None
     add_layer_to_group(layer, group)
     ref.apply_to(layer)
+    stamp_publication_version(layer, publication_version)
     return layer
 
 
@@ -619,6 +697,7 @@ def open_rana_publication_vector_layer(
     )
     if layer is not None:
         ref.apply_to(layer)
+        stamp_publication_version(layer, publication_version)
         layer.setReadOnly(True)
         attach_style_dirty_tracking(layer)
     return layer
@@ -646,6 +725,7 @@ def open_rana_publication_raster(
         return None
     add_layer_to_group(layer, group)
     ref.apply_to(layer)
+    stamp_publication_version(layer, publication_version)
     attach_style_dirty_tracking(layer)
     # QGIS rasters have no edit mode and no setReadOnly(), so they are already
     # read-only in the sense that matters here: nothing in the panel writes them.
