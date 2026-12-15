@@ -1,7 +1,8 @@
-from qgis.core import QgsRasterLayer, QgsVectorLayer
+from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.sync_changes import (
@@ -67,6 +68,14 @@ def test_from_layers_only_collects_requested_kinds(qgis_application):
         style={fk("a.gpkg"): ["both"]}
     )
     assert SyncChanges.from_layers(layers, set()) == SyncChanges()
+
+
+def test_from_layers_ignores_layers_without_rana_reference(qgis_application):
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "unlinked", "memory")
+    layer.setCustomProperty("rana/style_dirty", True)
+    layer.setCustomProperty("rana/data_sync_state", "dirty")
+
+    assert SyncChanges.from_layers([layer], BOTH) == SyncChanges()
 
 
 def test_from_layers_ignores_a_layer_collected_twice(qgis_application):
@@ -224,3 +233,38 @@ def test_project_names_come_from_the_layers(qgis_application):
     assert changes.project_names == {"p1": "Alpha"}
     assert changes.for_kind(SyncKind.DATA).project_names == {"p1": "Alpha"}
     assert changes.merge(SyncChanges()).project_names == {"p1": "Alpha"}
+
+
+def test_from_layers_adds_publication_layer_as_style_leaf(qgis_application):
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "Layer", "memory")
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            "project",
+            "pub-1",
+            "file.gpkg",
+            "0:Map/0:Folder/0:Layer",
+            project_name="Flood study",
+        ),
+    )
+    layer.setCustomProperty("rana/style_dirty", True)
+    root = QgsProject.instance().layerTreeRoot()
+    project_group = root.addGroup("Project")
+    publication_group = project_group.addGroup("Renamed publication")
+    publication_group.setCustomProperty("rana/project_id", "project")
+    publication_group.setCustomProperty("rana/publication_id", "pub-1")
+    map_group = publication_group.addGroup("Map")
+    folder = map_group.addGroup("Folder")
+    QgsProject.instance().addMapLayer(layer, False)
+    folder.addLayer(layer)
+
+    changes = SyncChanges.from_layers([layer], {SyncKind.STYLE})
+
+    key = SyncFileKey("project", "pub-1:0:Map/0:Folder/0:Layer")
+    assert changes.project_names == {"project": "Flood study"}
+    assert changes.style[key] == ChangedFile(
+        "publications/Renamed publication/Map/Folder/Layer",
+        "point",
+        (),
+        is_publication=True,
+    )

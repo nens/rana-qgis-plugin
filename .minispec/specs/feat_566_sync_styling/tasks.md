@@ -130,7 +130,7 @@ Summary: Haiku – Tasks 1–6; Luna – Tasks 7, 8, 11, 12, 14; Sonnet – Task
 - **Estimate:** ~40 lines
 - **Model:** Luna 5.6 · main agent — fits publication refs into `SyncFileKey` and display paths; test with real `SyncDialog`
 - **Files:** `layer_management/sync_changes.py`, `layer_management/layer_manager.py`, tests
-- **Description:** `SyncChanges.from_layers` turns dirty publication layers into style entries: key `SyncFileKey(project_id, "<publication_id>:<node_path>")`, path `publications/<publication>/<map>/<folder…>/<layer>` (display names from the layer tree). The `ChangedFile` is built directly with `layers=()` (not via `group_files`, which would list the layer again beneath itself). The row icon is the layer's own icon (`layer_icon_type(layer)`: point, line, polygon, raster), not a file icon. `RanaPublicationLayerRef` gets optional `project_name` (`rana/project_name`), written on open, so the project row shows the name. `SyncDialog` unchanged.
+- **Description:** `SyncChanges.from_layers` turns dirty publication layers into style entries: key `SyncFileKey(project_id, "<publication_id>:<node_path>")`, path `publications/<publication>/<map>/<folder…>/<layer>` (display names from the layer tree). The `ChangedFile` is built directly with `layers=()` (not via `group_files`, which would list the layer again beneath itself). The row icon is the layer's own icon (`layer_icon_type(layer)`: point, line, polygon, raster), not a file icon. `RanaPublicationLayerRef` gets optional `project_name` (`rana/project_name`), written on open, so the project row shows the name. Publication entries have a separate **Publication styles** section in `SyncDialog`; both file and publication entries remain `SyncKind.STYLE` for selection and dispatch.
 - **Depends on:** Task 1
 - **Acceptance:** dialog built from these changes shows the project name, publication/map/folder rows as tri-state parents and each layer as a checkable leaf with its layer icon and without child rows; `selected(SyncKind.STYLE)` returns the layer keys.
 - **Evidence:** unit tests pass (real `SyncDialog`).
@@ -192,7 +192,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 8: Capture, select and dispatch publication style items
 - [x] Task 9: Loader – start a publication sync
 - [x] Task 10: Loader – complete a publication sync
-- [ ] Task 11: Publication layers as style entries in `SyncChanges`
+- [x] Task 11: Publication layers as style entries in `SyncChanges`
 - [ ] Task 12: Context menu on publication layers and groups
 - [ ] Task 13: Removal and close prompts include publication layers
 - [ ] Task 14: Docs

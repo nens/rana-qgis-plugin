@@ -173,11 +173,13 @@ Cancel skips this publication: layers stay dirty, stamp unchanged.
 
 ### Dialog and automatic prompts (`20261214-1010`)
 
-- No new dialog section: each dirty publication layer is one entry in the existing
-  Style section of `SyncDialog`, like a file. Key
+- Publication layers appear in a separate **Publication styles** section of the
+  same `SyncDialog`; file styles stay in **Style changes**. Both remain `SyncKind.STYLE`
+  entries, so selection and dispatch behavior are unchanged. Each publication layer is
+  one entry keyed by
   `SyncFileKey(project_id, "<publication_id>:<node_path>")`, path
   `publications/<publication>/<map>/<folder…>/<layer>`. The existing tree (tri-state
-  folders, checkable leaves) gives per-layer selection; the dialog code is unchanged.
+  folders, checkable leaves) gives per-layer selection.
 - The dialog shows a file as a checkable row with its layers as plain rows beneath
   it. For a publication the layer *is* the checkable row, so its `ChangedFile` has no
   layers (`layers=()`); otherwise the layer name would appear again below itself.

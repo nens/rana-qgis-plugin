@@ -1,12 +1,13 @@
 from dataclasses import replace
 from pathlib import Path
 
-from qgis.core import QgsVectorLayer
+from qgis.core import QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QTreeWidgetItem
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.sync_changes import (
@@ -20,6 +21,8 @@ from rana_qgis_plugin.utils.data_models import (
     StyleUploadItem,
     UploadableLayerItem,
 )
+from rana_qgis_plugin.utils.generic import get_file_icon_name
+from rana_qgis_plugin.widgets.utils_icons import get_icon_from_theme
 
 
 def make_layer(name: str, file_id: str, descriptor_id: str, style: bool = False):
@@ -233,3 +236,54 @@ def test_project_and_folder_rows_have_icons(qgis_application):
 
     assert not find_item(dialog, "project").icon(0).isNull()
     assert not find_item(dialog, "folder").icon(0).isNull()
+
+
+def test_publication_layer_is_checkable_leaf_with_its_layer_icon(qgis_application):
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "Layer", "memory")
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            "project",
+            "pub-1",
+            "file.gpkg",
+            "0:Map/0:Folder/0:Layer",
+            project_name="Flood study",
+        ),
+    )
+    layer.setCustomProperty("rana/style_dirty", True)
+    root = QgsProject.instance().layerTreeRoot()
+    project_group = root.addGroup("Project")
+    publication_group = project_group.addGroup("Publication")
+    publication_group.setCustomProperty("rana/project_id", "project")
+    publication_group.setCustomProperty("rana/publication_id", "pub-1")
+    map_group = publication_group.addGroup("Map")
+    folder = map_group.addGroup("Folder")
+    QgsProject.instance().addMapLayer(layer, False)
+    folder.addLayer(layer)
+
+    file_style = make_layer("roads", "roads.gpkg", "descriptor", style=True)
+    changes = SyncChanges.from_layers([layer, file_style], {SyncKind.STYLE})
+    dialog = SyncDialog(None, "Sync", "Continue", "Cancel", changes)
+
+    layer_item = find_item(dialog, "Layer")
+    project_rows = dialog.tree.findItems(
+        "Flood study", Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
+    )
+    assert len(project_rows) == 2
+    assert {row.parent().text(0) for row in project_rows} == {
+        "Style changes:",
+        "Publication styles:",
+    }
+    assert find_item(dialog, "roads.gpkg").parent().parent().text(0) == "Style changes:"
+    for parent_name in ("Publication", "Map", "Folder"):
+        assert find_item(dialog, parent_name).flags() & Qt.ItemFlag.ItemIsAutoTristate
+    assert layer_item.flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert layer_item.childCount() == 0
+    assert (
+        layer_item.icon(0).cacheKey()
+        == get_icon_from_theme(get_file_icon_name("point")).cacheKey()
+    )
+    assert dialog.selected(SyncKind.STYLE) == {
+        file_key("project", "pub-1:0:Map/0:Folder/0:Layer", None),
+        file_key("project", "descriptor", None),
+    }

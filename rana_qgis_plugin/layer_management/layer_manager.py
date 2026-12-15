@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar, cast
 
 from qgis.core import (
     QgsDataSourceUri,
@@ -80,8 +80,19 @@ class RanaLayerRef:
     ) -> Optional[_RanaLayerRefT]:
         """Create a reference of this class from a layer's custom properties.
 
-        Returns None unless the stored kind matches ``cls.KIND``.
+        Called on RanaLayerRef, dispatches by the stored reference kind. Called
+        on a subclass, returns None unless the stored kind matches that subclass.
         """
+        if cls is RanaLayerRef:
+            kind = layer.customProperty(RANA_REF_KIND_KEY)
+            ref_class: type[RanaFileLayerRef] | type[RanaPublicationLayerRef] | None
+            ref_class = {
+                RanaFileLayerRef.KIND: RanaFileLayerRef,
+                RanaPublicationLayerRef.KIND: RanaPublicationLayerRef,
+            }.get(kind)
+            if ref_class is None:
+                return None
+            return cast(_RanaLayerRefT, ref_class.from_layer(layer))
         if layer.customProperty(RANA_REF_KIND_KEY) != cls.KIND:
             return None
         kwargs: dict[str, Optional[str]] = {}
@@ -128,6 +139,7 @@ class RanaPublicationLayerRef(RanaLayerRef):
     node_path: str
     descriptor_id: Optional[str] = None
     layer_in_file: Optional[str] = None
+    project_name: Optional[str] = None
 
     KIND: ClassVar[str] = "publication"
     PROPERTY_KEYS: ClassVar[dict[str, str]] = {
@@ -137,6 +149,7 @@ class RanaPublicationLayerRef(RanaLayerRef):
         "file_id": "rana/file_id",
         "descriptor_id": "rana/descriptor_id",
         "layer_in_file": "rana/layer_in_file",
+        "project_name": "rana/project_name",
     }
     REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = (
         "project_id",
@@ -350,6 +363,7 @@ def publication_layer_path_and_ref(
         ),
         descriptor_id=file_item.get("descriptor_id"),
         layer_in_file=file_data.layer_in_file,
+        project_name=project["name"],
     )
     return parents, ref
 

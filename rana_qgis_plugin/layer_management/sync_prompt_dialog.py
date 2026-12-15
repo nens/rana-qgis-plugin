@@ -81,7 +81,22 @@ class SyncDialog(QDialog):
         )
         self.tree.setPalette(tree_palette)
         for kind in SyncKind:
-            self.add_section(kind, changes.files(kind))
+            files = changes.files(kind)
+            if kind is SyncKind.STYLE:
+                publication_styles = {
+                    key: changed
+                    for key, changed in files.items()
+                    if changed.is_publication
+                }
+                file_styles = {
+                    key: changed
+                    for key, changed in files.items()
+                    if not changed.is_publication
+                }
+                self.add_section(kind, file_styles)
+                self.add_section(kind, publication_styles, "Publication styles:")
+            else:
+                self.add_section(kind, files)
         self.tree.expandAll()
 
         self.confirm_button = QPushButton(confirm_label)
@@ -114,12 +129,15 @@ class SyncDialog(QDialog):
         self.on_selection_changed()
 
     def add_section(
-        self, kind: SyncKind, files: dict[SyncFileKey, ChangedFile]
+        self,
+        kind: SyncKind,
+        files: dict[SyncFileKey, ChangedFile],
+        title: str | None = None,
     ) -> None:
         if not files:
             return
         section = (
-            self.add_checkable_parent(self.tree, SECTION_TITLES[kind])
+            self.add_checkable_parent(self.tree, title or SECTION_TITLES[kind])
             if self.show_kinds
             else self.tree.invisibleRootItem()
         )

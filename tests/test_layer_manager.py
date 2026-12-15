@@ -65,6 +65,32 @@ def test_publication_ref_round_trips_and_is_not_a_file_ref():
     assert lm.RanaFileLayerRef.from_layer(layer) is None
 
 
+@pytest.mark.parametrize(
+    "ref",
+    [
+        lm.RanaFileLayerRef("project", "file.gpkg"),
+        lm.RanaPublicationLayerRef("project", "pub", "file.gpkg", "0:Map/0:Layer"),
+    ],
+)
+def test_base_ref_factory_returns_reference_subtype(ref):
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, ref)
+
+    parsed = lm.RanaLayerRef.from_layer(layer)
+
+    assert type(parsed) is type(ref)
+    assert parsed == ref
+
+
+def test_base_ref_factory_ignores_unknown_and_incomplete_references():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    assert lm.RanaLayerRef.from_layer(layer) is None
+
+    layer.setCustomProperty("rana/ref_kind", "publication")
+    layer.setCustomProperty("rana/publication_id", "pub")
+    assert lm.RanaLayerRef.from_layer(layer) is None
+
+
 def test_layer_without_project_name_still_has_a_valid_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
     layer.setCustomProperty("rana/ref_kind", "file")
@@ -681,6 +707,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
         node_path="node",
         descriptor_id="desc-1",
         layer_in_file="points",
+        project_name="Flood study",
     )
 
     layer = lm.open_rana_publication_vector_layer(
@@ -697,6 +724,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert layer.readOnly()
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
+    assert layer.customProperty("rana/project_name") == "Flood study"
 
 
 def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):
