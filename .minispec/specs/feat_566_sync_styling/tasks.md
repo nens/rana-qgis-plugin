@@ -76,9 +76,9 @@ Summary: Haiku – Tasks 1–6; Luna – Tasks 7, 8, 11, 12, 14; Sonnet – Task
 - **Estimate:** ~30 lines
 - **Model:** Haiku 5.5 · build agent — pure function with parametrized tests; key format and rules are exact
 - **Files:** `utils/publication_version.py`, tests
-- **Description:** Variant of `find_publication_map_layer_from_tree` that walks a version by node path keys (`<index>:<name>`, index into `maps` / `layers`, name checked). `with_style_ids(base, style_ids_by_node_path, version) -> (payload, missing_node_paths)`: `copy.deepcopy(base)`, set `properties.style_id` (create `properties` if `None`), set `version`. The read shape is posted as is (legacy behaviour).
+- **Description:** Variant of `find_publication_map_layer_from_tree` that walks a version by node path keys (`<index>:<name>`, index into `maps` / `layers`, name checked). `copy_publication_version_with_style_ids(base, style_ids_by_node_path, version) -> payload`: `copy.deepcopy(base)`, set `properties.style_id` (create `properties` if `None`), set `version`. The read shape is posted as is (legacy behaviour).
 - **Depends on:** None
-- **Acceptance:** nested folders and same-named siblings resolve to the right node; unknown paths are returned as missing; base dict is not modified.
+- **Acceptance:** nested folders and same-named siblings resolve to the right node; an unresolved path raises `ValueError`; base dict is not modified.
 - **Evidence:** parametrized unit tests pass.
 
 #### Task 6: Style ids from the upload [P]

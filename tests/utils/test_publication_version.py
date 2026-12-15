@@ -31,7 +31,7 @@ VERSION_PAYLOAD = {
 
 
 def test_with_style_ids_resolves_nodes_by_index():
-    payload, missing = publication_version.copy_publication_version_with_style_ids(
+    payload = publication_version.copy_publication_version_with_style_ids(
         VERSION_PAYLOAD,
         {
             "0:Map/0:Folder/0:Same": "first",
@@ -42,7 +42,6 @@ def test_with_style_ids_resolves_nodes_by_index():
         4,
     )
 
-    assert missing == []
     assert payload["version"] == 4
     assert (
         payload["maps"][0]["layers"][0]["layers"][0]["properties"]["style_id"]
@@ -57,19 +56,18 @@ def test_with_style_ids_resolves_nodes_by_index():
 
 
 def test_with_style_ids_sets_only_addressed_siblings():
-    payload, missing = publication_version.copy_publication_version_with_style_ids(
+    payload = publication_version.copy_publication_version_with_style_ids(
         VERSION_PAYLOAD, {"0:Map/0:Folder/1:Same": "sid"}, 4
     )
 
     folder_layers = payload["maps"][0]["layers"][0]["layers"]
-    assert missing == []
     assert folder_layers[0]["properties"] is None
     assert folder_layers[1]["properties"] == {"style_id": "sid"}
 
 
 def test_with_style_ids_creates_properties_when_none():
     base = VERSION_PAYLOAD
-    payload, _ = publication_version.copy_publication_version_with_style_ids(
+    payload = publication_version.copy_publication_version_with_style_ids(
         base, {"0:Map/1:Top": "sid"}, 4
     )
 
@@ -89,20 +87,18 @@ def test_with_style_ids_creates_properties_when_none():
         "",
     ],
 )
-def test_with_style_ids_returns_unknown_paths_as_missing(node_path):
-    payload, missing = publication_version.copy_publication_version_with_style_ids(
-        VERSION_PAYLOAD, {node_path: "sid"}, 4
-    )
-
-    assert missing == [node_path]
-    assert payload["maps"] == VERSION_PAYLOAD["maps"]
+def test_with_style_ids_raises_for_unknown_paths(node_path):
+    with pytest.raises(ValueError, match="not found"):
+        publication_version.copy_publication_version_with_style_ids(
+            VERSION_PAYLOAD, {node_path: "sid"}, 4
+        )
 
 
 def test_with_style_ids_does_not_modify_base():
     base = VERSION_PAYLOAD
     expected = copy.deepcopy(base)
 
-    payload, _ = publication_version.copy_publication_version_with_style_ids(
+    payload = publication_version.copy_publication_version_with_style_ids(
         base, {"0:Map/1:Top": "sid"}, 4
     )
 

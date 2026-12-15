@@ -139,7 +139,8 @@ Publication styles follow the file style flow step for step
      shallow copy also edits the cached original), with `properties.style_id` set on
      the nodes matched by node path keys (a variant of
      `find_publication_map_layer_from_tree` matching index keys instead of names); a
-     node not found is reported as not synced. The read shape is posted as is
+     node not found raises (the base is the opened version, so this only happens on
+     a bug or corrupt reference): nothing is posted and the layers stay dirty. The read shape is posted as is
      (legacy does the same); a conversion to `Layer-Input` is only added if the
      server rejects it;
    - `api.upload_publication_version` (`POST /publications/{pid}/versions`) with

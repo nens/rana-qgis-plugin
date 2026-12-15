@@ -25,22 +25,21 @@ def copy_publication_version_with_style_ids(
     base: dict[str, Any],
     style_ids_by_node_path: dict[str, str],
     version: int,
-) -> tuple[dict[str, Any], list[str]]:
-    """Copy a publication version and apply style IDs by indexed node path."""
-    payload = copy.deepcopy(base)
-    missing_node_paths: list[str] = []
+) -> dict[str, Any]:
+    """Copy a publication version and apply style IDs by indexed node path.
 
+    Raises ValueError when a node path does not resolve in ``base``.
+    """
+    payload = copy.deepcopy(base)
     for node_path, style_id in style_ids_by_node_path.items():
         node = find_publication_node_by_path(payload, node_path)
         if node is None:
-            missing_node_paths.append(node_path)
-            continue
+            raise ValueError(f"Publication node not found: {node_path!r}")
         if node.get("properties") is None:
             node["properties"] = {}
         node["properties"]["style_id"] = style_id
-
     payload["version"] = version
-    return payload, missing_node_paths
+    return payload
 
 
 def find_publication_node_by_path(
