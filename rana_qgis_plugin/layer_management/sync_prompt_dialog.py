@@ -155,9 +155,10 @@ class SyncDialog(QDialog):
                 )
             parent = projects[key.project_id]
             path = PurePosixPath(changed.path)
+            tree_path = changed.tree_path or path.parts
             for depth in range(1, len(path.parts)):
                 folder_path = path.parts[:depth]
-                folder_key = (key.project_id, folder_path)
+                folder_key = (key.project_id, tree_path[:depth])
                 if folder_key not in folders:
                     folders[folder_key] = self.add_checkable_parent(
                         parent, folder_path[-1], dir_icon

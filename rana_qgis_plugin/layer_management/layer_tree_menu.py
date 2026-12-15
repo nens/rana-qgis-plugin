@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from qgis.core import (
     QgsLayerTreeGroup,
     QgsLayerTreeLayer,
+    QgsLayerTreeNode,
     QgsMapLayer,
     QgsRasterLayer,
     QgsVectorLayer,
@@ -119,8 +120,8 @@ class LayerTreeMenuProvider:
     """Adds Rana sync actions to the layer-tree panel context menu.
 
     Connected to ``iface.layerTreeView().contextMenuAboutToShow``.
-    Actions appear on any Rana-tagged group node (project, files, folder,
-    or file level). Individual layer nodes do not receive Rana actions.
+    File actions appear on Rana-tagged groups; publication style actions can
+    target selected publication layers or groups containing them.
     """
 
     def __init__(
@@ -154,53 +155,154 @@ class LayerTreeMenuProvider:
             view.contextMenuAboutToShow.disconnect(self.on_context_menu)
 
     def on_context_menu(self, menu: QMenu) -> None:
-        """Append Rana sync actions to group nodes in the layer-tree context menu."""
+        """Delegate context-menu actions to the selected node group handlers."""
         view = self.iface.layerTreeView()
         if view is None:
             return
 
         node = view.currentNode()
-        if not isinstance(node, QgsLayerTreeGroup):
-            return
-
-        if node.customProperty(_GROUP_SCHEMATISATION_ID_KEY) is not None:
+        action_getters = [
+            self.get_schematisation_actions,
+            self.get_file_group_actions,
+            self.get_publication_style_action,
+        ]
+        actions = []
+        for getter in action_getters:
+            result = getter(menu, node)
+            if result is None:
+                continue
+            if isinstance(result, QAction):
+                actions.append(result)
+            else:
+                actions.extend(result)
+        if actions:
             separator = QAction(menu)
             separator.setSeparator(True)
             menu.addAction(separator)
-            save_revision = QAction(rana_icon, "Save revision", menu)
-            save_revision.setEnabled(
-                not bool(node.customProperty(_GROUP_LOADING_KEY, False))
-                and (
-                    self.loader is None
-                    or not self.loader.is_revision_upload_in_progress(
-                        node.customProperty(_GROUP_SCHEMATISATION_ID_KEY)
-                    )
+            menu.addActions(actions)
+
+    def get_schematisation_actions(
+        self, menu: QMenu, node: QgsLayerTreeNode | None
+    ) -> QAction | None:
+        if (
+            not isinstance(node, QgsLayerTreeGroup)
+            or node.customProperty(_GROUP_SCHEMATISATION_ID_KEY) is None
+        ):
+            return None
+
+        save_revision = QAction(rana_icon, "Save revision", menu)
+        save_revision.setEnabled(
+            not bool(node.customProperty(_GROUP_LOADING_KEY, False))
+            and (
+                self.loader is None
+                or not self.loader.is_revision_upload_in_progress(
+                    node.customProperty(_GROUP_SCHEMATISATION_ID_KEY)
                 )
             )
-            save_revision.triggered.connect(lambda: self.save_revision([node]))
-            menu.addAction(save_revision)
-            return
+        )
+        save_revision.triggered.connect(lambda: self.save_revision([node]))
+        return save_revision
 
-        if not self._is_rana_group(node):
-            return
+    def node_has_rana_group(self, node: QgsLayerTreeGroup | QgsLayerTreeLayer) -> bool:
+        """Return whether a selected node belongs to a Rana-tagged group."""
+        current = node if isinstance(node, QgsLayerTreeGroup) else node.parent()
+        while isinstance(current, QgsLayerTreeGroup):
+            if self._is_rana_group(current):
+                return True
+            current = current.parent()
+        return False
 
-        separator = QAction(menu)
-        separator.setSeparator(True)
-        menu.addAction(separator)
+    def publication_layers_for_selection(
+        self, selected_nodes: list[QgsLayerTreeGroup | QgsLayerTreeLayer]
+    ) -> list[QgsMapLayer]:
+        """Collect publication layers selected directly or through Rana groups."""
+        layers: list[QgsMapLayer] = []
+        for selected_node in selected_nodes:
+            if isinstance(selected_node, QgsLayerTreeGroup):
+                # Groups are only sync targets when they belong to the Rana tree.
+                if self._is_rana_group(selected_node):
+                    layers.extend(self.collect_all_layers([selected_node]))
+                continue
+
+            layer = selected_node.layer()
+            parent = selected_node.parent()
+            while isinstance(parent, QgsLayerTreeGroup) and not self._is_rana_group(
+                parent
+            ):
+                parent = parent.parent()
+            if isinstance(parent, QgsLayerTreeGroup) and layer is not None:
+                layers.append(layer)
+
+        unique_publication_layers: dict[str, QgsMapLayer] = {}
+        for layer in layers:
+            if RanaPublicationLayerRef.from_layer(layer) is not None:
+                unique_publication_layers[layer.id()] = layer
+        return list(unique_publication_layers.values())
+
+    def get_publication_style_action(
+        self,
+        menu: QMenu,
+        node: QgsLayerTreeNode | None,
+    ) -> QAction | None:
+        """Add the publication style action when selected Rana nodes contain layers."""
+        view = self.iface.layerTreeView()
+        if view is None:
+            return None
+        selected_nodes = [
+            selected
+            for selected in view.selectedNodes()
+            if isinstance(selected, (QgsLayerTreeGroup, QgsLayerTreeLayer))
+        ]
+        if not selected_nodes and isinstance(
+            node, (QgsLayerTreeGroup, QgsLayerTreeLayer)
+        ):
+            selected_nodes = [node]
+        rana_nodes = [node for node in selected_nodes if self.node_has_rana_group(node)]
+        publication_layers = self.publication_layers_for_selection(rana_nodes)
+        if not publication_layers:
+            return None
+
+        label = "Sync style to Rana Publication"
+        action = QAction(rana_icon, label, menu)
+        dirty_layers = [
+            layer for layer in publication_layers if has_unsynced_style(layer)
+        ]
+        publication_keys = {
+            sync_key(publication_ref.project_id, publication_ref.publication_id)
+            for layer in publication_layers
+            if (publication_ref := RanaPublicationLayerRef.from_layer(layer))
+            is not None
+        }
+        locked = any(
+            self.layer_lock_registry.is_locked(key) for key in publication_keys
+        )
+        action.setEnabled(bool(dirty_layers) and not locked)
+        if dirty_layers and not locked:
+            action.triggered.connect(lambda: self.sync_publication_styles(dirty_layers))
+        return action
+
+    def get_file_group_actions(
+        self,
+        menu: QMenu,
+        node: QgsLayerTreeNode | None,
+    ) -> list[QAction]:
+        """Add the existing file style and data actions for a Rana group."""
+        if (
+            not isinstance(node, QgsLayerTreeGroup)
+            or node.customProperty(_GROUP_SCHEMATISATION_ID_KEY) is not None
+            or not self._is_rana_group(node)
+        ):
+            return []
 
         ref = self.get_group_rana_ref(node)
         if ref is None:
-            return
+            return []
+
         locked = self.layer_lock_registry.is_locked(
             sync_key(ref.project_id, ref.file_id)
         )
 
-        is_file_group = any(
-            isinstance(child, QgsLayerTreeLayer) for child in node.children()
-        )
-        style_label = "Sync style to Rana" if is_file_group else "Sync styles to Rana"
-
-        sync_style = QAction(rana_icon, style_label, menu)
+        sync_style = QAction(rana_icon, "Sync style to Rana", menu)
         all_layers = self.collect_all_layers([node])
         style_dirty = any(has_unsynced_style(layer) for layer in all_layers)
         data_dirty = any(
@@ -210,14 +312,12 @@ class LayerTreeMenuProvider:
             sync_style.setEnabled(False)
         else:
             sync_style.triggered.connect(lambda: self.sync(SyncKind.STYLE, [node]))
-        menu.addAction(sync_style)
-
         sync_data = QAction(rana_icon, "Sync data to Rana", menu)
         if locked or not data_dirty:
             sync_data.setEnabled(False)
         else:
             sync_data.triggered.connect(lambda: self.sync(SyncKind.DATA, [node]))
-        menu.addAction(sync_data)
+        return [sync_style, sync_data]
 
     def capture_style_items(
         self, groups: list[QgsLayerTreeGroup], for_close: bool = False
@@ -307,6 +407,32 @@ class LayerTreeMenuProvider:
             self.dispatch_style_items(style_to_sync)
         if data_to_sync:
             self.dispatch_data_items(data_to_sync, dialog.message())
+
+    def sync_publication_styles(self, layers: list[QgsMapLayer]) -> None:
+        """Prompt for dirty publication styles and dispatch only checked items."""
+        if self.loader is None:
+            return
+        style_items = capture_publication_style_items(layers)
+        if not style_items:
+            return
+        changes = SyncChanges.from_layers(layers, {SyncKind.STYLE})
+        dialog = SyncDialog(
+            self.iface.mainWindow(),
+            "Sync style to Rana",
+            "Continue sync",
+            "Cancel sync",
+            changes,
+            show_kinds=False,
+        )
+        confirmed = dialog.exec() == QDialog.DialogCode.Accepted
+        style_to_sync, _ = select_items(
+            style_items,
+            [],
+            dialog.selected(SyncKind.STYLE) if confirmed else set(),
+            set(),
+        )
+        if style_to_sync:
+            self.dispatch_style_items(style_to_sync)
 
     def capture_data_items(
         self, groups: list[QgsLayerTreeGroup]

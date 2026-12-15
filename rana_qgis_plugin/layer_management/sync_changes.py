@@ -4,7 +4,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 
-from qgis.core import Qgis, QgsMapLayer, QgsProject, QgsRasterLayer, QgsVectorLayer
+from qgis.core import (
+    Qgis,
+    QgsLayerTreeGroup,
+    QgsMapLayer,
+    QgsProject,
+    QgsRasterLayer,
+    QgsVectorLayer,
+)
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     _GROUP_PROJECT_ID_KEY,
@@ -65,6 +72,7 @@ class ChangedFile:
     icon_type: str
     layers: tuple[ChangedLayer, ...]
     is_publication: bool = False
+    tree_path: tuple[str, ...] = ()
 
 
 def layer_icon_type(layer: QgsMapLayer) -> str:
@@ -89,10 +97,22 @@ def publication_display_path(layer: QgsMapLayer, ref: RanaPublicationLayerRef) -
     ancestors: list[str] = []
     parent = node.parent() if node is not None else None
     while parent is not None:
-        if (
+        is_publication_group = (
             parent.customProperty(_GROUP_PROJECT_ID_KEY) == ref.project_id
             and parent.customProperty(_GROUP_PUBLICATION_ID_KEY) == ref.publication_id
-        ):
+        )
+        if is_publication_group:
+            grandparent = parent.parent()
+            is_publication_root = not (
+                isinstance(grandparent, QgsLayerTreeGroup)
+                and grandparent.customProperty(_GROUP_PROJECT_ID_KEY) == ref.project_id
+                and grandparent.customProperty(_GROUP_PUBLICATION_ID_KEY)
+                == ref.publication_id
+            )
+            if not is_publication_root:
+                ancestors.append(parent.name())
+                parent = grandparent
+                continue
             ancestors.reverse()
             return "/".join(
                 [
@@ -151,6 +171,7 @@ def merge_files(
             icon_type=existing.icon_type,
             layers=sorted_layers(set(existing.layers) | set(changed.layers)),
             is_publication=existing.is_publication or changed.is_publication,
+            tree_path=existing.tree_path or changed.tree_path,
         )
     return merged
 
@@ -219,6 +240,11 @@ class SyncChanges:
                     icon_type=layer_icon_type(layer),
                     layers=(),
                     is_publication=True,
+                    tree_path=(
+                        "publications",
+                        f"publication:{publication_ref.publication_id}",
+                        *publication_ref.node_path.split("/"),
+                    ),
                 )
         return cls(
             data=group_files(data_entries),

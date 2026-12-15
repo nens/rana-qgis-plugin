@@ -11,6 +11,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.sync_changes import (
+    ChangedFile,
     SyncChanges,
     SyncKind,
     file_key,
@@ -287,3 +288,38 @@ def test_publication_layer_is_checkable_leaf_with_its_layer_icon(qgis_applicatio
         file_key("project", "pub-1:0:Map/0:Folder/0:Layer", None),
         file_key("project", "descriptor", None),
     }
+
+
+def test_publication_dialog_keeps_duplicate_names_in_distinct_branches(
+    qgis_application,
+):
+    nodes = [
+        ("pub-1", "0:Map/0:Folder/0:Layer"),
+        ("pub-2", "0:Map/0:Folder/0:Layer"),
+        ("pub-1", "1:Map/0:Folder/0:Layer"),
+        ("pub-1", "0:Map/1:Folder/0:Layer"),
+        ("pub-1", "0:Map/0:Folder/1:Layer"),
+    ]
+    style = {}
+    for publication_id, node_path in nodes:
+        key = file_key("project", f"{publication_id}:{node_path}", None)
+        style[key] = ChangedFile(
+            "publications/Publication/Map/Folder/Layer",
+            "point",
+            (),
+            is_publication=True,
+            tree_path=(
+                "publications",
+                f"publication:{publication_id}",
+                *node_path.split("/"),
+            ),
+        )
+
+    dialog = SyncDialog(None, "Sync", "Continue", "Cancel", SyncChanges(style=style))
+    exact = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
+
+    assert len(dialog.tree.findItems("Publication", exact)) == 2
+    assert len(dialog.tree.findItems("Map", exact)) == 3
+    assert len(dialog.tree.findItems("Folder", exact)) == 4
+    assert len(dialog.tree.findItems("Layer", exact)) == 5
+    assert dialog.selected(SyncKind.STYLE) == set(style)

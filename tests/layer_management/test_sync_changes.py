@@ -255,6 +255,9 @@ def test_from_layers_adds_publication_layer_as_style_leaf(qgis_application):
     publication_group.setCustomProperty("rana/publication_id", "pub-1")
     map_group = publication_group.addGroup("Map")
     folder = map_group.addGroup("Folder")
+    for group in (map_group, folder):
+        group.setCustomProperty("rana/project_id", "project")
+        group.setCustomProperty("rana/publication_id", "pub-1")
     QgsProject.instance().addMapLayer(layer, False)
     folder.addLayer(layer)
 
@@ -267,4 +270,11 @@ def test_from_layers_adds_publication_layer_as_style_leaf(qgis_application):
         "point",
         (),
         is_publication=True,
+        tree_path=(
+            "publications",
+            "publication:pub-1",
+            "0:Map",
+            "0:Folder",
+            "0:Layer",
+        ),
     )
