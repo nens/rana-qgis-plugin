@@ -5,6 +5,7 @@ from rana_qgis_plugin.layer_management.sync_changes import file_key
 from rana_qgis_plugin.layer_management.sync_prompt_dialog import select_items
 from rana_qgis_plugin.utils.data_models import (
     DataType,
+    PublicationStyleTarget,
     StyleUploadItem,
     UploadableLayerItem,
 )
@@ -80,3 +81,36 @@ def test_select_items_filters_data_using_data_keys():
 
     assert style_to_sync == []
     assert data_to_sync == [kept]
+
+
+def make_publication_style_item(
+    publication_id: str, node_path: str, source: FakeLayerSource
+) -> StyleUploadItem:
+    return StyleUploadItem(
+        data_type=DataType.vector,
+        local_file_path=f"{node_path}.gpkg",
+        file_ref_str=f"publication {publication_id} {node_path}",
+        upload_func=lambda files: None,
+        project_id="project",
+        layer_source=source,
+        publication=PublicationStyleTarget(publication_id, 3, node_path),
+    )
+
+
+def test_select_items_filters_publication_styles_by_publication_and_node():
+    kept_source = FakeLayerSource()
+    dropped_source = FakeLayerSource()
+    kept = make_publication_style_item("pub", "0:kept", kept_source)
+    dropped = make_publication_style_item("pub", "1:dropped", dropped_source)
+
+    style_to_sync, data_to_sync = select_items(
+        [kept, dropped],
+        [],
+        {file_key("project", "pub:0:kept", None)},
+        set(),
+    )
+
+    assert style_to_sync == [kept]
+    assert data_to_sync == []
+    assert not kept_source.discarded
+    assert dropped_source.discarded

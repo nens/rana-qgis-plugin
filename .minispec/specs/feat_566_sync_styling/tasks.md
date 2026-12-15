@@ -189,7 +189,7 @@ See `design.md` → "Manual test paths".
 - [x] Task 5: Version payload with new style ids
 - [x] Task 6: Style ids from the upload
 - [x] Task 7: Publication sync helpers
-- [ ] Task 8: Capture, select and dispatch publication style items
+- [x] Task 8: Capture, select and dispatch publication style items
 - [ ] Task 9: Loader – start a publication sync
 - [ ] Task 10: Loader – complete a publication sync
 - [ ] Task 11: Publication layers as style entries in `SyncChanges`

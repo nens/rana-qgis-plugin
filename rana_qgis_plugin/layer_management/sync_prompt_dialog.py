@@ -193,6 +193,21 @@ class SyncDialog(QDialog):
         return message or None
 
 
+def style_item_key(item: StyleUploadItem) -> SyncFileKey | None:
+    """Return the sync key of a style item.
+
+    File items are keyed by their descriptor. Publication items are keyed by
+    their publication and node path, so one publication's nodes are separate.
+    """
+    if item.publication is not None:
+        return file_key(
+            item.project_id,
+            f"{item.publication.publication_id}:{item.publication.node_path}",
+            None,
+        )
+    return file_key(item.project_id, item.descriptor_id, None)
+
+
 def select_items(
     style_items: list[StyleUploadItem],
     data_items: list[UploadableLayerItem],
@@ -201,9 +216,7 @@ def select_items(
 ) -> tuple[list[StyleUploadItem], list[UploadableLayerItem]]:
     """Return the style and data items to sync and release the unselected styles."""
     style_to_sync = [
-        item
-        for item in style_items
-        if file_key(item.project_id, item.descriptor_id, None) in selected_style
+        item for item in style_items if style_item_key(item) in selected_style
     ]
     data_to_sync = [
         item

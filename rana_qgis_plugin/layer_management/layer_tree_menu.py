@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from qgis.core import QgsLayerTreeGroup, QgsLayerTreeLayer, QgsMapLayer, QgsRasterLayer
+from qgis.core import (
+    QgsLayerTreeGroup,
+    QgsLayerTreeLayer,
+    QgsMapLayer,
+    QgsRasterLayer,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtWidgets import QAction, QDialog, QMenu
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
@@ -14,7 +21,9 @@ from rana_qgis_plugin.icons import rana_icon
 from rana_qgis_plugin.layer_management.layer_manager import (
     _GROUP_SCHEMATISATION_ID_KEY,
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
     is_rana_file_linked,
+    opened_publication_version,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
@@ -32,6 +41,7 @@ from rana_qgis_plugin.layer_management.sync_prompt_dialog import (
 )
 from rana_qgis_plugin.utils.data_models import (
     DataType,
+    PublicationStyleTarget,
     StyleUploadItem,
     UploadableLayerItem,
 )
@@ -43,6 +53,7 @@ from rana_qgis_plugin.workers.styling import (
     StyleUploadTask,
     discard_layer_sources,
     make_file_style_upload_item,
+    make_publication_style_upload_item,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +61,58 @@ if TYPE_CHECKING:
 
 _GROUP_PROJECT_ID_KEY = "rana/project_id"
 _GROUP_LOADING_KEY = "rana/loading"
+
+
+def capture_publication_style_items(
+    layers: list[QgsMapLayer], for_close: bool = False
+) -> list[StyleUploadItem]:
+    """Extract publication style upload inputs for the dirty publication layers.
+
+    One item is returned per layer with unsynced style changes. Layers without
+    an opened publication version are skipped, since there is no version to
+    upload to. ``for_close`` snapshots the style instead of keeping the live
+    layer, as in ``capture_style_items``.
+    """
+    items: list[StyleUploadItem] = []
+    for layer in layers:
+        if not has_unsynced_style(layer):
+            continue
+        ref = RanaPublicationLayerRef.from_layer(layer)
+        version = opened_publication_version(layer)
+        if ref is None or version is None:
+            continue
+        if not isinstance(layer, (QgsRasterLayer, QgsVectorLayer)):
+            continue
+        data_type = (
+            DataType.raster if isinstance(layer, QgsRasterLayer) else DataType.vector
+        )
+        layer_source = (
+            capture_layer_styles([layer]) if for_close else LiveLayerSource([layer])
+        )
+        item = make_publication_style_upload_item(
+            ref.publication_id,
+            str(version),
+            data_type,
+            layer.source().split("|", 1)[0],
+            f"publication {ref.publication_id} {ref.node_path}",
+            ref.file_id,
+            layer_source,
+            layer_in_file=ref.layer_in_file,
+        )
+        items.append(
+            replace(
+                item,
+                project_id=ref.project_id,
+                descriptor_id=ref.descriptor_id,
+                file_id=ref.file_id,
+                publication=PublicationStyleTarget(
+                    publication_id=ref.publication_id,
+                    opened_version=version,
+                    node_path=ref.node_path,
+                ),
+            )
+        )
+    return items
 
 
 class LayerTreeMenuProvider:
@@ -205,7 +268,13 @@ class LayerTreeMenuProvider:
         if self.loader is None:
             discard_layer_sources(items)
             return None
-        return self.loader.upload_styles(items)
+        publication_items = [item for item in items if item.publication is not None]
+        file_items = [item for item in items if item.publication is None]
+        if publication_items:
+            self.loader.sync_publication_styles(publication_items)
+        if not file_items:
+            return None
+        return self.loader.upload_styles(file_items)
 
     def sync(self, kind: SyncKind, groups: list[QgsLayerTreeGroup]) -> None:
         """Ask which files of one kind to sync, then dispatch the checked ones."""

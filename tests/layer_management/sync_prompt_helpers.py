@@ -156,6 +156,7 @@ class FakeStyleItem:
         self.layer_in_file = None
         self.project_id = "project"
         self.descriptor_id = file_id
+        self.publication = None
         self.layer_source = FakeLayerSource()
 
 
