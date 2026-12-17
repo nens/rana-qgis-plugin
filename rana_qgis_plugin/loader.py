@@ -2192,10 +2192,8 @@ class Loader(QObject):
         choice = self.communication.custom_ask(
             None,
             "Newer publication version",
-            f'Publication "{name}" has a newer version ({conflict["version"]}, by {creator}, '
-            f"{created}) than the one you opened ({opened}). Overwrite creates a "
-            "new version from your opened version with your styles; changes made "
-            "in between will not be in it (they remain in the version history).",
+            f'Publication "{name}" has a newer version (by {creator}, '
+            f"{created}) than the one you opened Do you want to overwrite that version or cancel?",
             "Overwrite",
             "Cancel",
         )
