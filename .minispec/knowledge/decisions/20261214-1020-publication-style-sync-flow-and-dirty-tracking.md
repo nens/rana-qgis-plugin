@@ -46,11 +46,12 @@ decisions (2026-12-14). Existing building blocks: `attach_dirty_tracking`,
    `upload_publication_style` returns the style id (the 201 body is a plain string);
    the task keeps it per item.
 3. On completion (main thread): deep-copy the base content and set
-   `properties.style_id` on its nodes matched by node path keys (the top-level
-   `style_id` is deprecated and not in the input schema); post the read shape as is,
-   like legacy; `POST versions`;
-   on 409 prompt again and re-post with a fresh latest number; stamp the group; clear
-   dirty for the included layers.
+   `properties.style_id` on its nodes matched by node path keys; post the read shape
+   with the deprecated top-level `style_id`/`min_max` dropped from layers
+   (`copy_publication_version_with_style_ids`), since the create schema only accepts
+   `properties.style_id`/`properties.min_max`; `POST versions`;
+   on 409 prompt again and re-post with a fresh latest number; stamp the layers and
+   groups; clear dirty for the included layers.
 - **All or nothing per publication**: if any style of a publication fails to upload,
   its version is not posted and all its layers stay dirty. Other publications in the
   same sync continue.

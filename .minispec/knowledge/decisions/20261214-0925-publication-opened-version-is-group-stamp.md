@@ -2,9 +2,9 @@
 type: decision
 id: 20261214-0925-publication-opened-version-is-group-stamp
 date: 2026-12-14
-status: accepted
+status: superseded
 supersedes: null
-superseded_by: null
+superseded_by: 20261217-1000-publication-opened-version-is-layer-stamp
 impacts:
   - rana_qgis_plugin/layer_management/layer_manager.py
   - rana_qgis_plugin/loader.py

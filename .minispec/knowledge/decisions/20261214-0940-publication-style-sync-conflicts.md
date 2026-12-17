@@ -17,7 +17,7 @@ participants: [engineer, implementation-agent]
 ## Context
 
 Syncing styles creates a new publication version (`POST .../versions`) from the opened
-version (`20261214-0925-publication-opened-version-is-group-stamp`) with the new
+version (`20261217-1000-publication-opened-version-is-layer-stamp`) with the new
 `style_id`s. Someone else may have created a newer version since it was opened.
 
 API facts (Rana spec):

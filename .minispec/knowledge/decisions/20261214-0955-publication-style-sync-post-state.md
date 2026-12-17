@@ -27,9 +27,10 @@ several publication layers with different styles.
 
 ## Decision
 
-- **Version stamp**: the publication group's `rana/publication_version` is set to the
-  posted version. It is the only place the opened version is stored
-  (`20261214-0925-publication-opened-version-is-group-stamp`).
+- **Version stamp**: `rana/publication_version` is set to the posted version on every
+  layer of the publication and on its root groups. The opened version is read from the
+  layer stamp; group stamps are kept in sync but not read for the base
+  (`20261217-1000-publication-opened-version-is-layer-stamp`).
 - **Dirty clearing per node**: `rana/style_dirty` is cleared only for layers whose
   style is in the posted version, identified by `(publication_id, node_path)`. Layers
   not selected, failed, or in a cancelled/skipped publication stay dirty; their nodes

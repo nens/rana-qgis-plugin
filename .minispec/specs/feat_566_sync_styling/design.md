@@ -4,7 +4,8 @@ status: planned
 created: 2026-12-14
 decisions:
   - 20261214-0916-publication-style-sync-entry-points
-  - 20261214-0925-publication-opened-version-is-group-stamp
+  - 20261214-0925-publication-opened-version-is-group-stamp (superseded)
+  - 20261217-1000-publication-opened-version-is-layer-stamp
   - 20261214-0940-publication-style-sync-conflicts
   - 20261214-0955-publication-style-sync-post-state
   - 20261214-1010-publication-styles-in-sync-dialog
@@ -82,12 +83,18 @@ layers are matched by our index keys.
 - Context menu: the menu uses the selected nodes (`selectedNodes()`), not only
   `currentNode()`, and handles layer nodes too. File sync actions are unchanged.
 
-### Opened version (`20261214-0925`)
+### Opened version (`20261217-1000`, supersedes `20261214-0925`)
 
-- The publication group's `rana/publication_version` is the opened (base) version.
-- For now one opened version per publication is assumed. The rule for opening a layer
-  from a different version is being decided with UX/PO and is out of scope; the sync
-  reads the base version through one helper so it can be added later.
+- Each publication layer's `rana/publication_version` is the opened (base) version.
+  It is stamped on open (`stamp_publication_version`) and read per layer
+  (`opened_publication_version(layer)`) at capture.
+- After a sync, `set_opened_publication_version` stamps all layers of the publication
+  and its root groups with the posted version. Group stamps are kept in sync but are
+  not read for the base.
+- `Loader.build_publication_style_task` takes the base/target version from the first
+  item's version. Known gap: if dirty layers of one publication carry different
+  versions, the first one is used and there is no warning yet; a future ticket on
+  refreshing opened publications will handle it. Out of scope here.
 
 ### Dirty tracking and badge (`20261214-1020`)
 
@@ -106,7 +113,7 @@ Publication styles follow the file style flow step for step
   for_close)`): one `StyleUploadItem` per dirty publication layer, built with
   `make_publication_style_upload_item`; `LiveLayerSource([layer])`, or
   `capture_layer_styles([layer])` when `for_close`. The item carries a
-  `PublicationStyleTarget` (publication id, opened version read from the group stamp
+  `PublicationStyleTarget` (publication id, opened version read from the layer stamp
   at capture, node path) so it needs no live layer or group afterwards.
 - **Select**: `select_items` keys style items through one helper: file items by
   `file_key(...)` as now, publication items by
@@ -140,9 +147,10 @@ Publication styles follow the file style flow step for step
      the nodes matched by node path keys (a variant of
      `find_publication_map_layer_from_tree` matching index keys instead of names); a
      node not found raises (the base is the opened version, so this only happens on
-     a bug or corrupt reference): nothing is posted and the layers stay dirty. The read shape is posted as is
-     (legacy does the same); a conversion to `Layer-Input` is only added if the
-     server rejects it;
+     a bug or corrupt reference): nothing is posted and the layers stay dirty. The read
+     shape is posted, with the deprecated top-level `style_id`/`min_max` dropped from
+     layers (`copy_publication_version_with_style_ids`); a conversion to `Layer-Input`
+     is only added if the server rejects it;
    - `api.upload_publication_version` (`POST /publications/{pid}/versions`) with
      `opened + 1` (or `latest + 1` after Overwrite);
    - on 409: same conflict prompt with the 409 details; Overwrite re-fetches latest
@@ -157,23 +165,26 @@ cancel or failure of one does not stop the others.
 
 Per conflicting publication, **Overwrite / Cancel**:
 
-> Publication "<name>" has a newer version (<latest>, by <creator>, <relative time>)
-> than the one you opened (<opened>). Overwrite creates a new version from your
-> opened version with your styles; changes made in between will not be in it (they
-> remain in the version history).
+> Publication "<name>" has a newer version (by <creator>, <relative time>) than the
+> one you opened. Do you want to overwrite that version or cancel?
 
 Cancel skips this publication: layers stay dirty, stamp unchanged.
 
 ### Post-state (`20261214-0955`)
 
-- Group `rana/publication_version` := posted version.
+- `rana/publication_version` := posted version on every layer of the publication and
+  on its root groups (`set_opened_publication_version`). The layer stamp is the source;
+  group stamps are not read for the base.
 - `rana/style_dirty` cleared only for layers included in the posted version, matched by
   `(publication_id, node_path)`. Everything else stays dirty.
 - The Browser is not re-fetched from the network (structure is assumed unchanged), but
-  `Loader.publication_version_synced` (publication_id, version, style_ids_by_node_path)
-  lets a live `RanaPublicationDataItem` patch its own already-built leaves' cached
-  `properties.style_id` and its `built_version` in place, so a layer re-opened right
-  after a sync gets the new style without a stale-item round-trip.
+  `Loader.publication_version_synced` (publication_id, opened_version, version,
+  style_ids_by_node_path) lets a live `RanaPublicationDataItem` patch its own
+  already-built leaves' cached `properties.style_id` and its `built_version` in place,
+  so a layer re-opened right after a sync gets the new style without a stale-item
+  round-trip. The item only patches itself when it is Populated and its
+  `built_version` equals `opened_version`; otherwise it is left alone and rebuilt on the
+  next refresh.
 
 ### Dialog and automatic prompts (`20261214-1010`)
 
@@ -218,8 +229,9 @@ Layer custom properties (existing, from feat_565): `rana/ref_kind = publication`
 (existing key, now also on publication layers) and `rana/project_name` (new on
 publication layers, optional).
 
-Publication group: `rana/publication_id`, `rana/publication_version` (opened version;
-updated after a successful sync).
+Publication layers: `rana/publication_version` (opened version, the source for the base;
+updated after a successful sync). Publication group and root groups: `rana/publication_id`
+and `rana/publication_version` mirror it.
 
 New in-memory types (names indicative):
 
@@ -263,7 +275,7 @@ New in-memory types (names indicative):
 - Context menu Sync on layer, folder, map, publication, `publications` root and a
   multi-selection over two publications → dialog lists per publication / per layer;
   deselect a layer → it stays dirty after sync; new version visible on Rana with the
-  new style; group stamp updated.
+  new style; layer and group version stamps updated.
 - Sync foo but not bar of the same publication → bar stays badged; sync bar next →
   version + 1 again, no conflict prompt.
 - Someone publishes a newer version in between → prompt names creator/time;

@@ -39,7 +39,7 @@ mirroring the Browser. Each group is identified by a `PathSegment(key, name)`: t
 key (`<index>:<name>` for maps, folders and layers, so same-named siblings stay
 apart) is stored as `rana/path_segment` and the name is what the layer panel shows.
 Layers carry a `RanaPublicationLayerRef` (publication id, node path built from the
-keys of map, folders and layer, file refs) and the publication group carries the last opened version.
+keys of map, folders and layer, file refs). Each publication layer carries the opened version as its own stamp; the publication group and root groups mirror it.
 Which nodes are openable is decided by one function, `publication_open_kind`. Vector
 publication layers are read-only.
 
@@ -57,10 +57,11 @@ downloader only writes them (`20261210-1000-download-context-style-files`).
 
 Publication style sync (feat_566) runs from the layer panel and the shared
 `SyncDialog`/removal/close prompts. Per publication it creates a new version from the
-opened version (the publication group's `rana/publication_version`) with the new style
-ids: pre-check against the latest version and a 409 guard, Overwrite/Cancel per
-publication, then the group stamp is updated and only the synced layers are marked
-clean. Not implemented yet: removal, rename and move restrictions for publication
+opened version (the layer's `rana/publication_version`, see
+`20261217-1000-publication-opened-version-is-layer-stamp`) with the new style ids:
+pre-check against the latest version and a 409 guard, Overwrite/Cancel per
+publication, then the version stamps are updated on the publication's layers and root
+groups, and only the synced layers are marked clean. Not implemented yet: removal, rename and move restrictions for publication
 layers (feat_567).
 
 ## File and revision history
