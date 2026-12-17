@@ -29,11 +29,16 @@ def clear_data_sync_state(layer: QgsMapLayer) -> None:
     layer.removeCustomProperty(DATA_SYNC_STATE_PROPERTY)
 
 
+def attach_style_dirty_tracking(layer: QgsMapLayer) -> None:
+    """Mark the layer style-dirty on any style change."""
+    layer.styleChanged.connect(
+        lambda: layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    )
+
+
 def attach_dirty_tracking(layer: QgsMapLayer) -> None:
     """Track local data and style changes on a Rana-linked layer."""
     set_data_sync_state(layer, "clean")
     if isinstance(layer, QgsVectorLayer):
         layer.afterCommitChanges.connect(lambda: set_data_sync_state(layer, "dirty"))
-    layer.styleChanged.connect(
-        lambda: layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
-    )
+    attach_style_dirty_tracking(layer)

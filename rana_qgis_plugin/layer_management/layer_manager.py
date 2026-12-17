@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar, cast
 
 from qgis.core import (
     QgsDataSourceUri,
@@ -17,6 +17,7 @@ from rana_qgis_plugin.auth import get_authcfg_id
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     attach_dirty_tracking,
+    attach_style_dirty_tracking,
     clear_data_sync_state,
 )
 from rana_qgis_plugin.simulation.utils import (
@@ -37,12 +38,12 @@ if TYPE_CHECKING:
     from rana_qgis_plugin.communication import UICommunication
 
 
-_GROUP_PROJECT_ID_KEY = "rana/project_id"
+GROUP_PROJECT_ID_KEY = "rana/project_id"
 _GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
-_GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
+GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 _GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
 _GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
-_GROUP_PUBLICATION_VERSION_KEY = "rana/publication_version"
+_PUBLICATION_VERSION_KEY = "rana/publication_version"
 # Project group and "publications" group, shared by all publications of a project.
 _PUBLICATION_SHARED_DEPTH = 2
 
@@ -78,8 +79,19 @@ class RanaLayerRef:
     ) -> Optional[_RanaLayerRefT]:
         """Create a reference of this class from a layer's custom properties.
 
-        Returns None unless the stored kind matches ``cls.KIND``.
+        Called on RanaLayerRef, dispatches by the stored reference kind. Called
+        on a subclass, returns None unless the stored kind matches that subclass.
         """
+        if cls is RanaLayerRef:
+            kind = layer.customProperty(RANA_REF_KIND_KEY)
+            ref_class: type[RanaFileLayerRef] | type[RanaPublicationLayerRef] | None
+            ref_class = {
+                RanaFileLayerRef.KIND: RanaFileLayerRef,
+                RanaPublicationLayerRef.KIND: RanaPublicationLayerRef,
+            }.get(kind)
+            if ref_class is None:
+                return None
+            return cast(_RanaLayerRefT, ref_class.from_layer(layer))
         if layer.customProperty(RANA_REF_KIND_KEY) != cls.KIND:
             return None
         kwargs: dict[str, Optional[str]] = {}
@@ -126,6 +138,7 @@ class RanaPublicationLayerRef(RanaLayerRef):
     node_path: str
     descriptor_id: Optional[str] = None
     layer_in_file: Optional[str] = None
+    project_name: Optional[str] = None
 
     KIND: ClassVar[str] = "publication"
     PROPERTY_KEYS: ClassVar[dict[str, str]] = {
@@ -135,6 +148,7 @@ class RanaPublicationLayerRef(RanaLayerRef):
         "file_id": "rana/file_id",
         "descriptor_id": "rana/descriptor_id",
         "layer_in_file": "rana/layer_in_file",
+        "project_name": "rana/project_name",
     }
     REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = (
         "project_id",
@@ -161,6 +175,11 @@ def clear_rana_file_ref(layer: QgsMapLayer) -> None:
 def is_rana_file_linked(layer: QgsMapLayer) -> bool:
     """Return whether a map layer has a complete Rana file reference."""
     return RanaFileLayerRef.from_layer(layer) is not None
+
+
+def is_rana_publication_linked(layer: QgsMapLayer) -> bool:
+    """Return whether a map layer has a complete Rana publication reference."""
+    return RanaPublicationLayerRef.from_layer(layer) is not None
 
 
 _CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
@@ -298,16 +317,16 @@ def find_or_create_publication_groups(
         The final group in the publication path.
     """
     identity = {
-        _GROUP_PROJECT_ID_KEY: project_id,
+        GROUP_PROJECT_ID_KEY: project_id,
         _GROUP_PUBLICATION_ID_KEY: publication_id,
     }
     shared_root = find_or_create_groups(
-        parents[:_PUBLICATION_SHARED_DEPTH], {_GROUP_PROJECT_ID_KEY: project_id}
+        parents[:_PUBLICATION_SHARED_DEPTH], {GROUP_PROJECT_ID_KEY: project_id}
     )
     publication_group = find_or_create_groups(
         parents[_PUBLICATION_SHARED_DEPTH : _PUBLICATION_SHARED_DEPTH + 1],
         identity,
-        {_GROUP_PUBLICATION_VERSION_KEY: publication_version},
+        {_PUBLICATION_VERSION_KEY: publication_version},
         parent=shared_root,
     )
     return find_or_create_groups(
@@ -343,8 +362,85 @@ def publication_layer_path_and_ref(
         ),
         descriptor_id=file_item.get("descriptor_id"),
         layer_in_file=file_data.layer_in_file,
+        project_name=project["name"],
     )
     return parents, ref
+
+
+def opened_publication_version(layer: QgsMapLayer) -> Optional[int]:
+    """Return the publication version stored on *layer*.
+
+    Returns None when the layer has no ``rana/publication_version`` property or
+    the stored value is not an integer.
+    """
+    value = layer.customProperty(_PUBLICATION_VERSION_KEY)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def stamp_publication_version(
+    layer: QgsMapLayer, publication_version: int | str
+) -> None:
+    """Store the publication version directly on a publication layer."""
+    layer.setCustomProperty(_PUBLICATION_VERSION_KEY, publication_version)
+
+
+def find_publication_root_groups(
+    project_id: str, publication_id: str
+) -> list[QgsLayerTreeGroup]:
+    """Return the publication-root groups identified by stable metadata.
+
+    A publication root carries ``project_id`` and ``publication_id`` and its
+    parent does not carry the same ``publication_id``. Display names are not
+    used, so renamed or moved groups are still found.
+    """
+    project = QgsProject.instance()
+    assert project is not None
+    root = project.layerTreeRoot()
+    assert root is not None
+    roots = []
+    for group in root.findGroups(recursive=True):
+        if (
+            group.customProperty(GROUP_PROJECT_ID_KEY) != project_id
+            or group.customProperty(_GROUP_PUBLICATION_ID_KEY) != publication_id
+        ):
+            continue
+        parent = group.parent()
+        if (
+            isinstance(parent, QgsLayerTreeGroup)
+            and parent.customProperty(_GROUP_PUBLICATION_ID_KEY) == publication_id
+        ):
+            continue
+        roots.append(group)
+    return roots
+
+
+def set_opened_publication_version(
+    project_id: str, publication_id: str, version: int
+) -> None:
+    """Stamp *version* on every open publication layer and publication group.
+
+    Layers are matched on their publication reference and groups on stable
+    ``project_id``/``publication_id`` metadata, so neither depends on where
+    they sit in the layer tree or on display names. Does nothing when the
+    publication is not open.
+    """
+    project = QgsProject.instance()
+    assert project is not None
+    for layer in project.mapLayers().values():
+        ref = RanaPublicationLayerRef.from_layer(layer)
+        if (
+            ref is not None
+            and ref.project_id == project_id
+            and ref.publication_id == publication_id
+        ):
+            stamp_publication_version(layer, version)
+    for group in find_publication_root_groups(project_id, publication_id):
+        group.setCustomProperty(_PUBLICATION_VERSION_KEY, version)
 
 
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
@@ -495,6 +591,7 @@ def open_rana_publication_wms(
         return None
     add_layer_to_group(layer, group)
     ref.apply_to(layer)
+    stamp_publication_version(layer, publication_version)
     return layer
 
 
@@ -613,7 +710,9 @@ def open_rana_publication_vector_layer(
     )
     if layer is not None:
         ref.apply_to(layer)
+        stamp_publication_version(layer, publication_version)
         layer.setReadOnly(True)
+        attach_style_dirty_tracking(layer)
     return layer
 
 
@@ -639,6 +738,8 @@ def open_rana_publication_raster(
         return None
     add_layer_to_group(layer, group)
     ref.apply_to(layer)
+    stamp_publication_version(layer, publication_version)
+    attach_style_dirty_tracking(layer)
     # QGIS rasters have no edit mode and no setReadOnly(), so they are already
     # read-only in the sense that matters here: nothing in the panel writes them.
     return layer
@@ -705,7 +806,7 @@ def open_rana_schematisation(
     )
     if group_name is not None:
         group = find_or_create_rana_file_group(group_parents + [group_name], project_id)
-        group.setCustomProperty(_GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
+        group.setCustomProperty(GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
         group.setCustomProperty(_GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(
             "rana/schematisation_db_filepath", revision.schematisation_db_filepath

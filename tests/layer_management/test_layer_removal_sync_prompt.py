@@ -15,6 +15,8 @@ from tests.layer_management.sync_prompt_helpers import (
     ChoiceRecorder,
     SyncRecorder,
     add_file_group,
+    add_publication_group,
+    dispatched_node_paths,
     make_linked_layer,
 )
 
@@ -214,3 +216,39 @@ def test_removal_prompt_is_suppressed_while_project_is_clearing(qgis_application
             assert sync.style_groups == []
         finally:
             removal.disconnect()
+
+
+def test_removing_dirty_publication_layer_prompts_once_without_file_groups(
+    qgis_application,
+):
+    project = QgsProject()
+    _, layers = add_publication_group(project, ["first", "second"])
+    with make_layer_removal_prompt(project, SYNC_NOW) as (removal, communication, sync):
+        removal.connect()
+        try:
+            project.removeMapLayer(layers[0].id())
+            qgis_application.processEvents()
+        finally:
+            removal.disconnect()
+
+    assert len(communication.shown) == 1
+    # The dirty sibling stays in the project and is not part of the prompt.
+    assert dispatched_node_paths(sync) == ["0:first"]
+    assert sync.data_groups == []
+
+
+def test_removing_publication_group_prompts_once_for_all_dirty_layers(
+    qgis_application,
+):
+    project = QgsProject()
+    group, _ = add_publication_group(project, ["first", "second"])
+    with make_layer_removal_prompt(project, SYNC_NOW) as (removal, communication, sync):
+        removal.connect()
+        try:
+            project.layerTreeRoot().removeChildNode(group)
+            qgis_application.processEvents()
+        finally:
+            removal.disconnect()
+
+    assert len(communication.shown) == 1
+    assert dispatched_node_paths(sync) == ["0:first", "1:second"]

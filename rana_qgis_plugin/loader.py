@@ -53,7 +53,9 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
     clear_rana_file_ref,
+    find_publication_root_groups,
     find_schematisation_group,
     get_vector_layer_names,
     open_rana_file_raster,
@@ -66,6 +68,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     open_rana_vector_layers,
     open_scenario_results_in_results_analysis,
     publication_layer_path_and_ref,
+    set_opened_publication_version,
 )
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
@@ -97,6 +100,7 @@ from rana_qgis_plugin.simulation.workers import (
     SimulationRunner,
 )
 from rana_qgis_plugin.utils.api import (
+    ConflictError,
     FileDescriptorStatus,
     RanaFetchError,
     RanaPostError,
@@ -106,6 +110,7 @@ from rana_qgis_plugin.utils.api import (
     delete_tenant_project_file,
     get_default_result,
     get_process_id_for_tag,
+    get_publication_version_details,
     get_tenant_file_descriptor,
     get_tenant_project_file,
     get_tenant_project_files,
@@ -114,6 +119,7 @@ from rana_qgis_plugin.utils.api import (
     move_directory,
     move_file,
     start_tenant_process,
+    upload_publication_version,
 )
 from rana_qgis_plugin.utils.data_models import (
     OpenFileRequest,
@@ -124,6 +130,7 @@ from rana_qgis_plugin.utils.data_models import (
     OpenSchematisationRequest,
     OpenVectorFileRequest,
     PublicationOpenKind,
+    PublicationSyncContext,
     RanaPublicationFileData,
     StyleUploadItem,
     UploadableLayerItem,
@@ -138,8 +145,12 @@ from rana_qgis_plugin.utils.generic import (
     get_threedi_organisations,
     save_layer_changes,
 )
+from rana_qgis_plugin.utils.publication_version import (
+    copy_publication_version_with_style_ids,
+)
 from rana_qgis_plugin.utils.scenario import ScenarioInfo
 from rana_qgis_plugin.utils.settings import hcc_working_dir
+from rana_qgis_plugin.utils.time import convert_timestamp_str_to_relative_time
 from rana_qgis_plugin.widgets.commit_message_dialog import CommitMessageDialog
 from rana_qgis_plugin.widgets.processes_panel import ProcessesPanel
 from rana_qgis_plugin.widgets.result_browser import ResultBrowser
@@ -213,6 +224,9 @@ class Loader(QObject):
         str, str, str, bool
     )  # old_path, new_path, project_id, is_folder
     item_deleted = pyqtSignal(str, str, bool)  # path, project_id, is_folder
+    publication_version_synced = pyqtSignal(
+        str, int, int, dict
+    )  # publication_id, opened_version, version, style_ids_by_node_path
 
     def __init__(self, communication: "UICommunication", parent=None):
         super().__init__(parent)
@@ -2035,6 +2049,245 @@ class Loader(QObject):
         task_manager.addTask(task)
         return task
 
+    def sync_publication_styles(self, items: list[StyleUploadItem]) -> None:
+        """Start one style sync per publication for the supplied style items.
+
+        Publications are handled independently: a conflict that is cancelled or
+        an error for one publication does not stop the others.
+        """
+        by_publication: dict[tuple[str, str], list[StyleUploadItem]] = {}
+        for item in items:
+            if item.publication is None or item.project_id is None:
+                continue
+            key = (item.project_id, item.publication.publication_id)
+            by_publication.setdefault(key, []).append(item)
+        for (project_id, publication_id), publication_items in by_publication.items():
+            self.start_publication_style_sync(
+                project_id, publication_id, publication_items
+            )
+
+    def start_publication_style_sync(
+        self,
+        project_id: str,
+        publication_id: str,
+        items: list[StyleUploadItem],
+    ) -> StyleUploadTask | None:
+        """Check for a newer version, then start the style upload of a publication.
+
+        Returns the started task, or None when nothing was started. The sync
+        mark and the item snapshots are always released in that case.
+        """
+        task_manager = QgsApplication.taskManager()
+        if task_manager is None:
+            self.communication.bar_error("Could not start style upload.")
+            discard_layer_sources(items)
+            return None
+        key = sync_key(project_id, publication_id)
+        if not self.acquire_sync_keys([key]):
+            self.communication.bar_warn("A sync is already in progress.")
+            discard_layer_sources(items)
+            return None
+        task = None
+        try:
+            task = self.build_publication_style_task(
+                project_id, publication_id, items, key
+            )
+        except NetworkUnavailableError:
+            self.communication.bar_warn("Could not reach Rana — try again.")
+        except Exception:
+            self.communication.log_err(
+                f"Publication style sync failed:\n{traceback.format_exc()}"
+            )
+            self.communication.bar_error("Could not start the publication style sync.")
+        if task is None:
+            self.release_sync_keys([key])
+            discard_layer_sources(items)
+            return None
+        task.item_started.connect(
+            lambda name: self.set_progress_bar_busy(f"Uploading style {name}")
+        )
+        task.item_failed.connect(
+            lambda name, error: self.communication.log_err(
+                f"Style upload failed for {name}: {error}"
+            )
+        )
+        task.taskCompleted.connect(lambda: self.handle_publication_sync_completed(task))
+        task.taskTerminated.connect(lambda: self.release_sync_keys(task.rana_sync_keys))
+        task.taskTerminated.connect(lambda: self.handle_style_sync_terminated(task))
+        self._track_task(task)
+        task_manager.addTask(task)
+        return task
+
+    def build_publication_style_task(
+        self,
+        project_id: str,
+        publication_id: str,
+        items: list[StyleUploadItem],
+        key: SyncKey,
+    ) -> StyleUploadTask | None:
+        """Build the upload task of a publication; None when the user cancels."""
+        first = items[0].publication if items else None
+        if first is None:
+            return None
+        opened = first.opened_version
+        target = opened + 1
+        # Network calls and style preparation block the UI, so only a wait cursor
+        # is shown; it is restored while the conflict prompt is open.
+        with busy_cursor():
+            latest = get_publication_version_details(publication_id, latest=True)
+        if latest["version"] > opened:
+            creator = latest.get("creator") or {}
+            conflict = {
+                "version": latest["version"],
+                "created_at": latest.get("created_at"),
+                "created_by_name": " ".join(
+                    part
+                    for part in (creator.get("given_name"), creator.get("family_name"))
+                    if part
+                ),
+            }
+            if not self.confirm_publication_overwrite(
+                project_id, publication_id, opened, conflict
+            ):
+                return None
+            target = latest["version"] + 1
+        with busy_cursor():
+            base = get_publication_version_details(publication_id, opened, latest=False)
+            prepared = prepare_style_items(items)
+        task = StyleUploadTask(prepared)
+        task.rana_sync_keys = [key]
+        task.publication_sync = PublicationSyncContext(
+            project_id=project_id,
+            publication_id=publication_id,
+            opened_version=opened,
+            target_version=target,
+            base=base,
+            node_paths=[
+                item.publication.node_path for item in items if item.publication
+            ],
+        )
+        return task
+
+    def confirm_publication_overwrite(
+        self,
+        project_id: str,
+        publication_id: str,
+        opened: int,
+        conflict: dict,
+    ) -> bool:
+        """Ask whether to overwrite a newer publication version; True to overwrite.
+
+        ``conflict`` has the fields of a ``PublicationVersionConflict``:
+        ``version``, ``created_at`` and ``created_by_name`` of the newer version.
+        """
+        creator = conflict.get("created_by_name") or "unknown"
+        created_at = conflict.get("created_at")
+        created = (
+            convert_timestamp_str_to_relative_time(created_at)
+            if created_at
+            else "unknown"
+        )
+        groups = find_publication_root_groups(project_id, publication_id)
+        name = groups[0].name() if groups else publication_id
+        choice = self.communication.custom_ask(
+            None,
+            "Newer publication version",
+            f'Publication "{name}" has a newer version (by {creator}, '
+            f"{created}) than the one you opened. Do you want to overwrite that version or cancel?",
+            "Overwrite",
+            "Cancel",
+        )
+        return choice == "Overwrite"
+
+    def handle_publication_sync_completed(self, task: StyleUploadTask) -> None:
+        """Post the new publication version once all its styles are uploaded."""
+        try:
+            self.communication.clear_message_bar()
+            self.post_publication_version(task)
+        except ConflictError:
+            self.communication.log_err(
+                f"Publication style sync failed:\n{traceback.format_exc()}"
+            )
+            self.communication.bar_error(
+                "Could not create the new publication version: the publication was "
+                "changed again while saving. Try again."
+            )
+        except Exception:
+            self.communication.log_err(
+                f"Publication style sync failed:\n{traceback.format_exc()}"
+            )
+            self.communication.bar_error(
+                "Could not create the new publication version."
+            )
+        finally:
+            self.release_sync_keys(task.rana_sync_keys)
+
+    def post_publication_version(self, task: StyleUploadTask) -> None:
+        """Post the version with the uploaded style ids and update the layers.
+
+        Nothing is posted when a style failed to upload, so all layers stay
+        dirty. A conflict is resolved by the user: Overwrite posts one above the
+        newest version, Cancel stops. A version number is never posted twice.
+
+        Emits ``publication_version_synced`` so a live Browser item for this
+        publication can patch its cached style ids and built version in place,
+        without a network refresh.
+        """
+        context = task.publication_sync
+        assert context is not None
+        if task.failed_items or len(task.results) != len(context.node_paths):
+            self.communication.bar_error(
+                "Not all styles could be uploaded; no new publication version was created."
+            )
+            return
+        style_ids = {
+            node_path: task.results[index]
+            for index, node_path in enumerate(context.node_paths)
+        }
+        target = context.target_version
+        posted = False
+        while not posted:
+            payload = copy_publication_version_with_style_ids(
+                context.base, style_ids, target
+            )
+            try:
+                with busy_cursor():
+                    upload_publication_version(context.publication_id, payload)
+                posted = True
+            except ConflictError as error:
+                if not self.confirm_publication_overwrite(
+                    context.project_id,
+                    context.publication_id,
+                    context.opened_version,
+                    error.detail,
+                ):
+                    self.communication.bar_warn("Style sync cancelled.")
+                    return
+                with busy_cursor():
+                    latest = get_publication_version_details(
+                        context.publication_id, latest=True
+                    )
+                if latest["version"] + 1 <= target:
+                    raise
+                target = latest["version"] + 1
+        set_opened_publication_version(
+            context.project_id, context.publication_id, target
+        )
+        project = QgsProject.instance()
+        for layer in project.mapLayers().values() if project else []:
+            ref = RanaPublicationLayerRef.from_layer(layer)
+            if (
+                ref is not None
+                and ref.publication_id == context.publication_id
+                and ref.project_id == context.project_id
+                and ref.node_path in style_ids
+            ):
+                clear_dirty(layer, STYLE_DIRTY_PROPERTY)
+        self.publication_version_synced.emit(
+            context.publication_id, context.opened_version, target, style_ids
+        )
+        self.communication.bar_info(f"Styles saved to Rana as version {target}.")
+
     def acquire_sync_keys(self, keys: list[tuple[str, str]]) -> bool:
         acquired: list[tuple[str, str]] = []
         for key in keys:
@@ -2162,6 +2415,12 @@ class Loader(QObject):
         self.handle_upload_completed(False, task)
 
     def handle_style_sync_terminated(self, task) -> None:
+        if task.publication_sync is not None and not task.isCanceled():
+            self.communication.clear_message_bar()
+            self.communication.bar_error(
+                "Not all styles could be uploaded; no new publication version was created."
+            )
+            return
         self.handle_style_upload_terminated(task)
 
     def handle_style_upload_terminated(self, task) -> None:

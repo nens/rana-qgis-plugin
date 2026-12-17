@@ -3,15 +3,19 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from qgis.core import QgsApplication, QgsProject, QgsRasterLayer
+from qgis.core import QgsApplication, QgsProject, QgsRasterLayer, QgsVectorLayer
 from qgis.PyQt.QtCore import QCoreApplication
 
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
+    STYLE_DIRTY_PROPERTY,
+    is_style_dirty,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
+    opened_publication_version,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
@@ -21,8 +25,16 @@ from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
 )
 from rana_qgis_plugin.layer_management.sync_lock import sync_key
 from rana_qgis_plugin.loader import Loader, UploadChoice
-from rana_qgis_plugin.utils.data_models import DataType, StyleUploadItem
+from rana_qgis_plugin.utils.api import ConflictError
+from rana_qgis_plugin.utils.data_models import (
+    DataType,
+    PublicationStyleTarget,
+    PublicationSyncContext,
+    StyleUploadItem,
+)
+from rana_qgis_plugin.workers.styling import StyleUploadTask
 from rana_qgis_plugin.workers.upload import UploadJob, UploadPreparationResult
+from tests.layer_management.sync_prompt_helpers import FakeLayerSource
 
 
 def make_loader():
@@ -548,7 +560,7 @@ class FakeTaskManager:
 
 
 @pytest.fixture
-def task_manager():
+def task_manager(qgis_application):
     manager = FakeTaskManager()
     with (
         patch(
@@ -601,3 +613,328 @@ def test_upload_styles_returns_none_when_style_target_fails(task_manager):
 
     assert task_manager.tasks == []
     assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+
+
+def make_publication_style_item(
+    publication_id: str, node_path: str, opened: int = 3
+) -> tuple[StyleUploadItem, FakeLayerSource]:
+    source = FakeLayerSource()
+    item = StyleUploadItem(
+        data_type=DataType.vector,
+        local_file_path="file.gpkg",
+        file_ref_str=f"publication {publication_id} {node_path}",
+        upload_func=lambda files: "style-id",
+        project_id="project",
+        layer_source=source,
+        publication=PublicationStyleTarget(publication_id, opened, node_path),
+    )
+    return item, source
+
+
+def stub_publication_versions(latest_version: int):
+    """Stub the version API: the latest version, or a base for a given version."""
+
+    def details(publication_id, version=None, latest=True):
+        if latest:
+            return {
+                "version": latest_version,
+                "created_at": "2026-12-14T10:00:00Z",
+                "creator": {"given_name": "Jane", "family_name": "Doe"},
+            }
+        return {"version": version, "maps": []}
+
+    return patch("rana_qgis_plugin.loader.get_publication_version_details", details)
+
+
+def test_sync_publication_styles_starts_one_task_per_publication(task_manager):
+    loader, _ = make_loader()
+    first, _ = make_publication_style_item("pub-1", "0:a")
+    second, _ = make_publication_style_item("pub-1", "0:b")
+    other, _ = make_publication_style_item("pub-2", "0:c")
+
+    with stub_publication_versions(3):
+        loader.sync_publication_styles([first, second, other])
+
+    assert len(task_manager.tasks) == 2
+    context = task_manager.tasks[0].publication_sync
+    assert context.publication_id == "pub-1"
+    assert context.opened_version == 3
+    assert context.target_version == 4
+    assert context.node_paths == ["0:a", "0:b"]
+    assert loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    assert loader.layer_lock_registry.is_locked(("project", "pub-2"))
+
+
+def test_sync_publication_styles_is_refused_while_sync_in_progress(task_manager):
+    loader, communication = make_loader()
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+    item, source = make_publication_style_item("pub-1", "0:a")
+
+    with stub_publication_versions(3):
+        loader.sync_publication_styles([item])
+
+    assert task_manager.tasks == []
+    communication.bar_warn.assert_called_once_with("A sync is already in progress.")
+    assert source.discarded
+
+
+def test_publication_overwrite_targets_one_above_latest(task_manager):
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Overwrite"
+    item, _ = make_publication_style_item("pub-1", "0:a", opened=3)
+
+    with stub_publication_versions(5):
+        loader.sync_publication_styles([item])
+
+    assert task_manager.tasks[0].publication_sync.target_version == 6
+    prompt = communication.custom_ask.call_args.args[2]
+    assert "newer version (by Jane Doe" in prompt
+
+
+def test_publication_conflict_cancel_releases_key_and_other_publications_continue(
+    task_manager,
+):
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Cancel"
+    conflicting, conflicting_source = make_publication_style_item(
+        "pub-1", "0:a", opened=3
+    )
+    current, _ = make_publication_style_item("pub-2", "0:b", opened=5)
+
+    def details(publication_id, version=None, latest=True):
+        newest = 4 if publication_id == "pub-1" else 5
+        return {"version": newest if latest else version, "maps": []}
+
+    with patch("rana_qgis_plugin.loader.get_publication_version_details", details):
+        loader.sync_publication_styles([conflicting, current])
+
+    assert [t.publication_sync.publication_id for t in task_manager.tasks] == ["pub-2"]
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    assert loader.layer_lock_registry.is_locked(("project", "pub-2"))
+    assert conflicting_source.discarded
+
+
+def make_publication_sync_task(node_paths, results, failed=()):
+    base = {
+        "version": 3,
+        "maps": [
+            {
+                "name": "Map",
+                "layers": [
+                    {"name": "foo", "type": "layer"},
+                    {"name": "bar", "type": "layer"},
+                ],
+            }
+        ],
+    }
+    task = StyleUploadTask([])
+    task.publication_sync = PublicationSyncContext(
+        project_id="project",
+        publication_id="pub-1",
+        opened_version=3,
+        target_version=4,
+        base=base,
+        node_paths=node_paths,
+    )
+    task.results = results
+    task.failed_items = list(failed)
+    task.rana_sync_keys = [("project", "pub-1")]
+    return task
+
+
+def add_dirty_publication_layer(node_path: str) -> QgsVectorLayer:
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", node_path, "memory")
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            project_id="project",
+            publication_id="pub-1",
+            file_id=f"file-{node_path}",
+            node_path=node_path,
+        ),
+    )
+    layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    QgsProject.instance().addMapLayer(layer, False)
+    return layer
+
+
+def test_publication_sync_posts_version_and_clears_only_synced_layers(qgis_application):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    bar = add_dirty_publication_layer("0:Map/1:bar")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version") as post:
+        loader.handle_publication_sync_completed(task)
+
+    payload = post.call_args.args[1]
+    assert payload["version"] == 4
+    assert payload["maps"][0]["layers"][0]["properties"]["style_id"] == "style-foo"
+    assert "properties" not in payload["maps"][0]["layers"][1]
+    assert not is_style_dirty(foo)
+    assert is_style_dirty(bar)
+    assert opened_publication_version(foo) == 4
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_emits_version_synced_for_browser_items(qgis_application):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+    received = []
+    loader.publication_version_synced.connect(lambda *args: received.append(args))
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version"):
+        loader.handle_publication_sync_completed(task)
+
+    assert received == [("pub-1", 3, 4, {"0:Map/0:foo": "style-foo"})]
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_with_failed_style_posts_nothing(qgis_application):
+    QgsProject.instance().clear()
+    loader, communication = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {}, failed=[("foo", "broke")])
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version") as post:
+        loader.handle_publication_sync_completed(task)
+
+    post.assert_not_called()
+    assert is_style_dirty(foo)
+    communication.bar_error.assert_called_once()
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_conflict_overwrite_posts_one_above_latest(qgis_application):
+    QgsProject.instance().clear()
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Overwrite"
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    conflict = ConflictError("Conflict", {"version": 6, "created_by_name": "Jane"})
+
+    with (
+        patch(
+            "rana_qgis_plugin.loader.upload_publication_version",
+            side_effect=[conflict, {}],
+        ) as post,
+        patch(
+            "rana_qgis_plugin.loader.get_publication_version_details",
+            return_value={"version": 6},
+        ),
+    ):
+        loader.handle_publication_sync_completed(task)
+
+    assert [call.args[1]["version"] for call in post.call_args_list] == [4, 7]
+    assert not is_style_dirty(foo)
+    assert opened_publication_version(foo) == 7
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_conflict_cancel_posts_once_and_keeps_layers_dirty(
+    qgis_application,
+):
+    QgsProject.instance().clear()
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Cancel"
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    conflict = ConflictError("Conflict", {"version": 6})
+
+    with patch(
+        "rana_qgis_plugin.loader.upload_publication_version", side_effect=conflict
+    ) as post:
+        loader.handle_publication_sync_completed(task)
+
+    assert post.call_count == 1
+    assert is_style_dirty(foo)
+    assert opened_publication_version(foo) is None
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_second_conflict_reports_changed_again(qgis_application):
+    QgsProject.instance().clear()
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Overwrite"
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    conflict = ConflictError("Conflict", {"version": 6})
+
+    with (
+        patch(
+            "rana_qgis_plugin.loader.upload_publication_version",
+            side_effect=[conflict, conflict],
+        ) as post,
+        patch(
+            "rana_qgis_plugin.loader.get_publication_version_details",
+            return_value={"version": 6},
+        ),
+    ):
+        loader.handle_publication_sync_completed(task)
+
+    assert [call.args[1]["version"] for call in post.call_args_list] == [4, 7]
+    assert is_style_dirty(foo)
+    assert opened_publication_version(foo) is None
+    communication.bar_error.assert_called_once()
+    assert "changed again" in communication.bar_error.call_args.args[0]
+    communication.log_err.assert_called_once()
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_ignores_layers_of_other_project(qgis_application):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    own = add_dirty_publication_layer("0:Map/0:foo")
+    other = add_dirty_publication_layer("0:Map/0:foo")
+    set_rana_refs(
+        other,
+        RanaPublicationLayerRef(
+            project_id="other-project",
+            publication_id="pub-1",
+            file_id="file-0:Map/0:foo",
+            node_path="0:Map/0:foo",
+        ),
+    )
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version"):
+        loader.handle_publication_sync_completed(task)
+
+    assert not is_style_dirty(own)
+    assert is_style_dirty(other)
+    QgsProject.instance().clear()
+
+
+def test_publication_style_failure_terminated_reports_publication_message(
+    qgis_application,
+):
+    loader, communication = make_loader()
+    task = make_publication_sync_task(["0:Map/0:foo"], {}, failed=[("foo", "broke")])
+
+    with patch.object(task, "isCanceled", return_value=False):
+        loader.handle_style_sync_terminated(task)
+
+    communication.bar_error.assert_called_once_with(
+        "Not all styles could be uploaded; no new publication version was created."
+    )
+
+
+def test_publication_style_cancel_terminated_keeps_cancel_message(qgis_application):
+    loader, communication = make_loader()
+    task = make_publication_sync_task(["0:Map/0:foo"], {})
+
+    with patch.object(task, "isCanceled", return_value=True):
+        loader.handle_style_sync_terminated(task)
+
+    communication.bar_warn.assert_called_once_with("Style upload cancelled.")
+    communication.bar_error.assert_not_called()

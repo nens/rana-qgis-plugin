@@ -3,13 +3,15 @@
 SyncKey = tuple[str, str]
 
 
-def sync_key(project_id: str, file_id: str) -> SyncKey:
-    """Return the lock key for a Rana file.
+def sync_key(project_id: str, resource_id: str) -> SyncKey:
+    """Return the lock key for a Rana resource.
 
-    The server assigns a new descriptor_id on every upload, so the key uses
-    the stable file_id instead.
+    The resource is a file (its stable file_id) or a publication (its
+    publication_id). Files and publications share this key shape, so callers
+    pass the id positionally. The server assigns a new descriptor_id on every
+    upload, which is why the key never uses it.
     """
-    return (project_id, file_id)
+    return (project_id, resource_id)
 
 
 class LayerLockRegistry:

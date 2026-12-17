@@ -4,9 +4,21 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 
-from qgis.core import Qgis, QgsMapLayer, QgsRasterLayer, QgsVectorLayer
+from qgis.core import (
+    Qgis,
+    QgsLayerTreeGroup,
+    QgsMapLayer,
+    QgsProject,
+    QgsRasterLayer,
+    QgsVectorLayer,
+)
 
-from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaFileLayerRef,
+    RanaLayerRef,
+    RanaPublicationLayerRef,
+    find_publication_root_groups,
+)
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
     has_unsynced_style,
@@ -58,6 +70,8 @@ class ChangedFile:
     path: str
     icon_type: str
     layers: tuple[ChangedLayer, ...]
+    is_publication: bool = False
+    tree_path: tuple[str, ...] = ()
 
 
 def layer_icon_type(layer: QgsMapLayer) -> str:
@@ -72,6 +86,36 @@ def layer_icon_type(layer: QgsMapLayer) -> str:
         if geometry == Qgis.GeometryType.Polygon:
             return "polygon"
     return "table"
+
+
+def publication_display_path(layer: QgsMapLayer, ref: RanaPublicationLayerRef) -> str:
+    """Return the displayed publication path for a publication layer."""
+    project = QgsProject.instance()
+    root = project.layerTreeRoot() if project is not None else None
+    node = root.findLayer(layer.id()) if root is not None else None
+    if node is not None:
+        publication_roots = find_publication_root_groups(
+            ref.project_id, ref.publication_id
+        )
+        ancestors: list[str] = []
+        parent = node.parent()
+        while isinstance(parent, QgsLayerTreeGroup):
+            if any(
+                parent == publication_root for publication_root in publication_roots
+            ):
+                ancestors.reverse()
+                return "/".join(
+                    ["publications", parent.name(), *ancestors, layer.name()]
+                )
+            ancestors.append(parent.name())
+            parent = parent.parent()
+    return "/".join(
+        [
+            "publications",
+            ref.publication_id,
+            *(segment.partition(":")[2] for segment in ref.node_path.split("/")),
+        ]
+    )
 
 
 def sorted_layers(layers: Iterable[ChangedLayer]) -> tuple[ChangedLayer, ...]:
@@ -111,6 +155,8 @@ def merge_files(
             path=existing.path,
             icon_type=existing.icon_type,
             layers=sorted_layers(set(existing.layers) | set(changed.layers)),
+            is_publication=existing.is_publication or changed.is_publication,
+            tree_path=existing.tree_path or changed.tree_path,
         )
     return merged
 
@@ -134,14 +180,15 @@ class SyncChanges:
         """Return the changed files and layers for the given kinds only.
 
         ``include_unknown_data`` also counts layers whose data state is unknown, for
-        actions that are enabled for anything but clean data. Style changes skip
-        layers without a descriptor, because they cannot be uploaded as style.
+        actions that are enabled for anything but clean data. File style changes
+        skip layers without a descriptor, because they cannot be uploaded as style.
         """
         data_states = {LayerSyncState.DIRTY}
         if include_unknown_data:
             data_states.add(LayerSyncState.UNKNOWN)
         data_entries: list[tuple[SyncFileKey, str, QgsMapLayer]] = []
         style_entries: list[tuple[SyncFileKey, str, QgsMapLayer]] = []
+        publication_style: dict[SyncFileKey, ChangedFile] = {}
         project_names: dict[str, str] = {}
         seen_layer_ids: set[str] = set()
         for layer in layers:
@@ -149,22 +196,44 @@ class SyncChanges:
             if layer.id() in seen_layer_ids:
                 continue
             seen_layer_ids.add(layer.id())
-            ref = RanaFileLayerRef.from_layer(layer)
-            if ref is None:
-                continue
-            if ref.project_name:
-                project_names.setdefault(ref.project_id, ref.project_name)
-            if SyncKind.DATA in kinds and layer_sync_state(layer) in data_states:
-                key = file_key(ref.project_id, ref.descriptor_id, ref.file_id)
-                if key is not None:
-                    data_entries.append((key, ref.file_id, layer))
-            if SyncKind.STYLE in kinds and has_unsynced_style(layer):
-                key = file_key(ref.project_id, ref.descriptor_id, None)
-                if key is not None:
-                    style_entries.append((key, ref.file_id, layer))
+            ref = RanaLayerRef.from_layer(layer)
+            if isinstance(ref, RanaFileLayerRef):
+                if ref.project_name:
+                    project_names.setdefault(ref.project_id, ref.project_name)
+                if SyncKind.DATA in kinds and layer_sync_state(layer) in data_states:
+                    key = file_key(ref.project_id, ref.descriptor_id, ref.file_id)
+                    if key is not None:
+                        data_entries.append((key, ref.file_id, layer))
+                if SyncKind.STYLE in kinds and has_unsynced_style(layer):
+                    key = file_key(ref.project_id, ref.descriptor_id, None)
+                    if key is not None:
+                        style_entries.append((key, ref.file_id, layer))
+            elif isinstance(ref, RanaPublicationLayerRef):
+                publication_ref = ref
+                if SyncKind.STYLE not in kinds or not has_unsynced_style(layer):
+                    continue
+                if publication_ref.project_name:
+                    project_names.setdefault(
+                        publication_ref.project_id, publication_ref.project_name
+                    )
+                key = SyncFileKey(
+                    publication_ref.project_id,
+                    f"{publication_ref.publication_id}:{publication_ref.node_path}",
+                )
+                publication_style[key] = ChangedFile(
+                    path=publication_display_path(layer, publication_ref),
+                    icon_type=layer_icon_type(layer),
+                    layers=(),
+                    is_publication=True,
+                    tree_path=(
+                        "publications",
+                        f"publication:{publication_ref.publication_id}",
+                        *publication_ref.node_path.split("/"),
+                    ),
+                )
         return cls(
             data=group_files(data_entries),
-            style=group_files(style_entries),
+            style=merge_files(group_files(style_entries), publication_style),
             project_names=project_names,
         )
 

@@ -16,6 +16,8 @@ from tests.layer_management.sync_prompt_helpers import (
     ChoiceRecorder,
     SyncRecorder,
     add_file_group,
+    add_publication_group,
+    dispatched_node_paths,
     make_linked_layer,
     shown_paths,
 )
@@ -288,3 +290,65 @@ def test_unchecked_files_are_not_dispatched_and_their_snapshots_are_released(
             }
         finally:
             prompt.disconnect()
+
+
+def test_closing_project_prompts_for_dirty_publication_layers(qgis_application):
+    project = QgsProject()
+    add_publication_group(project, ["first", "second"])
+    with make_project_close_prompt(project, SYNC_NOW) as (
+        project_close,
+        communication,
+        sync,
+    ):
+        project_close.connect()
+        try:
+            project.clear()
+        finally:
+            project_close.disconnect()
+
+    assert len(communication.shown) == 1
+    assert dispatched_node_paths(sync) == ["0:first", "1:second"]
+
+
+def test_closing_project_shows_one_dialog_for_file_and_publication_styles(
+    qgis_application,
+):
+    project = QgsProject()
+    add_publication_group(project, ["publication-layer"])
+    file_layer = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "file", "memory"), "file.gpkg"
+    )
+    file_layer.setCustomProperty("rana/style_dirty", True)
+    add_file_group(project.layerTreeRoot(), "file-group", file_layer)
+    with make_project_close_prompt(project, SYNC_NOW) as (
+        project_close,
+        communication,
+        sync,
+    ):
+        project_close.connect()
+        try:
+            project.clear()
+        finally:
+            project_close.disconnect()
+
+    assert len(communication.shown) == 1
+    assert len(sync.dispatched_style_items) == 2
+    assert sync.style_groups[0] == "file.gpkg"
+
+
+def test_clean_publication_layers_do_not_prompt_on_close(qgis_application):
+    project = QgsProject()
+    _, layers = add_publication_group(project, ["layer"])
+    layers[0].setCustomProperty("rana/style_dirty", False)
+    with make_project_close_prompt(project, SYNC_NOW) as (
+        project_close,
+        communication,
+        _sync,
+    ):
+        project_close.connect()
+        try:
+            project.clear()
+        finally:
+            project_close.disconnect()
+
+    assert communication.shown == []

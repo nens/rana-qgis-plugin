@@ -81,7 +81,22 @@ class SyncDialog(QDialog):
         )
         self.tree.setPalette(tree_palette)
         for kind in SyncKind:
-            self.add_section(kind, changes.files(kind))
+            files = changes.files(kind)
+            if kind is SyncKind.STYLE:
+                publication_styles = {
+                    key: changed
+                    for key, changed in files.items()
+                    if changed.is_publication
+                }
+                file_styles = {
+                    key: changed
+                    for key, changed in files.items()
+                    if not changed.is_publication
+                }
+                self.add_section(kind, file_styles)
+                self.add_section(kind, publication_styles, "Publication styles:")
+            else:
+                self.add_section(kind, files)
         self.tree.expandAll()
 
         self.confirm_button = QPushButton(confirm_label)
@@ -114,12 +129,15 @@ class SyncDialog(QDialog):
         self.on_selection_changed()
 
     def add_section(
-        self, kind: SyncKind, files: dict[SyncFileKey, ChangedFile]
+        self,
+        kind: SyncKind,
+        files: dict[SyncFileKey, ChangedFile],
+        title: str | None = None,
     ) -> None:
         if not files:
             return
         section = (
-            self.add_checkable_parent(self.tree, SECTION_TITLES[kind])
+            self.add_checkable_parent(self.tree, title or SECTION_TITLES[kind])
             if self.show_kinds
             else self.tree.invisibleRootItem()
         )
@@ -137,9 +155,10 @@ class SyncDialog(QDialog):
                 )
             parent = projects[key.project_id]
             path = PurePosixPath(changed.path)
+            tree_path = changed.tree_path or path.parts
             for depth in range(1, len(path.parts)):
                 folder_path = path.parts[:depth]
-                folder_key = (key.project_id, folder_path)
+                folder_key = (key.project_id, tree_path[:depth])
                 if folder_key not in folders:
                     folders[folder_key] = self.add_checkable_parent(
                         parent, folder_path[-1], dir_icon
@@ -193,6 +212,21 @@ class SyncDialog(QDialog):
         return message or None
 
 
+def style_item_key(item: StyleUploadItem) -> SyncFileKey | None:
+    """Return the sync key of a style item.
+
+    File items are keyed by their descriptor. Publication items are keyed by
+    their publication and node path, so one publication's nodes are separate.
+    """
+    if item.publication is not None:
+        return file_key(
+            item.project_id,
+            f"{item.publication.publication_id}:{item.publication.node_path}",
+            None,
+        )
+    return file_key(item.project_id, item.descriptor_id, None)
+
+
 def select_items(
     style_items: list[StyleUploadItem],
     data_items: list[UploadableLayerItem],
@@ -201,9 +235,7 @@ def select_items(
 ) -> tuple[list[StyleUploadItem], list[UploadableLayerItem]]:
     """Return the style and data items to sync and release the unselected styles."""
     style_to_sync = [
-        item
-        for item in style_items
-        if file_key(item.project_id, item.descriptor_id, None) in selected_style
+        item for item in style_items if style_item_key(item) in selected_style
     ]
     data_to_sync = [
         item

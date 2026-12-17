@@ -67,7 +67,7 @@ def make_layer_item(
     if layer_in_file is not None:
         layer["layer_in_file"] = layer_in_file
     if style_id is not None:
-        layer["style_id"] = style_id
+        layer["properties"] = {"style_id": style_id}
     return RanaPublicationLayerDataItem(
         make_parent(),
         loader,
@@ -521,6 +521,107 @@ def make_publication_item(error_signals=None, publication=None, latest_version=N
         error_signals or ApiErrorSignals(),
         latest_version=latest_version,
     )
+
+
+def test_version_synced_patches_matching_leaf_and_built_version(qgis_application):
+    publication = make_publication_item()
+    layer = make_layer_item(
+        publication.loader,
+        {"id": "file-id", "data_type": "vector"},
+        style_id="old-style",
+        publication=publication,
+    )
+    publication.addChildItem(layer)
+    publication.built_version = 3
+    publication.setState(Qgis.BrowserItemState.Populated)
+
+    publication.on_version_synced(
+        "publication-id", 3, 4, {"map:1/0:Layer": "new-style"}
+    )
+
+    assert layer.layer["properties"]["style_id"] == "new-style"
+    assert publication.built_version == 4
+
+
+def test_version_synced_skips_item_that_is_not_populated(qgis_application):
+    publication = make_publication_item()
+    layer = make_layer_item(
+        publication.loader,
+        {"id": "file-id", "data_type": "vector"},
+        style_id="old-style",
+        publication=publication,
+    )
+    publication.addChildItem(layer)
+    publication.built_version = 3
+
+    publication.on_version_synced(
+        "publication-id", 3, 4, {"map:1/0:Layer": "new-style"}
+    )
+
+    assert layer.layer["properties"]["style_id"] == "old-style"
+    assert publication.built_version == 3
+
+
+def test_version_synced_skips_item_built_from_other_version(qgis_application):
+    publication = make_publication_item()
+    layer = make_layer_item(
+        publication.loader,
+        {"id": "file-id", "data_type": "vector"},
+        style_id="old-style",
+        publication=publication,
+    )
+    publication.addChildItem(layer)
+    publication.built_version = 5
+    publication.setState(Qgis.BrowserItemState.Populated)
+
+    publication.on_version_synced(
+        "publication-id", 3, 4, {"map:1/0:Layer": "new-style"}
+    )
+
+    assert layer.layer["properties"]["style_id"] == "old-style"
+    assert publication.built_version == 5
+
+
+def test_version_synced_ignores_other_publications(qgis_application):
+    publication = make_publication_item()
+    layer = make_layer_item(
+        publication.loader,
+        {"id": "file-id", "data_type": "vector"},
+        style_id="old-style",
+        publication=publication,
+    )
+    publication.addChildItem(layer)
+    publication.built_version = 3
+
+    publication.setState(Qgis.BrowserItemState.Populated)
+
+    publication.on_version_synced(
+        "other-publication-id", 3, 4, {"map:1/0:Layer": "new-style"}
+    )
+
+    assert layer.layer["properties"]["style_id"] == "old-style"
+    assert publication.built_version == 3
+
+
+def test_version_synced_leaves_unmatched_leaves_untouched(qgis_application):
+    publication = make_publication_item()
+    layer = make_layer_item(
+        publication.loader,
+        {"id": "file-id", "data_type": "vector"},
+        style_id="old-style",
+        publication=publication,
+    )
+    publication.addChildItem(layer)
+
+    publication.setState(Qgis.BrowserItemState.Populated)
+    publication.built_version = 3
+
+    publication.on_version_synced(
+        "publication-id", 3, 4, {"map:1/0:other-layer": "new-style"}
+    )
+
+    assert layer.layer["properties"]["style_id"] == "old-style"
+    assert publication.built_version == 4
 
 
 def test_publication_create_children_builds_maps_and_resolves_files(qgis_application):

@@ -89,9 +89,14 @@ class RanaUploadError(Exception):
 
 
 class ConflictError(Exception):
-    def __init__(self, msg: str, created_by: str, created_at: str):
-        self.created_by = created_by
-        self.created_at = created_at
+    """A publication version conflict.
+
+    ``detail`` is the ``PublicationVersionConflict`` of the 409 response:
+    ``version``, ``created_at``, ``created_by_id`` and ``created_by_name``.
+    """
+
+    def __init__(self, msg: str, detail: dict):
+        self.detail = detail
         super().__init__(msg)
 
 
@@ -555,16 +560,19 @@ def get_publication_style(style_id: str, file_name: str) -> Optional[bytes]:
 
 def upload_publication_style(
     publication_id: str, publication_version: str, file_path: str, files: list
-) -> Optional[str]:
+) -> str:
     authcfg_id = get_authcfg_id()
     tenant = get_tenant_id()
     url = f"{api_url()}/tenants/{tenant}/publications/{publication_id}/version/{publication_version}/styles"
+
     network_manager = NetworkManager(url, authcfg_id)
     status, msg = network_manager.post_multipart(
         files=files, multipart_data={"file_path": file_path}
     )
     if status:
         response = network_manager.content
+        if not isinstance(response, str) or not response:
+            raise RanaUploadError(f"Unexpected style upload response: {response!r}")
         return response
     else:
         raise RanaUploadError(msg or "")
@@ -825,24 +833,11 @@ def upload_publication_version(publication_id: str, publication_version: dict) -
         return network_manager.content
     else:
         if network_manager.last_http_status == 409:
-            detail = network_manager.content.get("detail", {})
-            created_by = detail.get("created_by_name", "unknown")
-            if "created_at" in detail:
-                from rana_qgis_plugin.utils.time import (
-                    convert_timestamp_str_to_relative_time,
-                )
-
-                created_at = convert_timestamp_str_to_relative_time(
-                    detail["created_at"]
-                )
-            else:
-                created_at = "unknown"
-            raise ConflictError(
-                msg=error or "", created_by=created_by, created_at=created_at
-            )
+            content = network_manager.content
+            detail = content.get("detail") if isinstance(content, dict) else None
+            raise ConflictError(error or "", detail if isinstance(detail, dict) else {})
         else:
-            # Raise when upload failed, error should be handled downstream
-            raise Exception(f"Failed to upload publication version: {error=}; {url=}")
+            raise RanaPostError(error or "Unknown error", url, payload)
 
 
 def get_publication_version_files(publication_id: str, version: int) -> dict:

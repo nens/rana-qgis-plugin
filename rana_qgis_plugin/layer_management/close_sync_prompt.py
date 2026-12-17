@@ -30,13 +30,21 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtWidgets import QDialog
 
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaPublicationLayerRef,
+    is_rana_file_linked,
+    opened_publication_version,
+)
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
     has_unsynced_style,
     layer_sync_state,
     should_badge,
 )
-from rana_qgis_plugin.layer_management.layer_tree_menu import LayerTreeMenuProvider
+from rana_qgis_plugin.layer_management.layer_tree_menu import (
+    LayerTreeMenuProvider,
+    capture_publication_style_items,
+)
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     evaluate_raster_data_dirty,
 )
@@ -68,7 +76,10 @@ def collect_dirty_file_groups(
     for group in LayerTreeMenuProvider.file_groups([root]):
         layers = LayerTreeMenuProvider.collect_all_layers([group])
         rana_layers = [
-            layer for layer in layers if layer_ids is None or layer.id() in layer_ids
+            layer
+            for layer in layers
+            if is_rana_file_linked(layer)
+            and (layer_ids is None or layer.id() in layer_ids)
         ]
         for layer in rana_layers:
             if isinstance(layer, QgsRasterLayer):
@@ -80,6 +91,25 @@ def collect_dirty_file_groups(
         ):
             data_groups.append(group)
     return style_groups, data_groups
+
+
+def collect_dirty_publication_layers(
+    root: QgsLayerTreeGroup,
+    layer_ids: set[str] | None = None,
+) -> list[QgsMapLayer]:
+    """Return publication layers with unsynced styles, optionally limited to IDs.
+
+    Layers without an opened publication version are skipped: there is no
+    version to sync them to.
+    """
+    return [
+        layer
+        for layer in LayerTreeMenuProvider.collect_all_layers([root])
+        if (layer_ids is None or layer.id() in layer_ids)
+        and RanaPublicationLayerRef.from_layer(layer) is not None
+        and opened_publication_version(layer) is not None
+        and has_unsynced_style(layer)
+    ]
 
 
 class SyncPromptAction:
@@ -102,8 +132,12 @@ class SyncPromptAction:
         self,
         style_groups: list[QgsLayerTreeGroup],
         data_groups: list[QgsLayerTreeGroup],
+        publication_layers: list[QgsMapLayer] | None = None,
     ) -> None:
         """Ask whether to dispatch the existing sync actions for these groups.
+
+        ``publication_layers`` are dirty publication layers, each synced as its
+        own style item next to the file styles.
 
         Styles are snapshotted before prompting: the layers are still alive in
         this handler, but the upload task only runs once the project has been
@@ -114,12 +148,16 @@ class SyncPromptAction:
             if style_groups
             else []
         )
+        if publication_layers:
+            style_items.extend(
+                capture_publication_style_items(publication_layers, for_close=True)
+            )
         data_items = (
             self.layer_tree_menu.capture_data_items(data_groups) if data_groups else []
         )
         all_layers = LayerTreeMenuProvider.collect_all_layers(
             style_groups + data_groups
-        )
+        ) + list(publication_layers or [])
         changes = SyncChanges.from_layers(
             all_layers,
             set(SyncKind),
@@ -208,9 +246,10 @@ class ProjectCloseSyncPrompt:
         if root is None:
             return
         style_groups, data_groups = collect_dirty_file_groups(root)
-        if not style_groups and not data_groups:
+        publication_layers = collect_dirty_publication_layers(root)
+        if not style_groups and not data_groups and not publication_layers:
             return
-        self.action.prompt_to_sync_groups(style_groups, data_groups)
+        self.action.prompt_to_sync_groups(style_groups, data_groups, publication_layers)
 
     def on_project_cleared(self) -> None:
         """Clear the in-progress flag after QGIS finishes clearing the project."""
@@ -323,7 +362,7 @@ class LayerRemovalSyncPrompt:
             if not isinstance(child, QgsLayerTreeLayer):
                 continue
             layer = child.layer()
-            if layer is not None and should_badge(layer):
+            if layer is not None and is_rana_file_linked(layer) and should_badge(layer):
                 removed_dirty_layer = True
                 break
         if isinstance(parent, QgsLayerTreeGroup) and removed_dirty_layer:
@@ -345,7 +384,11 @@ class LayerRemovalSyncPrompt:
             for layer in layers:
                 if isinstance(layer, QgsRasterLayer):
                     evaluate_raster_data_dirty(layer)
-            linked_dirty_layers = [layer for layer in layers if should_badge(layer)]
+            linked_dirty_layers = [
+                layer
+                for layer in layers
+                if is_rana_file_linked(layer) and should_badge(layer)
+            ]
             if layer_ids.intersection(layer.id() for layer in linked_dirty_layers):
                 dirty_ids.update(layer.id() for layer in linked_dirty_layers)
         if not dirty_ids:
@@ -359,9 +402,21 @@ class LayerRemovalSyncPrompt:
             for layer in LayerTreeMenuProvider.collect_all_layers(
                 list(prompted_group_ids)
             )
-            if should_badge(layer)
+            if is_rana_file_linked(layer) and should_badge(layer)
         )
         return style_groups, data_groups
+
+    def find_dirty_publication_layers(
+        self, layer_ids: set[str], root: QgsLayerTreeGroup
+    ) -> list[QgsMapLayer]:
+        """Return dirty publication layers among the given IDs, marking them prompted.
+
+        Publication layers are synced one by one, so unlike file layers their
+        siblings are not pulled in.
+        """
+        layers = collect_dirty_publication_layers(root, layer_ids)
+        self._prompted_layer_ids.update(layer.id() for layer in layers)
+        return layers
 
     def prompt_for_layer_ids(
         self, layer_ids: set[str], scan_root: QgsLayerTreeGroup | None = None
@@ -371,9 +426,10 @@ class LayerRemovalSyncPrompt:
         if root is None:
             return
         style_groups, data_groups = self.find_dirty_groups(layer_ids, root)
-        if not style_groups and not data_groups:
+        publication_layers = self.find_dirty_publication_layers(layer_ids, root)
+        if not style_groups and not data_groups and not publication_layers:
             return
-        self.action.prompt_to_sync_groups(style_groups, data_groups)
+        self.action.prompt_to_sync_groups(style_groups, data_groups, publication_layers)
 
     def queue_prompt_for_layer_ids(
         self, layer_ids: set[str], scan_root: QgsLayerTreeGroup | None = None
@@ -394,11 +450,16 @@ class LayerRemovalSyncPrompt:
         if root is None:
             return
         style_groups, data_groups = self.find_dirty_groups(layer_ids, root)
-        if not style_groups and not data_groups:
+        publication_layers = self.find_dirty_publication_layers(layer_ids, root)
+        if not style_groups and not data_groups and not publication_layers:
             return
         if style_groups:
             self._pending_style_items.extend(
                 self.layer_tree_menu.capture_style_items(style_groups, for_close=True)
+            )
+        if publication_layers:
+            self._pending_style_items.extend(
+                capture_publication_style_items(publication_layers, for_close=True)
             )
         if data_groups:
             self._pending_data_items.extend(
@@ -406,7 +467,8 @@ class LayerRemovalSyncPrompt:
             )
         self._pending_changes = self._pending_changes.merge(
             SyncChanges.from_layers(
-                LayerTreeMenuProvider.collect_all_layers(style_groups + data_groups),
+                LayerTreeMenuProvider.collect_all_layers(style_groups + data_groups)
+                + publication_layers,
                 set(SyncKind),
             )
         )

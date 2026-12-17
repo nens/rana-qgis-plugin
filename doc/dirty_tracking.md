@@ -123,6 +123,15 @@ what to show.
 `attach_dirty_tracking()`) sets `rana/style_dirty = True`. There is no
 baseline/fingerprint model for style; any change marks it dirty.
 
+**Publication layers** are read-only for data, so they only track style:
+`rana/style_dirty` is set through `attach_style_dirty_tracking()` when a
+publication vector or raster layer is opened. Opening itself does not mark the
+layer dirty. Publication WMS layers (scenario results) never track style and
+are never badged. `has_unsynced_style()` treats a layer with a publication
+reference like a layer with a file reference, so the badge, the context menu
+and the close/removal prompts all see publication style changes. Publication
+layers have no data state.
+
 ## How state is cleared
 
 Clearing only happens after the corresponding sync reports success, and
@@ -130,6 +139,12 @@ differs by kind:
 
 - **Style sync** — `rana/style_dirty` is removed
   (`Loader.handle_sync_completed()` in `loader.py`).
+- **Publication style sync** — `rana/style_dirty` is cleared only after the new
+  publication version has been posted
+  (`Loader.post_publication_version()`), and only on the layers that were part
+  of it, matched by `(publication_id, node_path)`. Layers the user deselected,
+  or that are in the same publication but were not synced, stay dirty. See
+  [Publication styles](styling_workers.md#publication-styles).
 - **Vector data sync** — `rana/data_sync_state` is set back to `clean`.
 - **Raster data sync** — `finish_raster_upload()` compares the file's current
   fingerprint with the `start_fingerprint` taken just before the upload read
@@ -178,13 +193,28 @@ only.
 ### `layer_tree_menu.py`
 
 For a Rana-linked group, "Sync style to Rana" is enabled when any contained
-layer has `has_unsynced_style()`; "Sync data to Rana" is enabled when any
+*file* layer has `has_unsynced_style()` (publication layers nested under the
+same group, e.g. below a project root, are excluded — their dirty style only
+drives **Sync style to Rana Publication**); "Sync data to Rana" is enabled when any
 contained layer's `layer_sync_state()` is not `clean` (so `dirty` or
 `unknown`). Both are disabled while the file's sync key is locked (see
 [Sync locking](sync_locking.md)), regardless of dirty state. Choosing either action opens `SyncDialog` to
 confirm (see `LayerTreeMenuProvider.sync`); the on-demand route also lists
 layers whose data state is `unknown` (`include_unknown_data`), matching the
 enabled state of the action, whereas the close/removal prompt does not.
+
+Publication layers have their own action, **Sync style to Rana Publication**,
+separate from the file actions. It applies to the selected layers and to the
+layers under selected groups (`view.selectedNodes()`), so a layer, folder, map,
+publication, the `publications` group or a selection over several publications
+all work. It is enabled when any of those layers has an unsynced style and none
+of their publications is being synced (the sync key of the publication is not
+held). The action captures the dirty layers, opens `SyncDialog` and
+dispatches the checked ones. A selection that contains both file and
+publication layers shows both actions, each syncing only its own kind. The menu
+is built from one getter per group type (`get_schematisation_actions`,
+`get_file_group_actions`, `get_publication_style_action`); `on_context_menu`
+adds a single separator when any of them returns an action.
 
 ### [`IndicatorManager`](../rana_qgis_plugin/layer_management/indicator_manager.py)
 
@@ -209,6 +239,17 @@ group label. The upload items (`UploadableLayerItem` / `StyleUploadItem`) are
 used for dispatch only; they are matched to tree rows through `SyncFileKey`
 (`file_key`), and only checked files are dispatched.
 
+Publication layers with unsynced style are part of the same prompt
+(`collect_dirty_publication_layers()`). Each dirty layer is one entry of
+the dialog, in a separate **Publication styles** section, shown as
+`publications/<publication>/<map>/<folder…>/<layer>`. The tree is built from
+the publication and node-path keys, so publications, maps, folders and layers
+with the same name stay separate branches. A layer without an opened publication
+version is skipped, because there is no version to sync it to. Unlike a file,
+whose layers are synced together, a publication layer is synced by itself:
+removing one layer prompts only for that layer, not for its dirty siblings.
+Everything selected for one publication ends in one new version.
+
 Two classes handle two different triggers, built on a shared
 `SyncPromptAction` (ask + dispatch-or-discard) so both produce the identical
 dialog/outcome:
@@ -231,7 +272,9 @@ accumulation:
 flowchart LR
     aboutToBeCleared([aboutToBeCleared]) --> on_project_about_to_be_cleared
     on_project_about_to_be_cleared --> collect_dirty_file_groups
-    collect_dirty_file_groups --> dirty{Any dirty items?}
+    on_project_about_to_be_cleared --> collect_dirty_publication_layers
+    collect_dirty_file_groups --> dirty{Any dirty file groups\nor publication layers?}
+    collect_dirty_publication_layers --> dirty
     dirty -- yes --> prompt_to_sync_groups
     prompt_to_sync_groups --> prompt_and_dispatch
     prompt_and_dispatch --> dialog[SyncDialog]
@@ -260,7 +303,9 @@ flowchart LR
     pending -- Yes --> skip(["Skip, already queued"])
     pending -- No --> prompt_for_layer_ids
     prompt_for_layer_ids --> find_dirty_groups
-    find_dirty_groups --> dirty{Any dirty items?}
+    prompt_for_layer_ids --> find_dirty_publication_layers
+    find_dirty_groups --> dirty{Any dirty file groups\nor publication layers?}
+    find_dirty_publication_layers --> dirty
     dirty --> prompt_and_dispatch
     prompt_and_dispatch --> dialog[SyncDialog]
     dialog --> checked[dispatch checked items]
@@ -279,7 +324,9 @@ flowchart LR
     pending -- Yes --> skip(["Skip, already queued"])
     pending -- No --> queue_prompt_for_layer_ids
     queue_prompt_for_layer_ids --> find_dirty_groups
-    find_dirty_groups --> dirty{Any dirty items?}
+    queue_prompt_for_layer_ids --> find_dirty_publication_layers
+    find_dirty_groups --> dirty{Any dirty file groups\nor publication layers?}
+    find_dirty_publication_layers --> dirty
     dirty --> add[append to pending items and merge SyncChanges]
 ```
 

@@ -40,7 +40,9 @@ reference is written, so the style cannot overwrite it. Scenario layers stream f
 Publication layers are not linked to a Rana file for syncing: they carry a
 publication reference instead (see [Rana references](#rana-references)).
 `publication_layer_path_and_ref()` builds the group path and the reference for
-a publication layer.
+a publication layer. Their style, not their data, can be synced back as a new
+publication version (see [Publication
+styles](styling_workers.md#publication-styles)).
 
 ## Schematisation opening and saving
 
@@ -160,9 +162,17 @@ The layer-tree menu provider adds actions for Rana-linked groups:
 - **Sync styles to Rana** is used when a group contains multiple files; and
 - **Sync data to Rana** is available at file level only.
 
+For publication layers and groups the menu offers **Sync style to Rana
+Publication**, a separate action that syncs the style of the selected
+publication layers as a new publication version. It works on the whole
+selection (layer, folder, map, publication, the `publications` group, or
+several of them). The file actions are unchanged and a mixed selection shows
+both, each for its own kind.
+
 Choosing a sync action opens a confirmation dialog listing the affected
-files and layers; the user can deselect individual files, and only the checked
-files are synchronized. See [`dirty_tracking.md`](dirty_tracking.md).
+files and layers; publication layers are listed in a separate **Publication
+styles** section. The user can deselect individual files or layers, and only
+the checked ones are synchronized. See [`dirty_tracking.md`](dirty_tracking.md).
 
 Data upload replaces the complete Rana file, so it is not offered for an
 individual layer inside a multi-layer vector file. A central lock registry
