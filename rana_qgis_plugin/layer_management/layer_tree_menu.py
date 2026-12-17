@@ -225,12 +225,7 @@ class LayerTreeMenuProvider:
                 continue
 
             layer = selected_node.layer()
-            parent = selected_node.parent()
-            while isinstance(parent, QgsLayerTreeGroup) and not self._is_rana_group(
-                parent
-            ):
-                parent = parent.parent()
-            if isinstance(parent, QgsLayerTreeGroup) and layer is not None:
+            if layer is not None and self.node_has_rana_group(selected_node):
                 layers.append(layer)
 
         unique_publication_layers: dict[str, QgsMapLayer] = {}

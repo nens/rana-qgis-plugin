@@ -292,7 +292,7 @@ class StyleUploadTask(QgsTask):
         self.items = items
         self.failed_items: list[tuple[str, str]] = []
         self.rana_sync_keys: list[tuple[str, str]] = []
-        self.results: dict[int, Any] = {}
+        self.results: dict[int, str] = {}
         self.publication_sync: PublicationSyncContext | None = None
 
     def run(self) -> bool:

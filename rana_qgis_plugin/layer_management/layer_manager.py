@@ -43,8 +43,7 @@ _GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
 _GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 _GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
 _GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
-_GROUP_PUBLICATION_VERSION_KEY = "rana/publication_version"
-_LAYER_PUBLICATION_VERSION_KEY = "rana/publication_version"
+_PUBLICATION_VERSION_KEY = "rana/publication_version"
 # Project group and "publications" group, shared by all publications of a project.
 _PUBLICATION_SHARED_DEPTH = 2
 
@@ -327,7 +326,7 @@ def find_or_create_publication_groups(
     publication_group = find_or_create_groups(
         parents[_PUBLICATION_SHARED_DEPTH : _PUBLICATION_SHARED_DEPTH + 1],
         identity,
-        {_GROUP_PUBLICATION_VERSION_KEY: publication_version},
+        {_PUBLICATION_VERSION_KEY: publication_version},
         parent=shared_root,
     )
     return find_or_create_groups(
@@ -374,7 +373,7 @@ def opened_publication_version(layer: QgsMapLayer) -> Optional[int]:
     Returns None when the layer has no ``rana/publication_version`` property or
     the stored value is not an integer.
     """
-    value = layer.customProperty(_LAYER_PUBLICATION_VERSION_KEY)
+    value = layer.customProperty(_PUBLICATION_VERSION_KEY)
     if value is None:
         return None
     try:
@@ -387,7 +386,7 @@ def stamp_publication_version(
     layer: QgsMapLayer, publication_version: int | str
 ) -> None:
     """Store the publication version directly on a publication layer."""
-    layer.setCustomProperty(_LAYER_PUBLICATION_VERSION_KEY, publication_version)
+    layer.setCustomProperty(_PUBLICATION_VERSION_KEY, publication_version)
 
 
 def find_publication_root_groups(
@@ -441,7 +440,7 @@ def set_opened_publication_version(
         ):
             stamp_publication_version(layer, version)
     for group in find_publication_root_groups(project_id, publication_id):
-        group.setCustomProperty(_GROUP_PUBLICATION_VERSION_KEY, version)
+        group.setCustomProperty(_PUBLICATION_VERSION_KEY, version)
 
 
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:

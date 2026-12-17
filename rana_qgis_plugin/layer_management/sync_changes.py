@@ -14,11 +14,10 @@ from qgis.core import (
 )
 
 from rana_qgis_plugin.layer_management.layer_manager import (
-    _GROUP_PROJECT_ID_KEY,
-    _GROUP_PUBLICATION_ID_KEY,
     RanaFileLayerRef,
     RanaLayerRef,
     RanaPublicationLayerRef,
+    find_publication_root_groups,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import (
     LayerSyncState,
@@ -94,36 +93,22 @@ def publication_display_path(layer: QgsMapLayer, ref: RanaPublicationLayerRef) -
     project = QgsProject.instance()
     root = project.layerTreeRoot() if project is not None else None
     node = root.findLayer(layer.id()) if root is not None else None
-    ancestors: list[str] = []
-    parent = node.parent() if node is not None else None
-    while parent is not None:
-        is_publication_group = (
-            parent.customProperty(_GROUP_PROJECT_ID_KEY) == ref.project_id
-            and parent.customProperty(_GROUP_PUBLICATION_ID_KEY) == ref.publication_id
+    if node is not None:
+        publication_roots = find_publication_root_groups(
+            ref.project_id, ref.publication_id
         )
-        if is_publication_group:
-            grandparent = parent.parent()
-            is_publication_root = not (
-                isinstance(grandparent, QgsLayerTreeGroup)
-                and grandparent.customProperty(_GROUP_PROJECT_ID_KEY) == ref.project_id
-                and grandparent.customProperty(_GROUP_PUBLICATION_ID_KEY)
-                == ref.publication_id
-            )
-            if not is_publication_root:
-                ancestors.append(parent.name())
-                parent = grandparent
-                continue
-            ancestors.reverse()
-            return "/".join(
-                [
-                    "publications",
-                    parent.name(),
-                    *(name for name in ancestors),
-                    layer.name(),
-                ]
-            )
-        ancestors.append(parent.name())
-        parent = parent.parent()
+        ancestors: list[str] = []
+        parent = node.parent()
+        while isinstance(parent, QgsLayerTreeGroup):
+            if any(
+                parent == publication_root for publication_root in publication_roots
+            ):
+                ancestors.reverse()
+                return "/".join(
+                    ["publications", parent.name(), *ancestors, layer.name()]
+                )
+            ancestors.append(parent.name())
+            parent = parent.parent()
     return "/".join(
         [
             "publications",

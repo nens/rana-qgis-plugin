@@ -2,25 +2,6 @@ import copy
 from typing import Any, Optional
 
 
-def find_publication_map_layer_from_tree(
-    publication_version: dict[str, Any], tree: list[str]
-) -> Optional[dict[str, Any]]:
-    def traverse_layers(
-        layers: list[dict[str, Any]], path: list[str]
-    ) -> Optional[dict[str, Any]]:
-        for layer in layers:
-            if layer["name"] == path[0]:
-                if layer["type"] == "layer" and len(path) == 1:
-                    return layer
-                return traverse_layers(layer.get("layers", []), path[1:])
-        return None
-
-    for map_ in publication_version.get("maps", []):
-        if map_["name"] == tree[0]:
-            return traverse_layers(map_.get("layers", []), tree[1:])
-    return None
-
-
 def drop_deprecated_layer_fields(nodes: list[dict[str, Any]]) -> None:
     """Remove the deprecated read-only top-level ``style_id`` and ``min_max`` from layer nodes, recursively."""
     for node in nodes:
