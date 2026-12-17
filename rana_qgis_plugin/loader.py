@@ -1,7 +1,7 @@
 import os
 import shutil
 from functools import partial, wraps
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from qgis.core import QgsProject, QgsSettings
@@ -816,9 +816,9 @@ class Loader(QObject):
         self.file_download_worker.signals.progress.connect(self.on_progress_update)
         self.file_download_worker.signals.warning.connect(self.communication.log_warn)
         # Initiate upload when download is finished
-        online_dir = ""
-        if len(Path(file["id"]).parents) > 1:
-            online_dir = Path().joinpath(*Path(file["id"]).parents).as_posix()
+        file_parent = PurePosixPath(file["id"]).parent
+        online_dir = "" if file_parent == PurePosixPath(".") else file_parent.as_posix()
+        self.communication.log_info(f"Online directory for upload: {online_dir}")
         self.file_download_worker.signals.finished.connect(
             lambda: self.on_download_schematisation_finished(
                 project,
