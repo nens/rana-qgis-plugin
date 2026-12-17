@@ -2204,6 +2204,14 @@ class Loader(QObject):
         try:
             self.communication.clear_message_bar()
             self.post_publication_version(task)
+        except ConflictError:
+            self.communication.log_err(
+                f"Publication style sync failed:\n{traceback.format_exc()}"
+            )
+            self.communication.bar_error(
+                "Could not create the new publication version: the publication was "
+                "changed again while saving. Try again."
+            )
         except Exception:
             self.communication.log_err(
                 f"Publication style sync failed:\n{traceback.format_exc()}"
@@ -2271,6 +2279,7 @@ class Loader(QObject):
             if (
                 ref is not None
                 and ref.publication_id == context.publication_id
+                and ref.project_id == context.project_id
                 and ref.node_path in style_ids
             ):
                 clear_dirty(layer, STYLE_DIRTY_PROPERTY)
@@ -2406,6 +2415,12 @@ class Loader(QObject):
         self.handle_upload_completed(False, task)
 
     def handle_style_sync_terminated(self, task) -> None:
+        if task.publication_sync is not None and not task.isCanceled():
+            self.communication.clear_message_bar()
+            self.communication.bar_error(
+                "Not all styles could be uploaded; no new publication version was created."
+            )
+            return
         self.handle_style_upload_terminated(task)
 
     def handle_style_upload_terminated(self, task) -> None:

@@ -833,10 +833,11 @@ def upload_publication_version(publication_id: str, publication_version: dict) -
         return network_manager.content
     else:
         if network_manager.last_http_status == 409:
-            raise ConflictError(error or "", network_manager.content.get("detail", {}))
+            content = network_manager.content
+            detail = content.get("detail") if isinstance(content, dict) else None
+            raise ConflictError(error or "", detail if isinstance(detail, dict) else {})
         else:
-            # Raise when upload failed, error should be handled downstream
-            raise Exception(f"Failed to upload publication version: {error=}; {url=}")
+            raise RanaPostError(error or "Unknown error", url, payload)
 
 
 def get_publication_version_files(publication_id: str, version: int) -> dict:

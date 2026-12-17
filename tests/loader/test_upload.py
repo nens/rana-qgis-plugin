@@ -858,3 +858,83 @@ def test_publication_sync_conflict_cancel_posts_once_and_keeps_layers_dirty(
     assert is_style_dirty(foo)
     assert opened_publication_version(foo) is None
     QgsProject.instance().clear()
+
+
+def test_publication_sync_second_conflict_reports_changed_again(qgis_application):
+    QgsProject.instance().clear()
+    loader, communication = make_loader()
+    communication.custom_ask.return_value = "Overwrite"
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    conflict = ConflictError("Conflict", {"version": 6})
+
+    with (
+        patch(
+            "rana_qgis_plugin.loader.upload_publication_version",
+            side_effect=[conflict, conflict],
+        ) as post,
+        patch(
+            "rana_qgis_plugin.loader.get_publication_version_details",
+            return_value={"version": 6},
+        ),
+    ):
+        loader.handle_publication_sync_completed(task)
+
+    assert [call.args[1]["version"] for call in post.call_args_list] == [4, 7]
+    assert is_style_dirty(foo)
+    assert opened_publication_version(foo) is None
+    communication.bar_error.assert_called_once()
+    assert "changed again" in communication.bar_error.call_args.args[0]
+    communication.log_err.assert_called_once()
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    QgsProject.instance().clear()
+
+
+def test_publication_sync_ignores_layers_of_other_project(qgis_application):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    own = add_dirty_publication_layer("0:Map/0:foo")
+    other = add_dirty_publication_layer("0:Map/0:foo")
+    set_rana_refs(
+        other,
+        RanaPublicationLayerRef(
+            project_id="other-project",
+            publication_id="pub-1",
+            file_id="file-0:Map/0:foo",
+            node_path="0:Map/0:foo",
+        ),
+    )
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version"):
+        loader.handle_publication_sync_completed(task)
+
+    assert not is_style_dirty(own)
+    assert is_style_dirty(other)
+    QgsProject.instance().clear()
+
+
+def test_publication_style_failure_terminated_reports_publication_message(
+    qgis_application,
+):
+    loader, communication = make_loader()
+    task = make_publication_sync_task(["0:Map/0:foo"], {}, failed=[("foo", "broke")])
+
+    with patch.object(task, "isCanceled", return_value=False):
+        loader.handle_style_sync_terminated(task)
+
+    communication.bar_error.assert_called_once_with(
+        "Not all styles could be uploaded; no new publication version was created."
+    )
+
+
+def test_publication_style_cancel_terminated_keeps_cancel_message(qgis_application):
+    loader, communication = make_loader()
+    task = make_publication_sync_task(["0:Map/0:foo"], {})
+
+    with patch.object(task, "isCanceled", return_value=True):
+        loader.handle_style_sync_terminated(task)
+
+    communication.bar_warn.assert_called_once_with("Style upload cancelled.")
+    communication.bar_error.assert_not_called()
