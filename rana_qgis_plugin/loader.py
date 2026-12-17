@@ -224,6 +224,9 @@ class Loader(QObject):
         str, str, str, bool
     )  # old_path, new_path, project_id, is_folder
     item_deleted = pyqtSignal(str, str, bool)  # path, project_id, is_folder
+    publication_version_synced = pyqtSignal(
+        str, int, dict
+    )  # publication_id, version, style_ids_by_node_path
 
     def __init__(self, communication: "UICommunication", parent=None):
         super().__init__(parent)
@@ -2219,6 +2222,10 @@ class Loader(QObject):
         Nothing is posted when a style failed to upload, so all layers stay
         dirty. A conflict is resolved by the user: Overwrite posts one above the
         newest version, Cancel stops. A version number is never posted twice.
+
+        Emits ``publication_version_synced`` so a live Browser item for this
+        publication can patch its cached style ids and built version in place,
+        without a network refresh.
         """
         context = task.publication_sync
         assert context is not None
@@ -2269,6 +2276,7 @@ class Loader(QObject):
                 and ref.node_path in style_ids
             ):
                 clear_dirty(layer, STYLE_DIRTY_PROPERTY)
+        self.publication_version_synced.emit(context.publication_id, target, style_ids)
         self.communication.bar_info(f"Styles saved to Rana as version {target}.")
 
     def acquire_sync_keys(self, keys: list[tuple[str, str]]) -> bool:

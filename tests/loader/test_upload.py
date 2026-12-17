@@ -781,6 +781,22 @@ def test_publication_sync_posts_version_and_clears_only_synced_layers(qgis_appli
     QgsProject.instance().clear()
 
 
+def test_publication_sync_emits_version_synced_for_browser_items(qgis_application):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    add_dirty_publication_layer("0:Map/0:foo")
+    task = make_publication_sync_task(["0:Map/0:foo"], {0: "style-foo"})
+    assert loader.layer_lock_registry.acquire(("project", "pub-1"))
+    received = []
+    loader.publication_version_synced.connect(lambda *args: received.append(args))
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version"):
+        loader.handle_publication_sync_completed(task)
+
+    assert received == [("pub-1", 4, {"0:Map/0:foo": "style-foo"})]
+    QgsProject.instance().clear()
+
+
 def test_publication_sync_with_failed_style_posts_nothing(qgis_application):
     QgsProject.instance().clear()
     loader, communication = make_loader()

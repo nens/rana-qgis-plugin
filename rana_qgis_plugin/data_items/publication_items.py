@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
 from qgis.core import Qgis, QgsDataItem, QgsErrorItem
-from qgis.PyQt.QtCore import QUrl
+from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction
 
@@ -434,6 +434,33 @@ class RanaPublicationDataItem(QgsDataItem):
                 | Qgis.BrowserItemCapability.Collapse,
             )
         )
+        self.loader.publication_version_synced.connect(
+            self.on_version_synced, Qt.ConnectionType.DirectConnection
+        )
+
+    def on_version_synced(
+        self, publication_id: str, version: int, style_ids_by_node_path: dict
+    ) -> None:
+        """Patch cached style ids and the built version after our own sync.
+
+        No network call: the posted version only changed styles on the layers
+        in ``style_ids_by_node_path``, so the already-built leaves can be
+        patched in place instead of rebuilding the whole subtree.
+
+        Connected with a direct connection: the Browser populates publication
+        items on a worker thread (``NetworkSources`` capability), which has no
+        running event loop, so a queued connection would never be delivered.
+        """
+        if publication_id != self.publication["id"]:
+            return
+        for leaf in collect_publication_leaves(self.children()):
+            node_path = "/".join(
+                segment.key for segment in [*leaf.parent_segments, leaf.layer_segment]
+            )
+            style_id = style_ids_by_node_path.get(node_path)
+            if style_id is not None:
+                leaf.layer.setdefault("properties", {})["style_id"] = style_id
+        self.built_version = version
 
     def equal(self, other: QgsDataItem | None) -> bool:
         """Keep a publication unless its built content is stale.

@@ -145,7 +145,9 @@ its own, so one publication failing or being cancelled does not stop the others:
 6. On success the opened version is stamped on the layers and publication-root
    groups, `rana/style_dirty` is cleared on the synced layers only (matched by
    `(publication_id, node_path)`), and an info message names the new version.
-   The Browser is not refreshed.
+   `Loader.publication_version_synced` lets a live Browser item for this
+   publication patch its cached style ids and `built_version` in place, without
+   a network refresh (see [`RanaPublicationDataItem.on_version_synced`](../rana_qgis_plugin/data_items/publication_items.py)).
 
 The sync key is released when the flow ends, whether it completed, was cancelled
 or failed.
@@ -170,6 +172,7 @@ flowchart TD
     Post --> Conflict{Conflict?}
     Conflict -- Yes --> Ask
     Conflict -- No --> Done[Stamp version, clear style_dirty\non synced layers, info message]
+    Done --> Patch[emit publication_version_synced:\nlive Browser item patches its\ncached style ids + built_version]
 ```
 
 **Failures.** A style that fails to upload makes the task fail: no version is
@@ -178,9 +181,7 @@ the base version raises before anything is posted, which also leaves the
 layers dirty and shows an error. Styles already uploaded for a version that is
 not posted stay unreferenced on the server.
 
-**Known gaps.** Re-opening a layer from a stale Browser item after a sync loads
-the old style and resets the version stamp, so the next sync reports a conflict
-with the user's own version. A style edit made while a sync runs is marked clean.
+**Known gaps.** A style edit made while a sync runs is marked clean.
 
 **Layer-panel action.** Publication layers and groups have **Sync style to Rana
 Publication**, separate from the file action (see [Layer-panel

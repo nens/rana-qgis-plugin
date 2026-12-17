@@ -169,7 +169,11 @@ Cancel skips this publication: layers stay dirty, stamp unchanged.
 - Group `rana/publication_version` := posted version.
 - `rana/style_dirty` cleared only for layers included in the posted version, matched by
   `(publication_id, node_path)`. Everything else stays dirty.
-- The Browser is not refreshed (structure unchanged).
+- The Browser is not re-fetched from the network (structure is assumed unchanged), but
+  `Loader.publication_version_synced` (publication_id, version, style_ids_by_node_path)
+  lets a live `RanaPublicationDataItem` patch its own already-built leaves' cached
+  `properties.style_id` and its `built_version` in place, so a layer re-opened right
+  after a sync gets the new style without a stale-item round-trip.
 
 ### Dialog and automatic prompts (`20261214-1010`)
 
@@ -279,16 +283,12 @@ New in-memory types (names indicative):
 - Open-time rule for opening a layer from a different version than the opened one
   (UX/PO).
 - Browser action "Sync styles" on publication items (designed to be addable).
-- Refreshing/patching the Browser publication item after sync.
 - Handling style edits made while a sync runs (separate fix, files and publications).
 - Merging divergent versions.
 - Removal/rename/move restrictions (feat_567).
 
 ## Known Gaps
 
-- Re-opening a layer from a stale Browser item after a sync loads the old style and
-  resets the stamp to the old version; the next sync then reports a conflict with the
-  user's own version.
 - A style edit made while the sync runs is marked clean.
 - Styles uploaded for a publication whose version is not posted stay unreferenced on
   the server.
