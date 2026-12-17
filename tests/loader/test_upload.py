@@ -792,7 +792,7 @@ def test_publication_sync_emits_version_synced_for_browser_items(qgis_applicatio
     with patch("rana_qgis_plugin.loader.upload_publication_version"):
         loader.handle_publication_sync_completed(task)
 
-    assert received == [("pub-1", 4, {"0:Map/0:foo": "style-foo"})]
+    assert received == [("pub-1", 3, 4, {"0:Map/0:foo": "style-foo"})]
     QgsProject.instance().clear()
 
 

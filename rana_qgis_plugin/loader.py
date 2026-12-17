@@ -225,8 +225,8 @@ class Loader(QObject):
     )  # old_path, new_path, project_id, is_folder
     item_deleted = pyqtSignal(str, str, bool)  # path, project_id, is_folder
     publication_version_synced = pyqtSignal(
-        str, int, dict
-    )  # publication_id, version, style_ids_by_node_path
+        str, int, int, dict
+    )  # publication_id, opened_version, version, style_ids_by_node_path
 
     def __init__(self, communication: "UICommunication", parent=None):
         super().__init__(parent)
@@ -2193,7 +2193,7 @@ class Loader(QObject):
             None,
             "Newer publication version",
             f'Publication "{name}" has a newer version (by {creator}, '
-            f"{created}) than the one you opened Do you want to overwrite that version or cancel?",
+            f"{created}) than the one you opened. Do you want to overwrite that version or cancel?",
             "Overwrite",
             "Cancel",
         )
@@ -2274,7 +2274,9 @@ class Loader(QObject):
                 and ref.node_path in style_ids
             ):
                 clear_dirty(layer, STYLE_DIRTY_PROPERTY)
-        self.publication_version_synced.emit(context.publication_id, target, style_ids)
+        self.publication_version_synced.emit(
+            context.publication_id, context.opened_version, target, style_ids
+        )
         self.communication.bar_info(f"Styles saved to Rana as version {target}.")
 
     def acquire_sync_keys(self, keys: list[tuple[str, str]]) -> bool:

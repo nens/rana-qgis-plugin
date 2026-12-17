@@ -299,6 +299,14 @@ The project-selection dialog combines model, filter, and loader signals:
 - View and button `clicked`, `accepted`, and `rejected` signals drive user
   interaction.
 
+## Publication version synced
+
+`Loader.publication_version_synced(publication_id, opened_version, version,
+style_ids_by_node_path)` is emitted after a style sync posts a new publication
+version. `RanaPublicationDataItem.on_version_synced` (a direct connection) patches
+its leaf style ids and `built_version` only when it is populated and built from
+`opened_version`; otherwise it changes nothing and is rebuilt on the next refresh.
+
 ## Adding a new signal flow
 
 Document new flows as a separate section containing:

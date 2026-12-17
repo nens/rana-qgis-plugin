@@ -439,7 +439,11 @@ class RanaPublicationDataItem(QgsDataItem):
         )
 
     def on_version_synced(
-        self, publication_id: str, version: int, style_ids_by_node_path: dict
+        self,
+        publication_id: str,
+        opened_version: int,
+        version: int,
+        style_ids_by_node_path: dict,
     ) -> None:
         """Patch cached style ids and the built version after our own sync.
 
@@ -447,11 +451,24 @@ class RanaPublicationDataItem(QgsDataItem):
         in ``style_ids_by_node_path``, so the already-built leaves can be
         patched in place instead of rebuilding the whole subtree.
 
+        The patch is only safe when the item is populated and was built from
+        ``opened_version``, the base the sync copied. Otherwise the item is left
+        untouched: a populating item may attach children built from an older
+        version, and an item built from another version (e.g. after an
+        overwrite) would be relabelled with content that does not match. The
+        next parent refresh then rebuilds it via ``equal()`` and
+        ``is_stale_against()``, because ``latest_version`` differs from
+        ``built_version``.
+
         Connected with a direct connection: the Browser populates publication
         items on a worker thread (``NetworkSources`` capability), which has no
         running event loop, so a queued connection would never be delivered.
         """
         if publication_id != self.publication["id"]:
+            return
+        if self.state() != Qgis.BrowserItemState.Populated:
+            return
+        if self.built_version != opened_version:
             return
         for leaf in collect_publication_leaves(self.children()):
             node_path = "/".join(

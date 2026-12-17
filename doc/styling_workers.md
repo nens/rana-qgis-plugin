@@ -147,7 +147,8 @@ its own, so one publication failing or being cancelled does not stop the others:
    `(publication_id, node_path)`), and an info message names the new version.
    `Loader.publication_version_synced` lets a live Browser item for this
    publication patch its cached style ids and `built_version` in place, without
-   a network refresh (see [`RanaPublicationDataItem.on_version_synced`](../rana_qgis_plugin/data_items/publication_items.py)).
+   a network refresh, but only when it is populated and was built from the
+   opened version; otherwise it is rebuilt on the next refresh (see [`RanaPublicationDataItem.on_version_synced`](../rana_qgis_plugin/data_items/publication_items.py)).
 
 The sync key is released when the flow ends, whether it completed, was cancelled
 or failed.
