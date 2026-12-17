@@ -277,3 +277,36 @@ def test_file_and_publication_styles_have_separate_context_actions(qgis_applicat
         menu = QMenu()
         provider.on_context_menu(menu)
         assert sum(action.isSeparator() for action in menu.actions()) == 1
+
+
+def test_file_style_action_ignores_dirty_publication_layers(qgis_application):
+    """A dirty publication layer must not enable the file style action.
+
+    Both live under the same Rana-tagged project group, so a naive recursive
+    dirty check over every layer below the node would wrongly enable "Sync
+    style to Rana" even though no file style changed.
+    """
+    project = QgsProject()
+    project_group = project.layerTreeRoot().addGroup("Project")
+    project_group.setCustomProperty("rana/project_id", "project")
+
+    file_group = project_group.addGroup("files")
+    file_layer = QgsVectorLayer("Point?crs=EPSG:4326", "file", "memory")
+    set_rana_refs(file_layer, RanaFileLayerRef("project", "file.gpkg"))
+    project.addMapLayer(file_layer, False)
+    file_group.addLayer(file_layer)
+
+    publication_group = project_group.addGroup("publication")
+    publication_group.setCustomProperty("rana/project_id", "project")
+    publication_group.setCustomProperty("rana/publication_id", "publication")
+    publication_layer = make_publication_layer(project, "publication-layer")
+    publication_group.addLayer(publication_layer)
+
+    with build_provider(
+        project, project_group, qgis_application, selected_nodes=[project_group]
+    ) as (provider, _view):
+        menu = QMenu()
+        file_actions = actions_by_text(
+            provider.get_file_group_actions(menu, project_group)
+        )
+        assert not file_actions["Sync style to Rana"].isEnabled()

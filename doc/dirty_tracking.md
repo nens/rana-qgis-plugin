@@ -193,7 +193,9 @@ only.
 ### `layer_tree_menu.py`
 
 For a Rana-linked group, "Sync style to Rana" is enabled when any contained
-layer has `has_unsynced_style()`; "Sync data to Rana" is enabled when any
+*file* layer has `has_unsynced_style()` (publication layers nested under the
+same group, e.g. below a project root, are excluded — their dirty style only
+drives **Sync style to Rana Publication**); "Sync data to Rana" is enabled when any
 contained layer's `layer_sync_state()` is not `clean` (so `dirty` or
 `unknown`). Both are disabled while the file's sync key is locked (see
 [Sync locking](sync_locking.md)), regardless of dirty state. Choosing either action opens `SyncDialog` to

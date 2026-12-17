@@ -303,7 +303,11 @@ class LayerTreeMenuProvider:
         )
 
         sync_style = QAction(rana_icon, "Sync style to Rana", menu)
-        all_layers = self.collect_all_layers([node])
+        all_layers = [
+            layer
+            for layer in self.collect_all_layers([node])
+            if RanaPublicationLayerRef.from_layer(layer) is None
+        ]
         style_dirty = any(has_unsynced_style(layer) for layer in all_layers)
         data_dirty = any(
             layer_sync_state(layer) is not LayerSyncState.CLEAN for layer in all_layers
