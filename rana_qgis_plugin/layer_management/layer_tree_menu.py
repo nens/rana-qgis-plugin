@@ -20,7 +20,8 @@ from qgis.PyQt.QtWidgets import QAction, QDialog, QMenu
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.icons import rana_icon
 from rana_qgis_plugin.layer_management.layer_manager import (
-    _GROUP_SCHEMATISATION_ID_KEY,
+    GROUP_PROJECT_ID_KEY,
+    GROUP_SCHEMATISATION_ID_KEY,
     RanaFileLayerRef,
     RanaPublicationLayerRef,
     is_rana_file_linked,
@@ -60,7 +61,6 @@ from rana_qgis_plugin.workers.styling import (
 if TYPE_CHECKING:
     from qgis.gui import QgisInterface
 
-_GROUP_PROJECT_ID_KEY = "rana/project_id"
 _GROUP_LOADING_KEY = "rana/loading"
 
 
@@ -186,7 +186,7 @@ class LayerTreeMenuProvider:
     ) -> QAction | None:
         if (
             not isinstance(node, QgsLayerTreeGroup)
-            or node.customProperty(_GROUP_SCHEMATISATION_ID_KEY) is None
+            or node.customProperty(GROUP_SCHEMATISATION_ID_KEY) is None
         ):
             return None
 
@@ -196,7 +196,7 @@ class LayerTreeMenuProvider:
             and (
                 self.loader is None
                 or not self.loader.is_revision_upload_in_progress(
-                    node.customProperty(_GROUP_SCHEMATISATION_ID_KEY)
+                    node.customProperty(GROUP_SCHEMATISATION_ID_KEY)
                 )
             )
         )
@@ -284,7 +284,7 @@ class LayerTreeMenuProvider:
         """Add the existing file style and data actions for a Rana group."""
         if (
             not isinstance(node, QgsLayerTreeGroup)
-            or node.customProperty(_GROUP_SCHEMATISATION_ID_KEY) is not None
+            or node.customProperty(GROUP_SCHEMATISATION_ID_KEY) is not None
             or not self._is_rana_group(node)
         ):
             return []
@@ -499,7 +499,7 @@ class LayerTreeMenuProvider:
 
     def _is_rana_group(self, group: QgsLayerTreeGroup) -> bool:
         """Return whether a group node was created by the Rana layer opener."""
-        return group.customProperty(_GROUP_PROJECT_ID_KEY) is not None
+        return group.customProperty(GROUP_PROJECT_ID_KEY) is not None
 
     @staticmethod
     def get_first_layer_from_group(group: QgsLayerTreeGroup) -> QgsMapLayer | None:

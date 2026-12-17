@@ -38,9 +38,9 @@ if TYPE_CHECKING:
     from rana_qgis_plugin.communication import UICommunication
 
 
-_GROUP_PROJECT_ID_KEY = "rana/project_id"
+GROUP_PROJECT_ID_KEY = "rana/project_id"
 _GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
-_GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
+GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 _GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
 _GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
 _PUBLICATION_VERSION_KEY = "rana/publication_version"
@@ -317,11 +317,11 @@ def find_or_create_publication_groups(
         The final group in the publication path.
     """
     identity = {
-        _GROUP_PROJECT_ID_KEY: project_id,
+        GROUP_PROJECT_ID_KEY: project_id,
         _GROUP_PUBLICATION_ID_KEY: publication_id,
     }
     shared_root = find_or_create_groups(
-        parents[:_PUBLICATION_SHARED_DEPTH], {_GROUP_PROJECT_ID_KEY: project_id}
+        parents[:_PUBLICATION_SHARED_DEPTH], {GROUP_PROJECT_ID_KEY: project_id}
     )
     publication_group = find_or_create_groups(
         parents[_PUBLICATION_SHARED_DEPTH : _PUBLICATION_SHARED_DEPTH + 1],
@@ -405,7 +405,7 @@ def find_publication_root_groups(
     roots = []
     for group in root.findGroups(recursive=True):
         if (
-            group.customProperty(_GROUP_PROJECT_ID_KEY) != project_id
+            group.customProperty(GROUP_PROJECT_ID_KEY) != project_id
             or group.customProperty(_GROUP_PUBLICATION_ID_KEY) != publication_id
         ):
             continue
@@ -806,7 +806,7 @@ def open_rana_schematisation(
     )
     if group_name is not None:
         group = find_or_create_rana_file_group(group_parents + [group_name], project_id)
-        group.setCustomProperty(_GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
+        group.setCustomProperty(GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
         group.setCustomProperty(_GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(
             "rana/schematisation_db_filepath", revision.schematisation_db_filepath
