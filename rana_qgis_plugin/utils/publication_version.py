@@ -21,12 +21,25 @@ def find_publication_map_layer_from_tree(
     return None
 
 
+def drop_deprecated_layer_fields(nodes: list[dict[str, Any]]) -> None:
+    """Remove the deprecated read-only top-level ``style_id`` and ``min_max`` from layer nodes, recursively."""
+    for node in nodes:
+        if node.get("type") == "layer":
+            node.pop("style_id", None)
+            node.pop("min_max", None)
+        drop_deprecated_layer_fields(node.get("layers") or [])
+
+
 def copy_publication_version_with_style_ids(
     base: dict[str, Any],
     style_ids_by_node_path: dict[str, str],
     version: int,
 ) -> dict[str, Any]:
     """Copy a publication version and apply style IDs by indexed node path.
+
+    The deprecated read-only top-level ``style_id`` and ``min_max`` fields are
+    dropped from all layer nodes, since the create schema only accepts
+    ``properties.style_id`` / ``properties.min_max``.
 
     Raises ValueError when a node path does not resolve in ``base``.
     """
@@ -38,6 +51,7 @@ def copy_publication_version_with_style_ids(
         if node.get("properties") is None:
             node["properties"] = {}
         node["properties"]["style_id"] = style_id
+    drop_deprecated_layer_fields(payload.get("maps") or [])
     payload["version"] = version
     return payload
 

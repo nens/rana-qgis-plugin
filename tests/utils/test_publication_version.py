@@ -14,20 +14,50 @@ VERSION_PAYLOAD = {
                     "name": "Folder",
                     "type": "folder",
                     "layers": [
-                        {"name": "Same", "type": "layer", "properties": None},
                         {
                             "name": "Same",
                             "type": "layer",
-                            "properties": {"style_id": "old"},
+                            "style_id": "old-top",
+                            "min_max": [0, 10],
+                            "properties": None,
+                        },
+                        {
+                            "name": "Same",
+                            "type": "layer",
+                            "style_id": "old-top",
+                            "min_max": [0, 5],
+                            "properties": {"style_id": "old", "min_max": [1, 2]},
                         },
                     ],
                 },
-                {"name": "Top", "type": "layer"},
+                {
+                    "name": "Top",
+                    "type": "layer",
+                    "style_id": "old-top",
+                    "min_max": [0, 1],
+                },
             ],
         },
-        {"name": "Other", "layers": [{"name": "Same", "type": "layer"}]},
+        {
+            "name": "Other",
+            "layers": [
+                {
+                    "name": "Same",
+                    "type": "layer",
+                    "style_id": "old-top",
+                    "min_max": [0, 2],
+                }
+            ],
+        },
     ],
 }
+
+
+def iter_layer_nodes(nodes):
+    for node in nodes:
+        if node.get("type") == "layer":
+            yield node
+        yield from iter_layer_nodes(node.get("layers") or [])
 
 
 def test_with_style_ids_resolves_nodes_by_index():
@@ -62,7 +92,7 @@ def test_with_style_ids_sets_only_addressed_siblings():
 
     folder_layers = payload["maps"][0]["layers"][0]["layers"]
     assert folder_layers[0]["properties"] is None
-    assert folder_layers[1]["properties"] == {"style_id": "sid"}
+    assert folder_layers[1]["properties"] == {"style_id": "sid", "min_max": [1, 2]}
 
 
 def test_with_style_ids_creates_properties_when_none():
@@ -105,3 +135,46 @@ def test_with_style_ids_does_not_modify_base():
     assert base == expected
     assert payload is not base
     assert payload["maps"][0] is not base["maps"][0]
+
+
+def test_with_style_ids_sets_new_properties_style_id_on_synced_layer():
+    payload = publication_version.copy_publication_version_with_style_ids(
+        VERSION_PAYLOAD, {"0:Map/0:Folder/1:Same": "new"}, 4
+    )
+
+    synced = payload["maps"][0]["layers"][0]["layers"][1]
+    assert synced["properties"] == {"style_id": "new", "min_max": [1, 2]}
+
+
+def test_with_style_ids_drops_deprecated_top_level_fields_on_all_layers():
+    payload = publication_version.copy_publication_version_with_style_ids(
+        VERSION_PAYLOAD, {"0:Map/0:Folder/1:Same": "new"}, 4
+    )
+
+    layers = list(iter_layer_nodes(payload["maps"]))
+    assert len(layers) == 4
+    for layer in layers:
+        assert "style_id" not in layer
+        assert "min_max" not in layer
+
+
+def test_with_style_ids_keeps_properties_min_max():
+    payload = publication_version.copy_publication_version_with_style_ids(
+        VERSION_PAYLOAD, {"0:Map/0:Folder/1:Same": "new"}, 4
+    )
+
+    assert payload["maps"][0]["layers"][0]["layers"][1]["properties"]["min_max"] == [
+        1,
+        2,
+    ]
+
+
+def test_with_style_ids_drops_deprecated_fields_from_base_copy_only():
+    base = copy.deepcopy(VERSION_PAYLOAD)
+
+    publication_version.copy_publication_version_with_style_ids(
+        base, {"0:Map/1:Top": "sid"}, 4
+    )
+
+    assert base == VERSION_PAYLOAD
+    assert base["maps"][1]["layers"][0]["style_id"] == "old-top"
