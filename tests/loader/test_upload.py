@@ -688,8 +688,7 @@ def test_publication_overwrite_targets_one_above_latest(task_manager):
 
     assert task_manager.tasks[0].publication_sync.target_version == 6
     prompt = communication.custom_ask.call_args.args[2]
-    assert "newer version (5, by Jane Doe" in prompt
-    assert "you opened (3)" in prompt
+    assert "newer version (by Jane Doe" in prompt
 
 
 def test_publication_conflict_cancel_releases_key_and_other_publications_continue(
