@@ -358,6 +358,7 @@ def test_open_publication_layers_streams_scenario_from_wms(
         node_path="map:1/0:Folder/0:Run 1",
         descriptor_id="desc-1",
         layer_in_file="velocity",
+        project_name="Project",
     )
     publication_group = project.layerTreeRoot().findGroup("Pub")
     assert publication_group is not None

@@ -4,12 +4,13 @@ from pathlib import PurePosixPath
 from types import ModuleType
 from unittest.mock import patch
 
-from qgis.core import QgsLayerTreeGroup, QgsMapLayer
+from qgis.core import QgsLayerTreeGroup, QgsMapLayer, QgsProject, QgsVectorLayer
 from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.layer_management.close_sync_prompt import SYNC_NOW
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
+    RanaPublicationLayerRef,
     set_rana_refs,
 )
 from rana_qgis_plugin.layer_management.layer_tree_menu import LayerTreeMenuProvider
@@ -60,6 +61,41 @@ def add_file_group(
     assert group is not None
     group.addLayer(layer)
     return group
+
+
+def make_publication_layer(
+    layer: QgsMapLayer,
+    node_path: str,
+    publication_id: str = "publication",
+    dirty: bool = True,
+) -> QgsMapLayer:
+    """Link a layer to a publication node, opened at version 1."""
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            "project", publication_id, f"{layer.name()}.gpkg", node_path
+        ),
+    )
+    layer.setCustomProperty("rana/publication_version", 1)
+    layer.setCustomProperty("rana/style_dirty", dirty)
+    return layer
+
+
+def add_publication_group(
+    project: QgsProject, names: list[str]
+) -> tuple[QgsLayerTreeGroup, list[QgsMapLayer]]:
+    """Add a publication group with one dirty layer per name."""
+    group = project.layerTreeRoot().addGroup("publication")
+    assert group is not None
+    layers = []
+    for index, name in enumerate(names):
+        layer = make_publication_layer(
+            QgsVectorLayer("Point?crs=EPSG:4326", name, "memory"), f"{index}:{name}"
+        )
+        project.addMapLayer(layer, False)
+        group.addLayer(layer)
+        layers.append(layer)
+    return group, layers
 
 
 def file_id_for_group(group: QgsLayerTreeGroup) -> str:
@@ -173,6 +209,7 @@ class SyncRecorder:
         self.style_groups = []
         self.data_groups = []
         self.captured_style_items: list[FakeStyleItem] = []
+        self.dispatched_style_items: list = []
         self.capture_for_close: list[bool] = []
         self.data_messages: list[str | None] = []
 
@@ -183,6 +220,7 @@ class SyncRecorder:
         return items
 
     def dispatch_style_items(self, items):
+        self.dispatched_style_items.extend(items)
         self.style_groups.extend(
             PurePosixPath(item.file_ref_str.removeprefix("file ")).name
             for item in items
@@ -196,3 +234,7 @@ class SyncRecorder:
         self.data_groups.extend(
             PurePosixPath(item.rana_ref.file_id).name for item in items
         )
+
+
+def dispatched_node_paths(sync: SyncRecorder) -> list[str]:
+    return sorted(item.publication.node_path for item in sync.dispatched_style_items)
