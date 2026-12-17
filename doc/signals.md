@@ -152,7 +152,7 @@ sequenceDiagram
 
     QGIS->>Prompt: aboutToBeCleared
     Prompt->>Prompt: is_clearing = True
-    Prompt->>Prompt: scan whole tree, collect dirty groups
+    Prompt->>Prompt: scan whole tree, collect dirty file groups and dirty publication layers
     Prompt->>User: SyncDialog via prompt_and_dispatch (Sync changes now / Continue without syncing)
     alt Sync changes now
         Prompt->>Prompt: dispatch checked style / data items
@@ -211,12 +211,12 @@ sequenceDiagram
 
     alt Registry removal (layersWillBeRemoved)
         QGIS->>Prompt: layersWillBeRemoved
-        Prompt->>Prompt: find_dirty_groups(), mark _prompted_layer_ids
+        Prompt->>Prompt: find_dirty_groups() + find_dirty_publication_layers(), mark _prompted_layer_ids
         Prompt->>User: SyncDialog via prompt_and_dispatch, immediately
     else Tree-driven removal (willRemoveChildren), possibly several times
         loop each notification, node still live
             QGIS->>Prompt: willRemoveChildren
-            Prompt->>Prompt: find_dirty_groups() -> capture_style_items/\ncapture_data_items + SyncChanges.merge, accumulate as plain data
+            Prompt->>Prompt: find_dirty_groups() + find_dirty_publication_layers() -> capture_style_items/\ncapture_publication_style_items/capture_data_items + SyncChanges.merge, accumulate as plain data
             Prompt->>Prompt: mark layer IDs in _prompted_layer_ids
             Prompt->>Timer: start() (if not already running)
         end

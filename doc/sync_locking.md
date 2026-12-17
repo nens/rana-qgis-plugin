@@ -104,6 +104,19 @@ at once and releases the ones already taken if any is held. The keys are
 released when the target check fails, in `handle_sync_completed` (on
 `taskCompleted`), or on `taskTerminated`.
 
+A publication style sync takes one key per publication,
+`sync_key(project_id, publication_id)`, through the same
+`acquire_sync_keys()`. Everything synced for that publication ends in one new
+version, so a second sync of the same publication while one runs would race on
+the version number; it is refused with a "sync already in progress" warning,
+and the context-menu action is disabled while the key is held. Several
+publications sync at the same time, each with its own key. The key is
+released when preparing the task fails or the user cancels the conflict
+prompt, in `handle_publication_sync_completed` after the version has been
+posted (or failed to post), and on `taskTerminated`. It is separate from the
+download key of the publication's files, so a download does not block a style
+sync. See [Publication styles](styling_workers.md#publication-styles).
+
 ## Download
 
 A download takes the key and holds a `FileLock` without layers. It is

@@ -195,4 +195,4 @@ See `design.md` → "Manual test paths".
 - [x] Task 11: Publication layers as style entries in `SyncChanges`
 - [x] Task 12: Context menu on publication layers and groups
 - [x] Task 13: Removal and close prompts include publication layers
-- [ ] Task 14: Docs
+- [x] Task 14: Docs
