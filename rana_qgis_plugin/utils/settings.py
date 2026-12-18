@@ -102,70 +102,11 @@ def get_advanced_settings() -> dict:
     return advanced_settings
 
 
-def hidden_projects_file() -> Path:
-    return Path(QgsApplication.qgisSettingsDirPath()) / "rana" / "hidden_projects.json"
-
-
-def read_hidden_projects() -> dict[str, list[str]]:
-    """Read the hidden-project store, returning an empty store if invalid."""
-    path = hidden_projects_file()
-    if not path.exists():
-        return {}
-
-    try:
-        with path.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        plugin_log_warn(f"Could not read hidden projects from {path}: {error}")
-        return {}
-
-    if not isinstance(data, dict):
-        plugin_log_warn(f"Ignoring invalid hidden projects data in {path}")
-        return {}
-
-    return {
-        key: project_ids
-        for key, project_ids in data.items()
-        if isinstance(key, str)
-        and isinstance(project_ids, list)
-        and all(isinstance(project_id, str) for project_id in project_ids)
-    }
-
-
-def get_hidden_projects(base_url: str, tenant_id: str) -> set[str]:
-    """Return the set of hidden project IDs for the given backend and tenant."""
-    data = read_hidden_projects()
-    return set(data.get(f"{base_url.rstrip('/')}|{tenant_id}", []))
-
-
-def set_hidden_projects(base_url: str, tenant_id: str, hidden_ids: set) -> None:
-    """Overwrite the hidden project IDs for the given backend and tenant."""
-    path = hidden_projects_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = read_hidden_projects()
-    key = f"{base_url.rstrip('/')}|{tenant_id}"
-    if hidden_ids:
-        data[key] = sorted(hidden_ids)
-    else:
-        data.pop(key, None)
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        json.dump(data, f)
-    tmp.replace(path)
-
-
 def hide_project(base_url: str, tenant_id: str, project_id: str) -> None:
     """Mark a single project as hidden in the visibility store."""
     visibility = get_project_visibility(base_url, tenant_id)
     visibility[project_id] = False
     set_project_visibility(base_url, tenant_id, visibility)
-
-
-def unhide_project(base_url: str, tenant_id: str, project_id: str) -> None:
-    """Remove a single project from the hidden set."""
-    hidden = get_hidden_projects(base_url, tenant_id)
-    hidden.discard(project_id)
-    set_hidden_projects(base_url, tenant_id, hidden)
 
 
 def auto_add_projects() -> bool:

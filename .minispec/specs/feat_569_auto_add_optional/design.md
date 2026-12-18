@@ -1,7 +1,7 @@
 ---
 feature: auto-add-projects-option
 branch: feat_569_auto_add_optional
-status: planned
+status: implemented
 created: 2026-12-18
 decisions:
   - 20261218-0900-project-visibility-explicit-entries.md

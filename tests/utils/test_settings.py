@@ -11,24 +11,20 @@ from rana_qgis_plugin.utils.settings import (
     auto_add_projects,
     base_url,
     get_advanced_settings,
-    get_hidden_projects,
     get_project_visibility,
     hcc_working_dir,
     hide_project,
     rana_cache_dir,
     rana_open_cache_dir,
     rana_root_dir,
-    read_hidden_projects,
     set_auto_add_projects,
     set_base_url,
-    set_hidden_projects,
     set_project_visibility,
     set_rana_open_cache_dir,
     set_rana_root_dir,
     simulation_cache_dir,
     stamp_new_projects,
     sync_legacy_working_dir,
-    unhide_project,
 )
 
 BASE_URL = "https://www.ranawaterintelligence.com"
@@ -162,101 +158,6 @@ def test_set_base_url_strips_trailing_slash(input_url, expected_stored):
     assert base_url() == expected_stored
 
 
-@pytest.fixture()
-def hidden_file(tmp_path):
-    """Patch hidden_projects_file() to use a temp path."""
-    rana_dir = tmp_path / "rana"
-    rana_dir.mkdir()
-    path = rana_dir / "hidden_projects.json"
-    with patch(
-        "rana_qgis_plugin.utils.settings.hidden_projects_file",
-        return_value=path,
-    ):
-        yield path
-
-
-def test_read_hidden_projects_missing_file(hidden_file):
-    assert read_hidden_projects() == {}
-
-
-def test_read_hidden_projects_unset(hidden_file):
-    assert read_hidden_projects() == {}
-
-
-@pytest.mark.parametrize(
-    "json_str,expected",
-    [
-        ('{"valid": ["project-1"]}', {"valid": ["project-1"]}),
-        ('"{invalid"', {}),
-        (
-            '{"valid": ["project-1"], "not-a-list": "project-2", "mixed": [1]}',
-            {"valid": ["project-1"]},
-        ),
-    ],
-)
-def test_read_hidden_projects_malformed(hidden_file, json_str, expected):
-    hidden_file.write_text(json_str, encoding="utf-8")
-    assert read_hidden_projects() == expected
-
-
-def test_invalid_hidden_projects_data_is_ignored(hidden_file):
-    hidden_file.write_text(
-        '{"valid": ["project-1"], "not-a-list": "project-2", "mixed": [1]}',
-        encoding="utf-8",
-    )
-    assert read_hidden_projects() == {"valid": ["project-1"]}
-
-
-def test_get_hidden_projects_missing_file(hidden_file):
-    assert get_hidden_projects(BASE_URL, TENANT) == set()
-
-
-def test_get_hidden_projects_unset(hidden_file):
-    assert get_hidden_projects(BASE_URL, TENANT) == set()
-
-
-def test_get_hidden_projects(hidden_file):
-    hidden_file.write_text(
-        f'{{"{BASE_URL}|{TENANT}": ["project-1", "project-2"]}}', encoding="utf-8"
-    )
-    assert get_hidden_projects(BASE_URL, TENANT) == {"project-1", "project-2"}
-
-
-def test_set_hidden_projects_recovers_from_malformed_file(hidden_file):
-    hidden_file.write_text("{invalid", encoding="utf-8")
-    set_hidden_projects(BASE_URL, TENANT, {"project-1"})
-    assert get_hidden_projects(BASE_URL, TENANT) == {"project-1"}
-
-
-def test_set_hidden_projects_removes_empty_scope(hidden_file):
-    set_hidden_projects(BASE_URL, TENANT, {"project-1"})
-    set_hidden_projects(BASE_URL, TENANT, set())
-    assert get_hidden_projects(BASE_URL, TENANT) == set()
-
-
-def test_set_hidden_projects(hidden_file):
-    set_hidden_projects(BASE_URL, TENANT, {"project-1", "project-2"})
-    assert (
-        hidden_file.read_text(encoding="utf-8")
-        == f'{{"{BASE_URL}|{TENANT}": ["project-1", "project-2"]}}'
-    )
-
-
-def test_scopes_are_independent(hidden_file):
-    set_hidden_projects(BASE_URL, TENANT, {"proj-a"})
-    set_hidden_projects(BASE_URL, OTHER_TENANT, {"proj-b"})
-    set_hidden_projects(OTHER_BASE, TENANT, {"proj-c"})
-    assert get_hidden_projects(BASE_URL, TENANT) == {"proj-a"}
-    assert get_hidden_projects(BASE_URL, OTHER_TENANT) == {"proj-b"}
-    assert get_hidden_projects(OTHER_BASE, TENANT) == {"proj-c"}
-
-
-def test_unhide_project(hidden_file):
-    set_hidden_projects(BASE_URL, TENANT, {"proj-1", "proj-2"})
-    unhide_project(BASE_URL, TENANT, "proj-1")
-    assert get_hidden_projects(BASE_URL, TENANT) == {"proj-2"}
-
-
 def test_auto_add_projects_defaults_to_true():
     QgsSettings().remove("Rana/auto_add_projects")
     assert auto_add_projects() is True
@@ -339,3 +240,10 @@ def test_hide_project_writes_explicit_entry_and_keeps_others(visibility_file):
     set_project_visibility(BASE_URL, TENANT, {"a": True, "b": True})
     hide_project(BASE_URL, TENANT, "a")
     assert get_project_visibility(BASE_URL, TENANT) == {"a": False, "b": True}
+
+
+def test_set_project_visibility_recovers_from_malformed_file(visibility_file):
+    visibility_file.parent.mkdir()
+    visibility_file.write_text("{invalid", encoding="utf-8")
+    set_project_visibility(BASE_URL, TENANT, {"a": False})
+    assert get_project_visibility(BASE_URL, TENANT) == {"a": False}

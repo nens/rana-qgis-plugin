@@ -19,8 +19,9 @@ from rana_qgis_plugin.widgets.version_history_dialog import RanaHistoryDialog
 from .test_utils import click_context_menu_action, make_modal_handler
 
 
-def test_file_history(plugin, qtbot, qgis_application, rana_project):
+def test_file_history(plugin, qtbot, qgis_application, rana_project_factory):
     """Check history for the Files root, a folder, and an uploaded file."""
+    rana_project = rana_project_factory()
     # Create a folder for the history checks.
     # bypassing UI because that is covered by other tests
     folder_name = f"history_{rana_project['id'][:8]}"

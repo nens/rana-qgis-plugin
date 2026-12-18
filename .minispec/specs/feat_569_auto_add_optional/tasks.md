@@ -67,4 +67,4 @@ one, and the old store is removed last, so each task leaves the plugin working.
 - [x] Task 2
 - [x] Task 3
 - [x] Task 4
-- [ ] Task 5
+- [x] Task 5

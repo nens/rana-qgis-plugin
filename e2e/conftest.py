@@ -266,12 +266,22 @@ def authenticated(plugin, qtbot, qgis_application):
 
 
 @pytest.fixture
-def rana_project(authenticated, plugin):
-    """Create and clean up a project on the configured Rana test instance."""
-    project = create_project(
-        {"code": f"e2e_{uuid.uuid4().hex[:24]}", "name": f"e2e_{uuid.uuid4().hex[:56]}"}
-    )
-    assert project is not None, "create_project failed — check authentication"
-    yield project
-    if project.get("id"):
-        delete_project(project["id"])
+def rana_project_factory(authenticated, plugin):
+    """Create projects on the configured Rana test instance; delete them afterwards."""
+    created = []
+
+    def create() -> dict:
+        project = create_project(
+            {
+                "code": f"e2e_{uuid.uuid4().hex[:24]}",
+                "name": f"e2e_{uuid.uuid4().hex[:56]}",
+            }
+        )
+        assert project is not None, "create_project failed — check authentication"
+        created.append(project)
+        return project
+
+    yield create
+    for project in created:
+        if project.get("id"):
+            delete_project(project["id"])
