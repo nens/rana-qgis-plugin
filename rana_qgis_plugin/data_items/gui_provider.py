@@ -17,9 +17,10 @@ from rana_qgis_plugin.data_items.file_items import (
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationDataItem,
     RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
-    open_publication_items,
+    open_publication_items_when_populated,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.data_items.table_item import RanaTableDataItem
@@ -60,6 +61,7 @@ def classify_selection(selected_items: Sequence[QgsDataItem]) -> SelectionKind:
     if any(isinstance(item, RanaFilesDataItem) for item in selected_items):
         return SelectionKind.INVALID_MULTI
     publication_items = (
+        RanaPublicationDataItem,
         RanaPublicationFolderDataItem,
         RanaPublicationLayerDataItem,
     )
@@ -257,11 +259,18 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             item
             for item in items
             if isinstance(
-                item, (RanaPublicationFolderDataItem, RanaPublicationLayerDataItem)
+                item,
+                (
+                    RanaPublicationDataItem,
+                    RanaPublicationFolderDataItem,
+                    RanaPublicationLayerDataItem,
+                ),
             )
         ]
         if publication_items:
-            open_publication_items(publication_items[0].loader, publication_items)
+            open_publication_items_when_populated(
+                publication_items[0].loader, publication_items
+            )
 
     @staticmethod
     def open_selected_wms(items: Sequence[QgsDataItem]) -> None:

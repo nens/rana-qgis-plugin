@@ -121,6 +121,47 @@ def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None
         )
 
 
+def open_publication_items_when_populated(
+    loader: Loader, items: Sequence[QgsDataItem]
+) -> None:
+    """Open the items, first populating any unpopulated publications.
+
+    Populating happens in the background and does not expand the items in the
+    Browser. A single batch open runs once every publication is populated.
+    Publications that already have an open pending are left to that open.
+    """
+    to_populate = [
+        item
+        for item in items
+        if isinstance(item, RanaPublicationDataItem)
+        and item.state() != Qgis.BrowserItemState.Populated
+    ]
+    if not to_populate:
+        open_publication_items(loader, items)
+        return
+    to_populate = [item for item in to_populate if not item.open_pending]
+    if not to_populate:
+        return
+    waiting = set(map(id, to_populate))
+
+    def watch(item: RanaPublicationDataItem) -> None:
+        def on_state_changed(_item, _old_state) -> None:
+            if item.state() != Qgis.BrowserItemState.Populated:
+                return
+            item.stateChanged.disconnect(on_state_changed)
+            item.open_pending = False
+            waiting.discard(id(item))
+            if not waiting:
+                open_publication_items(loader, items)
+
+        item.open_pending = True
+        item.stateChanged.connect(on_state_changed)
+        item.populate()
+
+    for item in to_populate:
+        watch(item)
+
+
 class RanaPublicationLayerDataItem(QgsDataItem):
     """Leaf item for a layer in a publication map or folder."""
 
@@ -624,22 +665,7 @@ class RanaPublicationDataItem(QgsDataItem):
         Populating happens in the background and does not expand the item in
         the Browser; the open runs once the item reaches the Populated state.
         """
-        if self.state() == Qgis.BrowserItemState.Populated:
-            open_publication_items(self.loader, [self])
-            return
-        if self.open_pending:
-            return
-
-        def open_when_populated(item: QgsDataItem, old_state) -> None:
-            if self.state() != Qgis.BrowserItemState.Populated:
-                return
-            self.stateChanged.disconnect(open_when_populated)
-            self.open_pending = False
-            open_publication_items(self.loader, [self])
-
-        self.open_pending = True
-        self.stateChanged.connect(open_when_populated)
-        self.populate()
+        open_publication_items_when_populated(self.loader, [self])
 
     def web_url(self) -> str:
         """Return the web URL for viewing this publication in Rana."""

@@ -13,6 +13,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     build_layer_items,
     collect_publication_layers,
     open_publication_items,
+    open_publication_items_when_populated,
     publication_open_kind,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
@@ -1187,3 +1188,24 @@ def test_double_click_without_built_publication_warns(qgis_application):
 
     loader.open_publication_layers.assert_not_called()
     loader.communication.bar_warn.assert_called_once()
+
+
+def test_open_multiple_publications_populates_all_then_opens_once(qgis_application):
+    first = make_publication_item()
+    second = make_publication_item()
+    loader = MagicMock()
+
+    with (
+        patch.object(first, "populate"),
+        patch.object(second, "populate"),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.open_publication_items"
+        ) as open_items,
+    ):
+        open_publication_items_when_populated(loader, [first, second])
+        first.setState(Qgis.BrowserItemState.Populated)
+        open_items.assert_not_called()
+
+        second.setState(Qgis.BrowserItemState.Populated)
+
+    open_items.assert_called_once_with(loader, [first, second])
