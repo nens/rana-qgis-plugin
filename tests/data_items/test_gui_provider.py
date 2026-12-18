@@ -17,6 +17,7 @@ from rana_qgis_plugin.data_items.gui_provider import (
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.data_items.publication_items import (
+    RanaPublicationDataItem,
     RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
 )
@@ -122,6 +123,18 @@ def fake(cls):
         (
             [fake(RanaPublicationFolderDataItem), fake(RanaPublicationLayerDataItem)],
             SelectionKind.VALID_MULTI,
+        ),
+        (
+            [fake(RanaPublicationDataItem), fake(RanaPublicationDataItem)],
+            SelectionKind.VALID_MULTI,
+        ),
+        (
+            [fake(RanaPublicationDataItem), fake(RanaPublicationFolderDataItem)],
+            SelectionKind.VALID_MULTI,
+        ),
+        (
+            [fake(RanaPublicationDataItem), fake(RanaProjectDataItem)],
+            SelectionKind.INVALID_MULTI,
         ),
         (
             [fake(RanaPublicationLayerDataItem), fake(RanaFileLayerDataItem)],
@@ -302,7 +315,7 @@ def test_multi_select_menu_open_for_publication_folders_opens_selection(
         RanaAction.OPEN_IN_QGIS.value
     ]
     with patch(
-        "rana_qgis_plugin.data_items.gui_provider.open_publication_items"
+        "rana_qgis_plugin.data_items.gui_provider.open_publication_items_when_populated"
     ) as open_items:
         menu.actions()[0].trigger()
 
@@ -324,7 +337,7 @@ def test_multi_select_menu_open_for_publication_layers_opens_selection(
         RanaAction.OPEN_IN_QGIS.value
     ]
     with patch(
-        "rana_qgis_plugin.data_items.gui_provider.open_publication_items"
+        "rana_qgis_plugin.data_items.gui_provider.open_publication_items_when_populated"
     ) as open_items:
         menu.actions()[0].trigger()
 
