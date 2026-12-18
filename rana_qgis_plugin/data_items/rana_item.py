@@ -59,7 +59,6 @@ from rana_qgis_plugin.utils.auth_3di import remove_3di_auth, setup_3di_auth
 from rana_qgis_plugin.utils.settings import (
     auto_add_projects,
     base_url,
-    get_hidden_projects,
     get_tenant_id,
     set_tenant_id,
     stamp_new_projects,
@@ -135,9 +134,6 @@ class RanaRootDataItem(QgsDataItem):
         visibility = stamp_new_projects(
             base_url(), tenant_id, [p["id"] for p in projects], auto_add_projects()
         )
-        # Temporary: the old hidden set still applies until the selection dialog
-        # and the context menu move to the visibility store.
-        hidden = get_hidden_projects(base_url(), tenant_id)
         return [
             RanaProjectDataItem(
                 self,
@@ -146,7 +142,7 @@ class RanaRootDataItem(QgsDataItem):
                 self.error_signals,
             )
             for p in projects
-            if p["id"] not in hidden and visibility[p["id"]]
+            if visibility[p["id"]]
         ]
 
     def restore_session(self) -> None:

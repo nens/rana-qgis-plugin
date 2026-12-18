@@ -14,6 +14,7 @@ from rana_qgis_plugin.utils.settings import (
     get_hidden_projects,
     get_project_visibility,
     hcc_working_dir,
+    hide_project,
     rana_cache_dir,
     rana_open_cache_dir,
     rana_root_dir,
@@ -332,3 +333,9 @@ def test_stamp_new_projects_without_new_ids_does_not_write(visibility_file):
     mtime = visibility_file.stat().st_mtime_ns
     stamp_new_projects(BASE_URL, TENANT, ["a"], False)
     assert visibility_file.stat().st_mtime_ns == mtime
+
+
+def test_hide_project_writes_explicit_entry_and_keeps_others(visibility_file):
+    set_project_visibility(BASE_URL, TENANT, {"a": True, "b": True})
+    hide_project(BASE_URL, TENANT, "a")
+    assert get_project_visibility(BASE_URL, TENANT) == {"a": False, "b": True}

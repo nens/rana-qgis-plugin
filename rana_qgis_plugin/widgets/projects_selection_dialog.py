@@ -30,10 +30,12 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.utils.settings import (
+    auto_add_projects,
     base_url,
-    get_hidden_projects,
+    get_project_visibility,
     get_tenant_id,
-    set_hidden_projects,
+    set_auto_add_projects,
+    set_project_visibility,
 )
 from rana_qgis_plugin.utils.time import format_activity_timestamp_str
 from rana_qgis_plugin.widgets.filter_bar import (
@@ -72,11 +74,13 @@ class ProjectsModel(QAbstractTableModel):
     project ID so it survives rebuilds.
     """
 
-    def __init__(self, hidden_ids: set, parent=None):
+    def __init__(
+        self, saved_visibility: dict[str, bool], default_visibility: bool, parent=None
+    ):
         super().__init__(parent)
         self._rows: list[tuple[dict, bool]] = []
-        self._visibility: dict[str, bool] = {}
-        self._hidden_ids = hidden_ids
+        self._visibility: dict[str, bool] = dict(saved_visibility)
+        self._default_visibility = default_visibility
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._rows)
@@ -173,7 +177,7 @@ class ProjectsModel(QAbstractTableModel):
 
         self.beginResetModel()
         self._rows = [
-            (p, self._visibility.get(p["id"], p["id"] not in self._hidden_ids))
+            (p, self._visibility.get(p["id"], self._default_visibility))
             for p in sorted_projects
         ]
         self.endResetModel()
@@ -189,15 +193,13 @@ class ProjectsModel(QAbstractTableModel):
         bottom_right = self.index(len(self._rows) - 1, _COL_VISIBLE)
         self.dataChanged.emit(top_left, bottom_right, [Qt.ItemDataRole.CheckStateRole])
 
-    def effective_hidden_ids(self, base_hidden_ids: set) -> set:
-        """Apply this session's user toggles on top of the persisted hidden set.
+    def effective_visibility(self) -> dict[str, bool]:
+        """Saved visibility with this session's toggles applied.
 
-        Projects not touched in this session keep their state from base_hidden_ids,
-        including projects that are not currently displayed.
+        Projects without a saved entry that were not toggled stay unlisted, so
+        they keep following the auto-add default.
         """
-        toggled_visible = {p for p, visible in self._visibility.items() if visible}
-        toggled_hidden = {p for p, visible in self._visibility.items() if not visible}
-        return (base_hidden_ids - toggled_visible) | toggled_hidden
+        return dict(self._visibility)
 
     def header_check_state(self) -> Qt.CheckState:
         """Tri-state summary of visible rows: all checked, none checked, or mixed."""
@@ -296,11 +298,11 @@ class ProjectsSelectionDialog(QDialog):
         self._sort_column = _COL_LAST_ACTIVITY
         self._sort_order = Qt.SortOrder.DescendingOrder
         self._all_projects: list[dict] = []
-        self._hidden_ids: set = get_hidden_projects(base_url(), get_tenant_id())
+        saved_visibility = get_project_visibility(base_url(), get_tenant_id())
         self._last_toggled_row: int | None = None
         self._has_fetched = False
         self.loader.avatar_updated.connect(self.on_avatar_updated)
-        self.projects_model = ProjectsModel(self._hidden_ids)
+        self.projects_model = ProjectsModel(saved_visibility, auto_add_projects())
         self.setWindowTitle("Select visible projects")
         self.resize(900, 600)
         self.setup_ui()
@@ -371,6 +373,9 @@ class ProjectsSelectionDialog(QDialog):
         top_layout.addWidget(self.filter_bar)
         top_layout.addWidget(self.refresh_btn)
 
+        self.auto_add_checkbox = QCheckBox("Show new projects automatically")
+        self.auto_add_checkbox.setChecked(auto_add_projects())
+
         button_box = QDialogButtonBox()
         button_box.setStandardButtons(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -381,6 +386,7 @@ class ProjectsSelectionDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(top_layout)
         layout.addWidget(self.projects_tv)
+        layout.addWidget(self.auto_add_checkbox)
         layout.addWidget(button_box)
         self.setLayout(layout)
 
@@ -531,11 +537,12 @@ class ProjectsSelectionDialog(QDialog):
         self.filter_bar.set_combo_items("who", combo_items)
 
     def accept(self):
-        set_hidden_projects(
+        set_project_visibility(
             base_url(),
             get_tenant_id(),
-            self.projects_model.effective_hidden_ids(self._hidden_ids),
+            self.projects_model.effective_visibility(),
         )
+        set_auto_add_projects(self.auto_add_checkbox.isChecked())
         super().accept()
 
     def done(self, result: int) -> None:

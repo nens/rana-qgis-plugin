@@ -155,10 +155,10 @@ def set_hidden_projects(base_url: str, tenant_id: str, hidden_ids: set) -> None:
 
 
 def hide_project(base_url: str, tenant_id: str, project_id: str) -> None:
-    """Add a single project to the hidden set."""
-    hidden = get_hidden_projects(base_url, tenant_id)
-    hidden.add(project_id)
-    set_hidden_projects(base_url, tenant_id, hidden)
+    """Mark a single project as hidden in the visibility store."""
+    visibility = get_project_visibility(base_url, tenant_id)
+    visibility[project_id] = False
+    set_project_visibility(base_url, tenant_id, visibility)
 
 
 def unhide_project(base_url: str, tenant_id: str, project_id: str) -> None:
