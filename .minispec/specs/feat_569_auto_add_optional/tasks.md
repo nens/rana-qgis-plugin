@@ -25,18 +25,18 @@ one, and the old store is removed last, so each task leaves the plugin working.
 - **Acceptance:** Unlisted ids stamped with default; existing entries never overwritten; scopes isolated; malformed file tolerated.
 - **Evidence:** `pytest tests/utils/test_settings.py` passes.
 
-#### Task 2: Browser filtering and context menu
-- **Estimate:** ~40 lines
-- **Files:** `rana_qgis_plugin/data_items/rana_item.py`, `rana_qgis_plugin/data_items/project_item.py`, `rana_qgis_plugin/utils/settings.py`
-- **Description:** `createChildren` stamps unlisted ids with `auto_add_projects()` and lists visible ones. "Don't show this project" writes an explicit entry. Add `hide_project` on the new store (replaces old).
+#### Task 2: Browser stamping (bridge)
+- **Estimate:** ~15 lines
+- **Files:** `rana_qgis_plugin/data_items/rana_item.py`
+- **Description:** `createChildren` stamps unlisted ids with `auto_add_projects()` and lists a project only if it is not in the old hidden set and its new entry is True. The old-hidden-set condition is a temporary bridge removed in Task 3. "Don't show this project" moves to Task 3 (must change together with the dialog).
 - **Depends on:** Task 1
-- **Acceptance:** With setting off, projects first seen afterwards are not listed; listed ones stay.
-- **Evidence:** Unit tests pass; manual Browser check.
+- **Acceptance:** No visible behavior change with default settings.
+- **Evidence:** Full unit suite passes.
 
 #### Task 3: Selection dialog + checkbox
-- **Estimate:** ~90 lines (incl. tests)
+- **Estimate:** ~120 lines (incl. tests)
 - **Files:** `rana_qgis_plugin/widgets/projects_selection_dialog.py`, `tests/widgets/test_projects_selection_model.py`
-- **Description:** Model uses explicit visibility (unlisted rows follow current default); `accept()` saves entries. Add "Show new projects automatically" checkbox, saved on OK only.
+- **Description:** Browser filter drops the old-hidden-set bridge; `project_item.hide_project` / "Don't show this project" writes an explicit False entry (add `hide_project` on the new store, replacing the old one). Model uses explicit visibility (unlisted rows follow current default); `accept()` saves entries. Add "Show new projects automatically" checkbox, saved on OK only.
 - **Depends on:** Task 1
 - **Acceptance:** OK persists toggles and checkbox; Cancel persists nothing.
 - **Evidence:** `pytest tests/widgets` passes; manual dialog check.
@@ -64,7 +64,7 @@ one, and the old store is removed last, so each task leaves the plugin working.
 
 ## Progress
 - [x] Task 1
-- [ ] Task 2
+- [x] Task 2
 - [ ] Task 3
 - [ ] Task 4
 - [ ] Task 5
