@@ -2,7 +2,7 @@ History
 =======
 
 
-1.2.26 (unreleased)
+1.2.26 (2026-12-18)
 -------------------
 
 - Remove Lizard download option from results browser (nens/rana#5361)
