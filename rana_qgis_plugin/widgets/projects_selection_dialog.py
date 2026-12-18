@@ -375,6 +375,10 @@ class ProjectsSelectionDialog(QDialog):
 
         self.auto_add_checkbox = QCheckBox("Show new projects automatically")
         self.auto_add_checkbox.setChecked(auto_add_projects())
+        self.auto_add_checkbox.setToolTip(
+            "Automatically add new projects added on Rana web to the browser. "
+            "Only affects projects that appear in Rana after this setting is changed."
+        )
 
         button_box = QDialogButtonBox()
         button_box.setStandardButtons(
