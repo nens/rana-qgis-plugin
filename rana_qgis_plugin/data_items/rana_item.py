@@ -57,10 +57,11 @@ from rana_qgis_plugin.utils.api import (
 )
 from rana_qgis_plugin.utils.auth_3di import remove_3di_auth, setup_3di_auth
 from rana_qgis_plugin.utils.settings import (
+    auto_add_projects,
     base_url,
-    get_hidden_projects,
     get_tenant_id,
     set_tenant_id,
+    stamp_new_projects,
 )
 from rana_qgis_plugin.widgets.projects_selection_dialog import ProjectsSelectionDialog
 from rana_qgis_plugin.widgets.settings_dialog import RanaSettingsDialog
@@ -128,7 +129,11 @@ class RanaRootDataItem(QgsDataItem):
         except RanaFetchError as e:
             self.error_signals.fetch_error_occurred.emit(str(e), True)
             return [QgsErrorItem(self, "Failed to load projects", self.path())]
-        hidden = get_hidden_projects(base_url(), get_tenant_id())
+        projects = response.get("items", [])
+        tenant_id = get_tenant_id()
+        visibility = stamp_new_projects(
+            base_url(), tenant_id, [p["id"] for p in projects], auto_add_projects()
+        )
         return [
             RanaProjectDataItem(
                 self,
@@ -136,8 +141,8 @@ class RanaRootDataItem(QgsDataItem):
                 p,
                 self.error_signals,
             )
-            for p in response.get("items", [])
-            if p["id"] not in hidden
+            for p in projects
+            if visibility[p["id"]]
         ]
 
     def restore_session(self) -> None:

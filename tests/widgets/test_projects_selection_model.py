@@ -1,10 +1,11 @@
+import pytest
 from qgis.PyQt.QtCore import Qt
 
 from rana_qgis_plugin.widgets.projects_selection_dialog import ProjectsModel
 
 PROJECTS = [{"id": f"p{i}", "name": f"p{i}"} for i in range(10)]
-PERSISTED_HIDDEN = {f"p{i}" for i in range(7)}
-HIDDEN_AFTER_P0_SHOWN = {f"p{i}" for i in range(1, 7)}
+PERSISTED = {f"p{i}": False for i in range(7)}
+PERSISTED_AFTER_P0_SHOWN = {**PERSISTED, "p0": True}
 NO_SORT = -1
 NAME_COLUMN = 1
 CHECK_COLUMN = 0
@@ -44,57 +45,67 @@ def visible_ids(model: ProjectsModel) -> set[str]:
 
 
 def test_untouched_hidden_projects_stay_hidden_when_one_is_shown():
-    model = ProjectsModel(set(PERSISTED_HIDDEN))
+    model = ProjectsModel(dict(PERSISTED), default_visibility=True)
     load(model)
 
     set_checked(model, "p0", True)
 
-    assert model.effective_hidden_ids(PERSISTED_HIDDEN) == HIDDEN_AFTER_P0_SHOWN
+    assert model.effective_visibility() == PERSISTED_AFTER_P0_SHOWN
 
 
-def test_confirm_without_changes_keeps_hidden_set():
-    model = ProjectsModel(set(PERSISTED_HIDDEN))
+def test_confirm_without_changes_keeps_persisted_visibility():
+    model = ProjectsModel(dict(PERSISTED), default_visibility=True)
     load(model)
 
-    assert model.effective_hidden_ids(PERSISTED_HIDDEN) == PERSISTED_HIDDEN
+    assert model.effective_visibility() == PERSISTED
 
 
-def test_hiding_additional_project_adds_it_to_hidden_set():
-    model = ProjectsModel(set(PERSISTED_HIDDEN))
+def test_hiding_additional_project_adds_explicit_entry():
+    model = ProjectsModel(dict(PERSISTED), default_visibility=True)
     load(model)
 
     set_checked(model, "p9", False)
 
-    assert model.effective_hidden_ids(PERSISTED_HIDDEN) == PERSISTED_HIDDEN | {"p9"}
+    assert model.effective_visibility() == {**PERSISTED, "p9": False}
 
 
 def test_hidden_project_outside_filtered_list_stays_hidden():
-    model = ProjectsModel(set(PERSISTED_HIDDEN))
+    model = ProjectsModel(dict(PERSISTED), default_visibility=True)
     load(model, [PROJECTS[9]])
 
     set_checked(model, "p9", True)
 
-    assert model.effective_hidden_ids(PERSISTED_HIDDEN) == PERSISTED_HIDDEN
+    assert model.effective_visibility() == {**PERSISTED, "p9": True}
+    assert model.effective_visibility()["p0"] is False
 
 
 def test_override_survives_reload_after_filter_change():
-    model = ProjectsModel(set(PERSISTED_HIDDEN))
+    model = ProjectsModel(dict(PERSISTED), default_visibility=True)
     load(model)
     set_checked(model, "p0", True)
 
     load(model, [PROJECTS[1]])
 
     assert visible_ids(model) == set()
-    assert model.effective_hidden_ids(PERSISTED_HIDDEN) == HIDDEN_AFTER_P0_SHOWN
+    assert model.effective_visibility() == PERSISTED_AFTER_P0_SHOWN
 
 
 def test_set_all_hidden_then_show_one_leaves_only_that_visible():
-    model = ProjectsModel(set(PERSISTED_HIDDEN))
+    model = ProjectsModel(dict(PERSISTED), default_visibility=True)
     load(model)
 
     model.set_all_visible(False)
     set_checked(model, "p0", True)
 
     assert visible_ids(model) == {"p0"}
-    expected = {f"p{i}" for i in range(1, 10)}
-    assert model.effective_hidden_ids(PERSISTED_HIDDEN) == expected
+    expected = {f"p{i}": i == 0 for i in range(10)}
+    assert model.effective_visibility() == expected
+
+
+@pytest.mark.parametrize("default", [True, False])
+def test_unlisted_projects_follow_default_and_are_not_persisted(default):
+    model = ProjectsModel(dict(PERSISTED), default_visibility=default)
+    load(model)
+
+    assert ({"p7", "p8", "p9"} <= visible_ids(model)) is default
+    assert model.effective_visibility() == PERSISTED
