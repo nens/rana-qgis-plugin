@@ -1,3 +1,4 @@
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -7,19 +8,24 @@ from qgis.core import QgsApplication, QgsSettings
 
 from rana_qgis_plugin.constant import RANA_MODELS_DIR_NAME, RANA_PROJECTS_DIR_NAME
 from rana_qgis_plugin.utils.settings import (
+    auto_add_projects,
     base_url,
     get_advanced_settings,
     get_hidden_projects,
+    get_project_visibility,
     hcc_working_dir,
     rana_cache_dir,
     rana_open_cache_dir,
     rana_root_dir,
     read_hidden_projects,
+    set_auto_add_projects,
     set_base_url,
     set_hidden_projects,
+    set_project_visibility,
     set_rana_open_cache_dir,
     set_rana_root_dir,
     simulation_cache_dir,
+    stamp_new_projects,
     sync_legacy_working_dir,
     unhide_project,
 )
@@ -248,3 +254,81 @@ def test_unhide_project(hidden_file):
     set_hidden_projects(BASE_URL, TENANT, {"proj-1", "proj-2"})
     unhide_project(BASE_URL, TENANT, "proj-1")
     assert get_hidden_projects(BASE_URL, TENANT) == {"proj-2"}
+
+
+def test_auto_add_projects_defaults_to_true():
+    QgsSettings().remove("Rana/auto_add_projects")
+    assert auto_add_projects() is True
+
+
+def test_set_auto_add_projects_round_trip():
+    set_auto_add_projects(False)
+    try:
+        assert auto_add_projects() is False
+    finally:
+        QgsSettings().remove("Rana/auto_add_projects")
+
+
+@pytest.fixture()
+def visibility_file(tmp_path):
+    """Patch project_visibility_file() to use a temp path."""
+    path = tmp_path / "rana" / "project_visibility.json"
+    with patch(
+        "rana_qgis_plugin.utils.settings.project_visibility_file",
+        return_value=path,
+    ):
+        yield path
+
+
+def test_project_visibility_missing_file(visibility_file):
+    assert get_project_visibility(BASE_URL, TENANT) == {}
+
+
+def test_project_visibility_malformed_scopes_are_ignored(visibility_file):
+    visibility_file.parent.mkdir()
+    visibility_file.write_text(
+        json.dumps(
+            {
+                f"{BASE_URL}|{TENANT}": {"p1": True},
+                f"{BASE_URL}|{OTHER_TENANT}": {"p1": "yes"},  # non-bool value
+                f"{OTHER_BASE}|{TENANT}": ["p1"],  # not a dict
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert get_project_visibility(BASE_URL, TENANT) == {"p1": True}
+    assert get_project_visibility(BASE_URL, OTHER_TENANT) == {}
+    assert get_project_visibility(OTHER_BASE, TENANT) == {}
+
+
+def test_set_project_visibility_scopes_are_isolated(visibility_file):
+    set_project_visibility(BASE_URL, TENANT, {"a": True})
+    set_project_visibility(BASE_URL, OTHER_TENANT, {"b": False})
+    set_project_visibility(OTHER_BASE + "/", TENANT, {"c": True})
+    assert get_project_visibility(BASE_URL, TENANT) == {"a": True}
+    assert get_project_visibility(BASE_URL, OTHER_TENANT) == {"b": False}
+    assert get_project_visibility(OTHER_BASE, TENANT) == {"c": True}
+
+
+def test_set_empty_project_visibility_removes_scope(visibility_file):
+    set_project_visibility(BASE_URL, TENANT, {"a": True})
+    set_project_visibility(BASE_URL, TENANT, {})
+    assert get_project_visibility(BASE_URL, TENANT) == {}
+
+
+@pytest.mark.parametrize("default", [True, False])
+def test_stamp_new_projects_keeps_existing_entries(visibility_file, default):
+    set_project_visibility(BASE_URL, TENANT, {"old-shown": True, "old-hidden": False})
+    result = stamp_new_projects(
+        BASE_URL, TENANT, ["old-shown", "old-hidden", "new"], default
+    )
+    expected = {"old-shown": True, "old-hidden": False, "new": default}
+    assert result == expected
+    assert get_project_visibility(BASE_URL, TENANT) == expected
+
+
+def test_stamp_new_projects_without_new_ids_does_not_write(visibility_file):
+    set_project_visibility(BASE_URL, TENANT, {"a": True})
+    mtime = visibility_file.stat().st_mtime_ns
+    stamp_new_projects(BASE_URL, TENANT, ["a"], False)
+    assert visibility_file.stat().st_mtime_ns == mtime

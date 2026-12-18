@@ -63,7 +63,7 @@ one, and the old store is removed last, so each task leaves the plugin working.
 - Manual UI paths: Browser expand, Settings dialog, Select projects dialog, Don't show this project, tenant switch.
 
 ## Progress
-- [ ] Task 1
+- [x] Task 1
 - [ ] Task 2
 - [ ] Task 3
 - [ ] Task 4

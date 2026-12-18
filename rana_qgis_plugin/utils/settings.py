@@ -168,6 +168,87 @@ def unhide_project(base_url: str, tenant_id: str, project_id: str) -> None:
     set_hidden_projects(base_url, tenant_id, hidden)
 
 
+def auto_add_projects() -> bool:
+    """Whether projects seen for the first time are shown automatically."""
+    return QgsSettings().value(
+        f"{RANA_SETTINGS_ENTRY}/auto_add_projects", True, type=bool
+    )
+
+
+def set_auto_add_projects(value: bool) -> None:
+    QgsSettings().setValue(f"{RANA_SETTINGS_ENTRY}/auto_add_projects", value)
+
+
+def project_visibility_file() -> Path:
+    return (
+        Path(QgsApplication.qgisSettingsDirPath()) / "rana" / "project_visibility.json"
+    )
+
+
+def read_project_visibility() -> dict[str, dict[str, bool]]:
+    """Read the visibility store, dropping invalid scopes."""
+    path = project_visibility_file()
+    if not path.exists():
+        return {}
+
+    try:
+        with path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        plugin_log_warn(f"Could not read project visibility from {path}: {error}")
+        return {}
+
+    if not isinstance(data, dict):
+        plugin_log_warn(f"Ignoring invalid project visibility data in {path}")
+        return {}
+
+    return {
+        key: visibility
+        for key, visibility in data.items()
+        if isinstance(visibility, dict)
+        and all(isinstance(visible, bool) for visible in visibility.values())
+    }
+
+
+def visibility_key(base_url: str, tenant_id: str) -> str:
+    return f"{base_url.rstrip('/')}|{tenant_id}"
+
+
+def get_project_visibility(base_url: str, tenant_id: str) -> dict[str, bool]:
+    """Return project id -> visible for the given backend and tenant."""
+    return dict(read_project_visibility().get(visibility_key(base_url, tenant_id), {}))
+
+
+def set_project_visibility(
+    base_url: str, tenant_id: str, visibility: dict[str, bool]
+) -> None:
+    """Overwrite the project visibility for the given backend and tenant."""
+    path = project_visibility_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = read_project_visibility()
+    key = visibility_key(base_url, tenant_id)
+    if visibility:
+        data[key] = visibility
+    else:
+        data.pop(key, None)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        json.dump(data, f)
+    tmp.replace(path)
+
+
+def stamp_new_projects(
+    base_url: str, tenant_id: str, project_ids: list[str], default: bool
+) -> dict[str, bool]:
+    """Give projects without an entry the default visibility; return all entries."""
+    visibility = get_project_visibility(base_url, tenant_id)
+    new_ids = [pid for pid in project_ids if pid not in visibility]
+    if new_ids:
+        visibility.update({pid: default for pid in new_ids})
+        set_project_visibility(base_url, tenant_id, visibility)
+    return visibility
+
+
 def initialize_settings() -> None:
     """Sets up the settings with default values"""
     settings = QgsSettings()
