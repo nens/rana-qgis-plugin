@@ -3,6 +3,7 @@ from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 from qgis.core import Qgis, QgsLayerTreeGroup, QgsProject, QgsVectorLayer
+from qgis.PyQt.QtCore import QCoreApplication
 
 import rana_qgis_plugin.layer_management.layer_manager as lm
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
@@ -319,54 +320,82 @@ MAP_SEGMENT = PathSegment("map:map-1", "Map")
 
 class TestFindOrCreateGroups:
     def test_creates_nested_groups(self):
-        group = lm.find_or_create_groups(
-            segments("Project A", "files", "folder"), {"rana/project_id": "proj-1"}
-        )
+        root = QgsProject.instance().layerTreeRoot()
+        group = root
+        for segment in segments("Project A", "files", "folder"):
+            group = lm.find_or_create_group(
+                group, segment, {"rana/project_id": "proj-1"}, None
+            )
         assert group.name() == "folder"
-        root_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+        root_group = root.findGroup("Project A")
         assert root_group.customProperty("rana/project_id") == "proj-1"
 
     def test_reuses_existing_groups(self):
-        first = lm.find_or_create_groups(
-            segments(*PARENTS), {"rana/project_id": "proj-1"}
-        )
-        second = lm.find_or_create_groups(
-            segments(*PARENTS), {"rana/project_id": "proj-1"}
-        )
+        def walk():
+            root = QgsProject.instance().layerTreeRoot()
+            group = root
+            for segment in segments(*PARENTS):
+                group = lm.find_or_create_group(
+                    group, segment, {"rana/project_id": "proj-1"}, None
+                )
+            return group
+
+        first = walk()
+        second = walk()
         assert first is second
 
     def test_different_identity_creates_separate_groups(self):
-        first = lm.find_or_create_groups(segments("Project A"), {"rana/id": "one"})
-        second = lm.find_or_create_groups(segments("Project A"), {"rana/id": "two"})
+        root = QgsProject.instance().layerTreeRoot()
+        first = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/id": "one"}, None
+        )
+        second = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/id": "two"}, None
+        )
         assert first is not second
 
-    def test_creates_and_updates_metadata(self):
-        group = lm.find_or_create_groups(
-            segments("Project A", "files"),
-            {"rana/project_id": "proj-1"},
-            {"rana/status": "current"},
+    def test_creates_and_stores_metadata(self):
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
+        )
+        group = lm.find_or_create_group(
+            project_group, segments("files")[0], {"rana/project_id": "proj-1"}, None
         )
         assert group.name() == "files"
         assert group.customProperty("rana/path_segment") == "files"
         assert group.customProperty("rana/project_id") == "proj-1"
-        assert group.customProperty("rana/status") == "current"
 
     def test_shows_name_and_stores_key(self):
-        group = lm.find_or_create_groups(
-            [*segments("Project A"), PathSegment("0:folder", "folder")],
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
+        )
+        group = lm.find_or_create_group(
+            project_group,
+            PathSegment("0:folder", "folder"),
             {"rana/project_id": "proj-1"},
+            None,
         )
         assert group.name() == "folder"
         assert group.customProperty("rana/path_segment") == "0:folder"
 
     def test_same_name_with_different_keys_creates_sibling_groups(self):
-        first = lm.find_or_create_groups(
-            [*segments("Project A"), PathSegment("0:foo", "foo")],
-            {"rana/project_id": "proj-1"},
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
         )
-        second = lm.find_or_create_groups(
-            [*segments("Project A"), PathSegment("1:foo", "foo")],
+        first = lm.find_or_create_group(
+            project_group,
+            PathSegment("0:foo", "foo"),
             {"rana/project_id": "proj-1"},
+            None,
+        )
+        second = lm.find_or_create_group(
+            project_group,
+            PathSegment("1:foo", "foo"),
+            {"rana/project_id": "proj-1"},
+            None,
         )
         assert first is not second
         assert first.parent() is second.parent()
@@ -396,8 +425,8 @@ class TestFindOrCreateGroups:
         other = root.addGroup("Project A")
         other.setCustomProperty("rana/project_id", "proj-other")
 
-        group = lm.find_or_create_groups(
-            segments("Project A"), {"rana/project_id": "proj-1"}
+        group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
         )
 
         assert group is not other
@@ -431,6 +460,51 @@ class TestCanonicalProjectChildOrder:
             1,
         )
         assert self._project_children() == ["files", "publications"]
+
+
+class TestGroupOrderKeys:
+    def names(self, group):
+        return [child.name() for child in group.children()]
+
+    def files_group(self):
+        return (
+            QgsProject.instance().layerTreeRoot().findGroup("Project A").children()[0]
+        )
+
+    def test_file_groups_sorted_alphabetically(self):
+        lm.find_or_create_rana_file_group(["Project A", "files", "zebra.gpkg"], "p")
+        lm.find_or_create_rana_file_group(["Project A", "files", "apple.gpkg"], "p")
+        assert self.names(self.files_group()) == ["apple.gpkg", "zebra.gpkg"]
+
+    def test_folder_before_file(self):
+        lm.find_or_create_rana_file_group(["Project A", "files", "a.gpkg"], "p")
+        lm.find_or_create_rana_file_group(["Project A", "files", "z", "b.gpkg"], "p")
+        assert self.names(self.files_group()) == ["z", "a.gpkg"]
+
+    def test_publication_maps_in_manifest_order(self):
+        lm.find_or_create_publication_groups(
+            publication_path("Pub", PathSegment("1:b", "b")), "p", "pub", 1
+        )
+        lm.find_or_create_publication_groups(
+            publication_path("Pub", PathSegment("0:z", "z")), "p", "pub", 1
+        )
+        pub = QgsProject.instance().layerTreeRoot().findGroup("Pub")
+        assert self.names(pub) == ["z", "b"]
+
+    def test_unkeyed_group_never_moved(self):
+        project = QgsProject.instance().layerTreeRoot().addGroup("Project A")
+        project.setCustomProperty("rana/project_id", "p")
+        files = project.addGroup("files")
+        files.setCustomProperty("rana/project_id", "p")
+        files.setCustomProperty("rana/path_segment", "files")
+        files.addGroup("m.gpkg")
+        user = files.addGroup("user group")
+        files.addGroup("z.gpkg")
+        lm.find_or_create_rana_file_group(["Project A", "files", "a.gpkg"], "p")
+        lm.find_or_create_rana_file_group(["Project A", "files", "zz.gpkg"], "p")
+        names = self.names(files)
+        assert names.index("m.gpkg") < names.index("user group") < names.index("z.gpkg")
+        assert files.children()[names.index("user group")] is user
 
 
 class TestFindOrCreateRanaFileGroup:
@@ -572,6 +646,7 @@ def test_open_raster(tmp_path):
     assert layer.isValid()
     assert layer.name() == "dem.tif"
     assert lm.RanaFileLayerRef.from_layer(layer) == REF
+    assert lm.get_order_key(layer) == (0, "dem.tif")
 
 
 def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
@@ -612,6 +687,7 @@ def test_open_rana_file_wms():
     with patch.object(lm, "QgsRasterLayer") as raster_layer:
         with patch.object(lm, "add_layer_to_group") as add_layer:
             raster_layer.return_value.isValid.return_value = True
+            raster_layer.return_value.name.return_value = "Depth (Maximum depth)"
             opened = lm.open_rana_file_wms(
                 descriptor, layers, PARENTS + ["wms"], "proj-1"
             )
@@ -624,7 +700,9 @@ def test_open_rana_file_wms():
     assert provider == "wms"
     assert opened == [raster_layer.return_value]
     group = lm.find_or_create_rana_file_group(PARENTS + ["wms"], "proj-1")
-    add_layer.assert_called_once_with(raster_layer.return_value, group)
+    add_layer.assert_called_once_with(
+        raster_layer.return_value, group, (0, "depth (maximum depth)")
+    )
 
 
 @pytest.mark.parametrize(
@@ -670,7 +748,6 @@ def test_open_rana_schematisation_tags_loaded_group(
         load.return_value = "Rana schematisation: schema"
         lm.open_rana_schematisation(
             Mock(),
-            "Project",
             "project-id",
             local_schematisation,
             7,
@@ -698,6 +775,214 @@ def test_open_rana_schematisation_tags_loaded_group(
     assert load.call_args.kwargs["group_name"] == "schema"
 
 
+def make_editor_load(
+    removes_existing_named=None,
+    honours_group_index=True,
+    clears_empty_parents=False,
+):
+    """Mimic the schematisation editor's layer tree changes in ``load_schematisation``.
+
+    ``clears_empty_parents`` mimics the editor's ``clear_root``: after removing the
+    existing group it removes parent groups that became empty and recreates them,
+    matched by name, at the end of their parent.
+    """
+    layers = []
+
+    def editor_load(communication, parents, group_name, group_index=None, **kwargs):
+        parent = lm.find_or_create_rana_file_group(parents, "project-id")
+        if removes_existing_named is not None:
+            existing = parent.findGroup(removes_existing_named)
+            if existing is not None:
+                parent.removeChildNode(existing)
+        if clears_empty_parents:
+            node = parent
+            for _ in parents:
+                above = node.parent()
+                if node.children():
+                    break
+                above.removeChildNode(node)
+                node = above
+            parent = QgsProject.instance().layerTreeRoot()
+            for name in parents:
+                child = next(
+                    (
+                        c
+                        for c in parent.children()
+                        if isinstance(c, QgsLayerTreeGroup) and c.name() == name
+                    ),
+                    None,
+                )
+                parent = child if child is not None else parent.addGroup(name)
+        group = QgsLayerTreeGroup(group_name)
+        children = parent.children()
+        parent.insertChildNode(
+            len(children)
+            if group_index is None or not honours_group_index
+            else min(group_index, len(children)),
+            group,
+        )
+        layer = QgsVectorLayer("Point?crs=EPSG:4326", "editor layer", "memory")
+        QgsProject.instance().addMapLayer(layer, False)
+        group.addLayer(layer)
+        layers.append(layer)
+        return group_name
+
+    return editor_load, layers
+
+
+def open_with_editor(editor_load):
+    revision = Mock()
+    type(revision).schematisation_db_filepath = PropertyMock(
+        return_value="/tmp/schema.gpkg"
+    )
+    local_schematisation = type(
+        "LocalSchematisation",
+        (),
+        {"id": 42, "revisions": {7: revision}, "wip_revision": None},
+    )()
+    with patch.object(lm, "load_local_schematisation", side_effect=editor_load):
+        lm.open_rana_schematisation(
+            Mock(),
+            "project-id",
+            local_schematisation,
+            7,
+            wip_replace_requested=False,
+            parents=["Project", "files", "folder"],
+            group_name="mmm.gpkg",
+        )
+    QCoreApplication.processEvents()
+    return lm.find_or_create_rana_file_group(
+        ["Project", "files", "folder"], "project-id"
+    )
+
+
+def test_open_rana_schematisation_is_ordered_among_file_groups():
+    folder = ["Project", "files", "folder"]
+    lm.find_or_create_rana_file_group(folder, "project-id")
+    for name in ["aaa", "zzz"]:
+        lm.find_or_create_rana_file_group([*folder, name], "project-id")
+    editor_load, layers = make_editor_load()
+
+    folder_group = open_with_editor(editor_load)
+
+    names = [child.name() for child in folder_group.children()]
+    assert names == ["aaa", "mmm.gpkg", "zzz"]
+    group = folder_group.findGroup("mmm.gpkg")
+    assert group is not None
+    assert QgsProject.instance().mapLayer(layers[0].id()) is not None
+    assert [node.layer() for node in group.findLayers()] == layers
+
+
+def test_open_rana_schematisation_reopen_ignores_group_the_editor_removes():
+    folder = ["Project", "files", "folder"]
+    lm.find_or_create_rana_file_group(folder, "project-id")
+    for name in ["aaa", "bbb", "zzz"]:
+        lm.find_or_create_rana_file_group([*folder, name], "project-id")
+    parent = lm.find_or_create_rana_file_group(folder, "project-id")
+    parent.insertChildNode(1, QgsLayerTreeGroup("mmm.gpkg"))
+    editor_load, layers = make_editor_load(removes_existing_named="mmm.gpkg")
+
+    folder_group = open_with_editor(editor_load)
+
+    names = [child.name() for child in folder_group.children()]
+    assert names == ["aaa", "bbb", "mmm.gpkg", "zzz"]
+    assert QgsProject.instance().mapLayer(layers[0].id()) is not None
+
+
+def test_open_rana_schematisation_new_folder_is_keyed_as_folder():
+    revision = Mock()
+    type(revision).schematisation_db_filepath = PropertyMock(
+        return_value="/tmp/schema.gpkg"
+    )
+    local_schematisation = type(
+        "LocalSchematisation",
+        (),
+        {"id": 42, "revisions": {7: revision}, "wip_revision": None},
+    )()
+    lm.find_or_create_rana_file_group(["Project", "files", "aaa.gpkg"], "project-id")
+
+    def editor_load(communication, parents, group_name, **kwargs):
+        parent = lm.find_or_create_rana_file_group(
+            parents, "project-id", leaf_is_file=False
+        )
+        parent.addGroup(group_name)
+        return group_name
+
+    with patch.object(lm, "load_local_schematisation", side_effect=editor_load):
+        lm.open_rana_schematisation(
+            Mock(),
+            "project-id",
+            local_schematisation,
+            7,
+            wip_replace_requested=False,
+            parents=["Project", "files", "zzz_folder"],
+            group_name="mmm.gpkg",
+        )
+
+    files_group = lm.find_or_create_rana_file_group(["Project", "files"], "project-id")
+    names = [child.name() for child in files_group.children()]
+    assert names == ["zzz_folder", "aaa.gpkg"]
+
+
+def test_open_rana_schematisation_group_misplaced_by_old_editor_gets_no_key():
+    folder = ["Project", "files", "folder"]
+    for name in ["aaa", "zzz"]:
+        lm.find_or_create_rana_file_group([*folder, name], "project-id")
+    editor_load, _ = make_editor_load(honours_group_index=False)
+
+    folder_group = open_with_editor(editor_load)
+
+    assert layer_names(folder_group) == ["aaa", "zzz", "mmm.gpkg"]
+    assert lm.get_order_key(folder_group.findGroup("mmm.gpkg")) is None
+
+
+def test_open_rana_schematisation_reopen_keeps_parent_groups_in_place():
+    lm.find_or_create_publication_groups(
+        [*segments("Project", "publications", "Pub"), MAP_SEGMENT],
+        "project-id",
+        "pub",
+        1,
+    )
+    editor_load, layers = make_editor_load(
+        removes_existing_named="mmm.gpkg", clears_empty_parents=True
+    )
+    open_with_editor(editor_load)
+
+    folder_group = open_with_editor(editor_load)
+
+    project = QgsProject.instance().layerTreeRoot().findGroup("Project")
+    assert layer_names(project) == ["files", "publications"]
+    assert lm.get_order_key(project.findGroup("files")) == (0, "files")
+    assert layer_names(folder_group) == ["mmm.gpkg"]
+    assert QgsProject.instance().mapLayer(layers[-1].id()) is not None
+
+
+def test_open_rana_schematisation_without_database_warns_and_loads_nothing():
+    revision = Mock()
+    type(revision).schematisation_db_filepath = PropertyMock(return_value=None)
+    local_schematisation = type(
+        "LocalSchematisation",
+        (),
+        {"id": 42, "revisions": {7: revision}, "wip_revision": None},
+    )()
+    communication = Mock()
+
+    with patch.object(lm, "load_local_schematisation") as load:
+        lm.open_rana_schematisation(
+            communication,
+            "project-id",
+            local_schematisation,
+            7,
+            wip_replace_requested=False,
+            parents=["Project", "files", "folder"],
+            group_name="mmm.gpkg",
+        )
+
+    load.assert_not_called()
+    communication.bar_warn.assert_called_once()
+    assert QgsProject.instance().layerTreeRoot().findGroup("Project") is None
+
+
 def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
     ref = lm.RanaPublicationLayerRef(
@@ -714,6 +999,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
         str(gpkg),
         "Pub points",
         publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
+        PathSegment("2:points", "points"),
         3,
         ref,
         tmp_path / "no-style.qml",
@@ -725,6 +1011,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
     assert layer.customProperty("rana/project_name") == "Flood study"
+    assert lm.get_order_key(layer) == (2, "points")
 
 
 def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):
@@ -740,6 +1027,7 @@ def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_p
         str(gpkg),
         "Pub points",
         publication_path("Publication", MAP_SEGMENT),
+        PathSegment("0:points", "points"),
         3,
         ref,
         tmp_path / "no-style.qml",
@@ -785,7 +1073,7 @@ def test_opened_version_reads_layer_property_without_tree():
 def test_opened_version_survives_move_into_other_group():
     layer = stamped_publication_layer("map-1/folder/a")
     group = QgsProject.instance().layerTreeRoot().addGroup("Elsewhere")
-    lm.add_layer_to_group(layer, group)
+    lm.add_layer_to_group(layer, group, (0, "a"))
     assert lm.opened_publication_version(layer) == 2
 
 
@@ -814,6 +1102,7 @@ def test_open_publication_vector_layer_stamps_layer_and_group_version(tmp_path):
         str(gpkg),
         "Pub points",
         publication_path("Publication", MAP_SEGMENT),
+        PathSegment("0:points", "points"),
         4,
         ref,
         tmp_path / "no-style.qml",
@@ -829,7 +1118,7 @@ def test_set_version_updates_all_matching_layers_after_reparenting():
     first = stamped_publication_layer("map-1/folder/a")
     second = publication_layer("map-1/folder/b")
     group = QgsProject.instance().layerTreeRoot().addGroup("Moved")
-    lm.add_layer_to_group(second, group)
+    lm.add_layer_to_group(second, group, (0, "b"))
     lm.set_opened_publication_version("proj-1", "pub-1", 7)
     assert lm.opened_publication_version(first) == 7
     assert lm.opened_publication_version(second) == 7
@@ -859,3 +1148,225 @@ def test_set_version_for_unopened_publication_is_noop():
     layer = stamped_publication_layer("map-1/folder/a")
     lm.set_opened_publication_version("proj-1", "other", 9)
     assert lm.opened_publication_version(layer) == 2
+
+
+def test_publication_order_key_falls_back_to_name_for_plain_key():
+    assert lm.publication_order_key(PathSegment("Folder", "Folder B")) == (
+        0,
+        "folder b",
+    )
+
+
+@pytest.mark.parametrize(
+    "siblings, key, expected_index",
+    [
+        ([], (1, "a"), 0),
+        ([(0, "a"), (2, "c"), (3, "d")], (1, "b"), 1),
+        ([(0, "a"), (2, "c"), (3, "d")], (0, "z"), 1),
+        ([(0, "a"), (2, "c"), (3, "d")], (9, "z"), 3),
+        ([None, (5, "e"), None], (1, "b"), 1),
+        ([(0, "a"), None, None], (1, "b"), 3),
+    ],
+)
+def test_order_key_insert_index(siblings, key, expected_index):
+    assert lm.order_key_insert_index(siblings, key) == expected_index
+
+
+def test_order_key_round_trips_through_group():
+    group = QgsLayerTreeGroup("files")
+    lm.set_order_key(group, (1, "publications"))
+    assert lm.get_order_key(group) == (1, "publications")
+
+
+def test_order_key_round_trips_through_layer():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_order_key(layer, (0, "folder"))
+    assert lm.get_order_key(layer) == (0, "folder")
+
+
+def test_get_order_key_is_none_when_absent():
+    assert lm.get_order_key(QgsLayerTreeGroup("g")) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["not json", "[1]", '["a", "b"]', '[1, "a", 2]', '{"a": 1}', "null"],
+)
+def test_get_order_key_is_none_for_malformed_value(raw):
+    group = QgsLayerTreeGroup("g")
+    group.setCustomProperty("rana/order_key", raw)
+    assert lm.get_order_key(group) is None
+
+
+def make_memory_layer(name: str) -> QgsVectorLayer:
+    return QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
+
+
+def layer_names(group) -> list[str]:
+    return [child.name() for child in group.children()]
+
+
+def test_add_layer_to_group_inserts_before_greater_key():
+    group = QgsProject.instance().layerTreeRoot().addGroup("G")
+    lm.add_layer_to_group(make_memory_layer("b"), group, (0, "b"))
+    first = make_memory_layer("a")
+    lm.add_layer_to_group(first, group, (0, "a"))
+    lm.add_layer_to_group(make_memory_layer("c"), group, (1, "a"))
+    assert layer_names(group) == ["a", "b", "c"]
+    assert lm.get_order_key(first) == (0, "a")
+
+
+def test_add_layer_to_group_never_moves_unkeyed_siblings():
+    group = QgsProject.instance().layerTreeRoot().addGroup("G")
+    unkeyed = make_memory_layer("zzz")
+    QgsProject.instance().addMapLayer(unkeyed, False)
+    group.addLayer(unkeyed)
+    lm.add_layer_to_group(make_memory_layer("b"), group, (0, "b"))
+    lm.add_layer_to_group(make_memory_layer("a"), group, (0, "a"))
+    assert layer_names(group) == ["zzz", "a", "b"]
+
+
+def test_add_layer_to_group_replacement_uses_new_key_position(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "r.gpkg", "points")
+    group = QgsProject.instance().layerTreeRoot().addGroup("G")
+
+    def open_points():
+        return QgsVectorLayer(f"{gpkg}|layername=points", "x", "ogr")
+
+    lm.add_layer_to_group(open_points(), group, (0, "a"))
+    lm.add_layer_to_group(make_memory_layer("y"), group, (0, "b"))
+    second = open_points()
+    lm.add_layer_to_group(second, group, (0, "c"))
+    assert layer_names(group) == ["y", "x"]
+    assert lm.get_order_key(second) == (0, "c")
+
+
+def map_group_with_folder_and_layers(*opened: str):
+    """Open folder F (index 1) and layers A (0) and B (2) of one map in the given order."""
+    for name in opened:
+        if name == "F":
+            lm.find_or_create_publication_groups(
+                publication_path("Pub", MAP_SEGMENT, PathSegment("1:f", "F")),
+                "p",
+                "pub",
+                1,
+            )
+            continue
+        map_group = lm.find_or_create_publication_groups(
+            publication_path("Pub", MAP_SEGMENT), "p", "pub", 1
+        )
+        key = (0, "a") if name == "A" else (2, "b")
+        lm.add_layer_to_group(make_memory_layer(name), map_group, key)
+    return QgsProject.instance().layerTreeRoot().findGroup("Map")
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [("F", "A", "B"), ("A", "B", "F"), ("B", "F", "A")],
+)
+def test_layers_and_folders_of_a_map_interleave_by_manifest_index(opened):
+    assert layer_names(map_group_with_folder_and_layers(*opened)) == ["A", "F", "B"]
+
+
+def test_open_file_vector_layer_order_key_is_lowercased_name(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "k.gpkg", "Points")
+    layer = lm.open_rana_file_vector_layer(str(gpkg), "Points", PARENTS, REF)
+    assert layer is not None
+    assert lm.get_order_key(layer) == (0, "points")
+
+
+def test_open_publication_raster_with_metadata_and_order_key(tmp_path):
+    tif = _create_test_raster(tmp_path, "dem.tif")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+    )
+
+    layer = lm.open_rana_publication_raster(
+        str(tif),
+        "DEM",
+        publication_path("Publication", MAP_SEGMENT),
+        PathSegment("2:dem", "dem"),
+        5,
+        ref,
+        tmp_path / "no-style.qml",
+    )
+
+    assert layer is not None
+    assert layer.customProperty("rana/publication_id") == "pub-1"
+    assert lm.opened_publication_version(layer) == 5
+    assert lm.get_order_key(layer) == (2, "dem")
+    publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+    assert publication.findLayer(layer.id()) is not None
+
+
+def nested_names(node) -> list:
+    return [
+        (child.name(), nested_names(child))
+        if isinstance(child, QgsLayerTreeGroup)
+        else child.name()
+        for child in node.children()
+    ]
+
+
+def test_out_of_order_arrival_produces_browser_tree_order(tmp_path):
+    x_gpkg = _create_test_gpkg(tmp_path, "x.gpkg", "pts")
+    y_gpkg = _create_test_gpkg(tmp_path, "y.gpkg", "pts")
+    top_tif = _create_test_raster(tmp_path, "top.tif")
+    pub_ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+        layer_in_file="pub",
+    )
+
+    lm.open_rana_file_vector_layer(
+        str(x_gpkg), "pts", ["Project A", "files", "b", "x.gpkg"], REF
+    )
+    lm.open_rana_publication_vector_layer(
+        str(_create_test_gpkg(tmp_path, "p.gpkg", "pub")),
+        "pub",
+        publication_path("Publication A", MAP_SEGMENT),
+        PathSegment("0:pub", "pub"),
+        1,
+        pub_ref,
+        tmp_path / "no-style.qml",
+    )
+    lm.open_rana_file_vector_layer(
+        str(y_gpkg), "pts", ["Project A", "files", "a", "y.gpkg"], REF
+    )
+    lm.open_rana_file_raster(str(top_tif), ["Project A", "files", "top.tif"], REF)
+
+    project = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+    files = project.findGroup("files")
+    assert [child.name() for child in project.children()] == ["files", "publications"]
+    assert nested_names(files) == [
+        ("a", [("y.gpkg", ["pts"])]),
+        ("b", [("x.gpkg", ["pts"])]),
+        ("top.tif", ["top.tif"]),
+    ]
+
+
+def test_user_added_layer_stays_put_while_rana_layers_open_around_it(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "multi.gpkg", "alpha", "bravo", "delta", "zulu")
+
+    def open_layer(name):
+        return lm.open_rana_file_vector_layer(
+            str(gpkg), name, ["Project A", "files", "multi.gpkg"], REF
+        )
+
+    open_layer("alpha")
+    open_layer("delta")
+    group = QgsProject.instance().layerTreeRoot().findGroup("multi.gpkg")
+    user = make_memory_layer("user")
+    QgsProject.instance().addMapLayer(user, False)
+    group.insertLayer(1, user)
+
+    open_layer("bravo")
+    open_layer("zulu")
+
+    assert layer_names(group) == ["alpha", "user", "bravo", "delta", "zulu"]
+    assert group.children()[1] is group.findLayer(user.id())

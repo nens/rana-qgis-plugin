@@ -1,3 +1,5 @@
+import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar, cast
@@ -6,6 +8,7 @@ from qgis.core import (
     QgsDataSourceUri,
     QgsLayerTreeGroup,
     QgsLayerTreeLayer,
+    QgsLayerTreeNode,
     QgsMapLayer,
     QgsProject,
     QgsRasterLayer,
@@ -39,18 +42,20 @@ if TYPE_CHECKING:
 
 
 GROUP_PROJECT_ID_KEY = "rana/project_id"
-_GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
+GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
 GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
-_GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
-_GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
-_PUBLICATION_VERSION_KEY = "rana/publication_version"
-# Project group and "publications" group, shared by all publications of a project.
-_PUBLICATION_SHARED_DEPTH = 2
+GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
+GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
+PUBLICATION_VERSION_KEY = "rana/publication_version"
+PUBLICATION_SHARED_DEPTH = 2
+ORDER_KEY_PROPERTY = "rana/order_key"
+# Property the schematisation editor stores on its group; see its
+# SCHEMATISATION_GPKG_PATH_KEY.
+SCHEMATISATION_EDITOR_GPKG_PATH_KEY = "threedi_schematisation_editor/model_gpkg_path"
+RANA_REF_KIND_KEY = "rana/ref_kind"
 
 
 _RanaLayerRefT = TypeVar("_RanaLayerRefT", bound="RanaLayerRef")
-
-RANA_REF_KIND_KEY = "rana/ref_kind"
 
 
 @dataclass(frozen=True)
@@ -182,115 +187,148 @@ def is_rana_publication_linked(layer: QgsMapLayer) -> bool:
     return RanaPublicationLayerRef.from_layer(layer) is not None
 
 
-_CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
+def publication_order_key(segment: PathSegment) -> tuple[int, str]:
+    """Return the sibling order key for a publication map, folder or layer segment."""
+    index, sep, name = segment.key.partition(":")
+    if sep and index.isdigit():
+        return int(index), name.lower()
+    return 0, segment.name.lower()
 
 
-def add_group_in_canonical_order(
-    parent: QgsLayerTreeGroup, segment: str
-) -> QgsLayerTreeGroup:
-    """Add a child group, placing well-known siblings in canonical order.
+def order_key_insert_index(
+    sibling_keys: list[tuple[int, str] | None], key: tuple[int, str]
+) -> int:
+    """Return the index before the first keyed sibling greater than ``key``."""
+    for index, sibling_key in enumerate(sibling_keys):
+        if sibling_key is not None and sibling_key > key:
+            return index
+    return len(sibling_keys)
 
-    Groups named ``files`` come before ``publications`` regardless of which
-    was opened first. Other segments are appended as usual.
+
+def set_order_key(node: QgsLayerTreeNode | QgsMapLayer, key: tuple[int, str]) -> None:
+    node.setCustomProperty(ORDER_KEY_PROPERTY, json.dumps(list(key)))
+
+
+def get_order_key(node: QgsLayerTreeNode | QgsMapLayer) -> tuple[int, str] | None:
+    """Return the stored order key, or None when absent or malformed."""
+    raw = node.customProperty(ORDER_KEY_PROPERTY)
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    # The property may hold any JSON shape, so check the container type, then the
+    # length, then each element type: a non-list, a wrong-length list, and a
+    # length-2 list with wrong element types (e.g. [1.5, "a"]) each need a separate check.
+    if (
+        isinstance(value, list)
+        and len(value) == 2
+        and isinstance(value[0], int)
+        and isinstance(value[1], str)
+    ):
+        return value[0], value[1]
+    return None
+
+
+def node_order_key(node: QgsLayerTreeNode) -> tuple[int, str] | None:
+    """Return the order key of a layer tree child, whether it is a layer or a group.
+
+    A layer's key is stored on its map layer, which keeps it across tree moves and
+    project save/load; a group's key is stored on the group node itself.
     """
-    rank = _CANONICAL_GROUP_ORDER.get(segment)
-    if rank is None:
-        group = parent.addGroup(segment)
-    else:
-        insert_index = len(parent.children())
-        for index, child in enumerate(parent.children()):
-            if not isinstance(child, QgsLayerTreeGroup):
-                continue
-            child_segment = (
-                child.customProperty(_GROUP_PATH_SEGMENT_KEY) or child.name()
-            )
-            child_rank = _CANONICAL_GROUP_ORDER.get(child_segment)
-            if child_rank is not None and child_rank > rank:
-                insert_index = index
-                break
-        group = parent.insertGroup(insert_index, segment)
-    assert group is not None
-    return group
+    if isinstance(node, QgsLayerTreeLayer):
+        layer = node.layer()
+        return get_order_key(layer) if layer is not None else None
+    return get_order_key(node)
 
 
-def find_or_create_groups(
-    parents: list[PathSegment],
+def find_or_create_group(
+    parent: QgsLayerTreeGroup,
+    segment: PathSegment,
     identity_metadata: dict[str, str],
-    update_metadata: Optional[dict[str, str | int]] = None,
-    parent: Optional[QgsLayerTreeGroup] = None,
+    order_key: tuple[int, str] | None,
 ) -> QgsLayerTreeGroup:
-    """Find or create a tagged layer-tree path.
+    """Find or create one child group matching ``segment`` and ``identity_metadata``.
 
     Each segment is matched by its key, stored as the ``rana/path_segment``
-    property, and every key/value pair in ``identity_metadata``. New groups
-    are shown with the segment's name and receive both the path property and
-    identity metadata. ``update_metadata`` is applied to the
-    final group after the path has been found, which is useful for mutable
-    values such as a publication version. When ``parent`` is omitted, the
-    path starts at the current QGIS project's layer-tree root.
+    property, and every key/value pair in ``identity_metadata``. A group
+    created for this segment is shown with the segment's name and receives
+    both the path property and identity metadata. A group without a
+    ``rana/path_segment`` property (predating this tagging, or user-created)
+    still matches by name and identity, so it is adopted instead of
+    duplicated.
 
-    Args:
-        parents: Ordered segments forming the path to create or find.
-        identity_metadata: Properties that identify the path's owner.
-        update_metadata: Properties to write on the final group after lookup.
-        parent: Existing group below which to resolve ``parents``.
+    When ``order_key`` is given, a newly created group is inserted before the
+    first keyed sibling with a greater key, else appended; it then receives
+    the key itself. An adopted or already-matching group is never moved or
+    re-keyed. ``order_key`` is ignored (plain append) when ``None``.
+    """
+    match = None
+    untagged_match = None
+    for child in parent.children():
+        if not isinstance(child, QgsLayerTreeGroup):
+            continue
+        child_segment = child.customProperty(GROUP_PATH_SEGMENT_KEY)
+        if child_segment is None:
+            if child.name() == segment.name and all(
+                child.customProperty(key) in (None, value)
+                for key, value in identity_metadata.items()
+            ):
+                untagged_match = child
+            continue
+        if child_segment != segment.key:
+            continue
+        if all(
+            child.customProperty(key) == value
+            for key, value in identity_metadata.items()
+        ):
+            match = child
+            break
+    if match is None:
+        if untagged_match is not None:
+            match = untagged_match
+        elif order_key is None:
+            match = parent.addGroup(segment.name)
+        else:
+            index = order_key_insert_index(
+                [node_order_key(child) for child in parent.children()], order_key
+            )
+            match = parent.insertGroup(index, segment.name)
+            assert match is not None
+            set_order_key(match, order_key)
+        assert match is not None
+        match.setCustomProperty(GROUP_PATH_SEGMENT_KEY, segment.key)
+        for key, value in identity_metadata.items():
+            match.setCustomProperty(key, value)
+    return match
 
-    Returns:
-        The final group in the resolved path.
+
+def find_or_create_rana_file_group(
+    parents: list[str], project_id: str, leaf_is_file: bool = True
+) -> QgsLayerTreeGroup:
+    """Walk *parents* names, creating Rana file groups as needed.
+
+    File paths are unique within a folder, so each name is also the key.
+    Folders sort before files; the leaf segment is ranked as a file when
+    ``leaf_is_file`` is true.
     """
     project = QgsProject.instance()
     assert project is not None
     root = project.layerTreeRoot()
     assert root is not None
-    current: QgsLayerTreeGroup = parent or root
-    for segment in parents:
-        match = None
-        untagged_match = None
-        for child in current.children():
-            if not isinstance(child, QgsLayerTreeGroup):
-                continue
-            child_segment = child.customProperty(_GROUP_PATH_SEGMENT_KEY)
-            if child_segment is None:
-                if child.name() == segment.name and all(
-                    child.customProperty(key) in (None, value)
-                    for key, value in identity_metadata.items()
-                ):
-                    untagged_match = child
-                continue
-            if child_segment != segment.key:
-                continue
-            if all(
-                child.customProperty(key) == value
-                for key, value in identity_metadata.items()
-            ):
-                match = child
-                break
-        if match is None:
-            match = untagged_match or add_group_in_canonical_order(
-                current, segment.name
-            )
-            assert match is not None
-            match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment.key)
-            for key, value in identity_metadata.items():
-                match.setCustomProperty(key, value)
-        current = match
-    if update_metadata:
-        for update_key, update_value in update_metadata.items():
-            current.setCustomProperty(update_key, update_value)
-    return current
-
-
-def find_or_create_rana_file_group(
-    parents: list[str], project_id: str
-) -> QgsLayerTreeGroup:
-    """Walk *parents* names, creating Rana file groups as needed.
-
-    File paths are unique within a folder, so each name is also the key.
-    """
-    return find_or_create_groups(
-        [PathSegment.from_name(name) for name in parents],
-        {"rana/project_id": project_id},
-    )
+    group: QgsLayerTreeGroup = root
+    identity = {GROUP_PROJECT_ID_KEY: project_id}
+    last = len(parents) - 1
+    for index, name in enumerate(parents):
+        if index == 1 and name == "files":
+            key = (0, "files")
+        elif index == last and leaf_is_file and index > 1:
+            key = (1, name.lower())
+        else:
+            key = (0, name.lower())
+        group = find_or_create_group(group, PathSegment.from_name(name), identity, key)
+    return group
 
 
 def find_or_create_publication_groups(
@@ -303,7 +341,9 @@ def find_or_create_publication_groups(
 
     The project and ``publications`` groups are shared by every publication
     of the project, so they are identified by ``project_id`` alone. The groups
-    below them are identified by ``publication_id`` as well.
+    below them are identified by ``publication_id`` as well. Maps, folders and
+    layers are ordered by their manifest index; the project, ``publications``
+    and publication segments are ordered by name/canonical rank.
 
     Args:
         parents: Complete path: project group, ``publications``, then the
@@ -316,24 +356,32 @@ def find_or_create_publication_groups(
     Returns:
         The final group in the publication path.
     """
-    identity = {
-        GROUP_PROJECT_ID_KEY: project_id,
-        _GROUP_PUBLICATION_ID_KEY: publication_id,
+    project = QgsProject.instance()
+    assert project is not None
+    root = project.layerTreeRoot()
+    assert root is not None
+    group: QgsLayerTreeGroup = root
+    shared_identity = {GROUP_PROJECT_ID_KEY: project_id}
+    publication_identity = {
+        **shared_identity,
+        GROUP_PUBLICATION_ID_KEY: publication_id,
     }
-    shared_root = find_or_create_groups(
-        parents[:_PUBLICATION_SHARED_DEPTH], {GROUP_PROJECT_ID_KEY: project_id}
-    )
-    publication_group = find_or_create_groups(
-        parents[_PUBLICATION_SHARED_DEPTH : _PUBLICATION_SHARED_DEPTH + 1],
-        identity,
-        {_PUBLICATION_VERSION_KEY: publication_version},
-        parent=shared_root,
-    )
-    return find_or_create_groups(
-        parents[_PUBLICATION_SHARED_DEPTH + 1 :],
-        identity,
-        parent=publication_group,
-    )
+    for index, segment in enumerate(parents):
+        identity = (
+            shared_identity
+            if index < PUBLICATION_SHARED_DEPTH
+            else publication_identity
+        )
+        if index == 1:
+            key = (1, "publications")
+        elif index in (0, 2):
+            key = (0, segment.name.lower())
+        else:
+            key = publication_order_key(segment)
+        group = find_or_create_group(group, segment, identity, key)
+        if index == PUBLICATION_SHARED_DEPTH:
+            group.setCustomProperty(PUBLICATION_VERSION_KEY, publication_version)
+    return group
 
 
 def publication_layer_path_and_ref(
@@ -373,7 +421,7 @@ def opened_publication_version(layer: QgsMapLayer) -> Optional[int]:
     Returns None when the layer has no ``rana/publication_version`` property or
     the stored value is not an integer.
     """
-    value = layer.customProperty(_PUBLICATION_VERSION_KEY)
+    value = layer.customProperty(PUBLICATION_VERSION_KEY)
     if value is None:
         return None
     try:
@@ -386,7 +434,7 @@ def stamp_publication_version(
     layer: QgsMapLayer, publication_version: int | str
 ) -> None:
     """Store the publication version directly on a publication layer."""
-    layer.setCustomProperty(_PUBLICATION_VERSION_KEY, publication_version)
+    layer.setCustomProperty(PUBLICATION_VERSION_KEY, publication_version)
 
 
 def find_publication_root_groups(
@@ -406,13 +454,13 @@ def find_publication_root_groups(
     for group in root.findGroups(recursive=True):
         if (
             group.customProperty(GROUP_PROJECT_ID_KEY) != project_id
-            or group.customProperty(_GROUP_PUBLICATION_ID_KEY) != publication_id
+            or group.customProperty(GROUP_PUBLICATION_ID_KEY) != publication_id
         ):
             continue
         parent = group.parent()
         if (
             isinstance(parent, QgsLayerTreeGroup)
-            and parent.customProperty(_GROUP_PUBLICATION_ID_KEY) == publication_id
+            and parent.customProperty(GROUP_PUBLICATION_ID_KEY) == publication_id
         ):
             continue
         roots.append(group)
@@ -440,7 +488,7 @@ def set_opened_publication_version(
         ):
             stamp_publication_version(layer, version)
     for group in find_publication_root_groups(project_id, publication_id):
-        group.setCustomProperty(_PUBLICATION_VERSION_KEY, version)
+        group.setCustomProperty(PUBLICATION_VERSION_KEY, version)
 
 
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
@@ -466,28 +514,32 @@ def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
     return find(root)
 
 
-def add_layer_to_group(layer: QgsMapLayer, group: QgsLayerTreeGroup) -> None:
-    """Add *layer* to *group*, replacing an existing layer with the same source."""
+def add_layer_to_group(
+    layer: QgsMapLayer, group: QgsLayerTreeGroup, order_key: tuple[int, str]
+) -> None:
+    """Add *layer* to *group* at the position given by *order_key*.
+
+    An existing layer with the same name and source is replaced. Children
+    without an order key are never moved.
+    """
     project = QgsProject.instance()
     assert project is not None
 
-    existing_layers = []
     for child in group.children():
         if isinstance(child, QgsLayerTreeLayer):
-            child_layer = child.layer()
-            if child_layer is not None:
-                existing_layers.append(child_layer)
-    insert_index = len(group.children())
-    for existing in existing_layers:
-        if existing.name() == layer.name() and existing.source() == layer.source():
-            node = group.findLayer(existing.id())
-            if node:
-                parent = node.parent()
-                assert parent is not None
-                insert_index = parent.children().index(node)
-            project.removeMapLayer(existing.id())
-            break
+            existing = child.layer()
+            if (
+                existing is not None
+                and existing.name() == layer.name()
+                and existing.source() == layer.source()
+            ):
+                project.removeMapLayer(existing.id())
+                break
 
+    set_order_key(layer, order_key)
+    insert_index = order_key_insert_index(
+        [node_order_key(child) for child in group.children()], order_key
+    )
     project.addMapLayer(layer, False)
     group.insertLayer(insert_index, layer)
 
@@ -549,7 +601,7 @@ def open_rana_file_raster(
     # the style so the stale flags are not what remains.
     set_rana_refs(layer, ref)
     attach_dirty_tracking(layer)
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, (0, display_name.lower()))
     return layer
 
 
@@ -572,6 +624,7 @@ def open_rana_publication_wms(
     href: str,
     layer_info: dict,
     parents: list[PathSegment],
+    layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
 ) -> Optional[QgsRasterLayer]:
@@ -589,7 +642,7 @@ def open_rana_publication_wms(
         ):
             parent.removeChildNode(group)
         return None
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, publication_order_key(layer_segment))
     ref.apply_to(layer)
     stamp_publication_version(layer, publication_version)
     return layer
@@ -623,7 +676,7 @@ def open_rana_file_wms(
             continue
         layer = build_wms_layer(wms_link["href"], layer_info)
         if layer.isValid():
-            add_layer_to_group(layer, group)
+            add_layer_to_group(layer, group, (0, layer.name().lower()))
             opened_layers.append(layer)
     return opened_layers
 
@@ -633,6 +686,7 @@ def open_vector_layer_from_file(
     layer_in_file: str,
     display_name: str,
     group: QgsLayerTreeGroup,
+    order_key: tuple[int, str],
     qml_path: Optional[Path] = None,
 ) -> Optional[QgsVectorLayer]:
     """Construct an OGR vector layer, apply its QML, and add it to a group.
@@ -657,7 +711,7 @@ def open_vector_layer_from_file(
     if qml_path.exists():
         strip_rana_properties_from_qml(qml_path)
         layer.loadNamedStyle(str(qml_path))
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, order_key)
     return layer
 
 
@@ -675,6 +729,7 @@ def open_rana_file_vector_layer(
         layer_name,
         layer_name,
         group,
+        (0, layer_name.lower()),
     )
     if layer is not None:
         set_rana_refs(layer, ref)
@@ -686,6 +741,7 @@ def open_rana_publication_vector_layer(
     local_file_path: str,
     display_name: str,
     parents: list[PathSegment],
+    layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
     qml_path: Path,
@@ -706,6 +762,7 @@ def open_rana_publication_vector_layer(
         ref.layer_in_file,
         display_name,
         group,
+        publication_order_key(layer_segment),
         qml_path,
     )
     if layer is not None:
@@ -720,6 +777,7 @@ def open_rana_publication_raster(
     local_file_path: str,
     display_name: str,
     parents: list[PathSegment],
+    layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
     qml_path: Path,
@@ -736,7 +794,7 @@ def open_rana_publication_raster(
     layer = open_raster_layer_from_file(local_file_path, display_name, group, qml_path)
     if layer is None:
         return None
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, publication_order_key(layer_segment))
     ref.apply_to(layer)
     stamp_publication_version(layer, publication_version)
     attach_style_dirty_tracking(layer)
@@ -762,14 +820,13 @@ def open_rana_vector_layers(
 
 def open_rana_schematisation(
     communication: "UICommunication",
-    project_name: str,
     project_id: str,
     local_schematisation: "LocalSchematisation | None",
     revision_number: int,
     wip_replace_requested: bool,
+    parents: list[str],
+    group_name: str,
     geopackage_filepath: str | None = None,
-    parents: list[str] | None = None,
-    group_name: str | None = None,
 ) -> None:
     """Open a downloaded schematisation in the schematisation editor."""
     communication.clear_message_bar()
@@ -778,36 +835,70 @@ def open_rana_schematisation(
         return
 
     assert revision_number in local_schematisation.revisions
-    group_parents = parents or [project_name]
-    # Pre-create the hierarchy because the editor creates groups by name only.
-    # The canonical leaf name is passed separately; Rana still adopts the
-    # hierarchy to attach its metadata.
-    project = QgsProject.instance()
-    assert project is not None
     schematisation_id = (
         local_schematisation.id
         if hasattr(local_schematisation, "id")
         else local_schematisation.schematisation_id
-    )
-    group_name = load_local_schematisation(
-        communication,
-        local_schematisation=local_schematisation.wip_revision
-        if wip_replace_requested
-        else local_schematisation.revisions[revision_number],
-        action=BuildOptionActions.DOWNLOADED,
-        custom_geopackage_filepath=geopackage_filepath,
-        parents=group_parents,
-        group_name=group_name,
     )
     revision = (
         local_schematisation.wip_revision
         if wip_replace_requested
         else local_schematisation.revisions[revision_number]
     )
-    if group_name is not None:
-        group = find_or_create_rana_file_group(group_parents + [group_name], project_id)
+    # The schematisation editor creates the group itself, so pass the index at
+    # which it should be created. The group can't be moved afterwards: detaching
+    # a group from the layer tree makes QGIS remove its layers from the project.
+    gpkg_path = geopackage_filepath or revision.schematisation_db_filepath
+    if not gpkg_path:
+        communication.bar_warn(
+            f"No schematisation database found for revision {revision_number}."
+        )
+        return
+    order_key = (1, group_name.lower())
+    parent_group = find_or_create_rana_file_group(
+        parents, project_id, leaf_is_file=False
+    )
+    # The editor first removes an existing group with the same name or for the
+    # same gpkg, so leave that group out when computing the index. Paths are
+    # compared with os.path.normpath because that is how the editor compares them.
+    loaded_path = os.path.normpath(gpkg_path)
+    sibling_keys = []
+    for child in parent_group.children():
+        editor_path = child.customProperty(SCHEMATISATION_EDITOR_GPKG_PATH_KEY)
+        if child.name() == group_name or (
+            editor_path and os.path.normpath(editor_path) == loaded_path
+        ):
+            continue
+        sibling_keys.append(node_order_key(child))
+    group_index = order_key_insert_index(sibling_keys, order_key)
+    # After removing the existing group, the editor also removes its parent groups
+    # that became empty, and then recreates them at the end without Rana metadata.
+    # A temporary empty group keeps the parents non-empty so they stay in place.
+    placeholder = parent_group.addGroup("")
+    assert placeholder is not None
+    try:
+        loaded_group_name = load_local_schematisation(
+            communication,
+            local_schematisation=revision,
+            action=BuildOptionActions.DOWNLOADED,
+            custom_geopackage_filepath=geopackage_filepath,
+            parents=parents,
+            group_name=group_name,
+            group_index=group_index,
+        )
+    finally:
+        parent_group.removeChildNode(placeholder)
+    if loaded_group_name is not None:
+        group = find_or_create_rana_file_group(
+            parents + [loaded_group_name], project_id
+        )
+        # An editor without group_index support appends the group. Only key it
+        # when it ended up at its keyed position, so that later insertions don't
+        # treat a misplaced group as a reference point.
+        if parent_group.children().index(group) == group_index:
+            set_order_key(group, order_key)
         group.setCustomProperty(GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
-        group.setCustomProperty(_GROUP_REVISION_NUMBER_KEY, revision_number)
+        group.setCustomProperty(GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(
             "rana/schematisation_db_filepath", revision.schematisation_db_filepath
         )

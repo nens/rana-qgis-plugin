@@ -1,3 +1,4 @@
+import inspect
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,127 +10,101 @@ from rana_qgis_plugin.simulation.utils import (
 )
 
 
-@pytest.fixture
-def load_schematisation():
+def make_editor(load):
+    editor = MagicMock()
+    editor.load_schematisation = load
+    return editor
+
+
+def load_with_editor(load, **kwargs):
     communication = MagicMock()
     local_schematisation = MagicMock()
     local_schematisation.schematisation_db_filepath = "/tmp/model.gpkg"
-    editor = MagicMock()
     with patch(
-        "rana_qgis_plugin.simulation.utils.get_plugin_instance", return_value=editor
+        "rana_qgis_plugin.simulation.utils.get_plugin_instance",
+        return_value=make_editor(load),
     ):
-        yield communication, local_schematisation, editor
+        result = load_local_schematisation(
+            communication, local_schematisation, **kwargs
+        )
+    return result, communication
 
 
-def test_load_local_schematisation_passes_group_name(load_schematisation):
-    communication, local_schematisation, editor = load_schematisation
-    editor.load_schematisation.return_value = "Canonical name"
+def test_load_local_schematisation_passes_all_supported_arguments():
+    load = MagicMock(return_value="Canonical name")
+    load.__signature__ = inspect.Signature(
+        [
+            inspect.Parameter("model_gpkg", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            inspect.Parameter("parents", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            inspect.Parameter("group_name", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            inspect.Parameter("group_index", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ]
+    )
 
-    result = load_local_schematisation(
-        communication,
-        local_schematisation,
-        parents=["Project"],
-        group_name="Canonical name",
+    result, communication = load_with_editor(
+        load, parents=["Project"], group_name="Canonical name", group_index=2
     )
 
     assert result == "Canonical name"
-    editor.load_schematisation.assert_called_once_with(
-        "/tmp/model.gpkg", parents=["Project"], group_name="Canonical name"
-    )
-
-
-def test_load_local_schematisation_retries_without_unsupported_group_name(
-    load_schematisation,
-):
-    communication, local_schematisation, editor = load_schematisation
-    editor.load_schematisation.side_effect = [
-        TypeError("unexpected keyword argument 'group_name'"),
-        "Legacy name",
-    ]
-
-    result = load_local_schematisation(
-        communication,
-        local_schematisation,
+    load.assert_called_once_with(
+        "/tmp/model.gpkg",
         parents=["Project"],
         group_name="Canonical name",
+        group_index=2,
     )
-
-    assert result == "Legacy name"
-    assert editor.load_schematisation.call_args_list == [
-        (
-            ("/tmp/model.gpkg",),
-            {"parents": ["Project"], "group_name": "Canonical name"},
-        ),
-        (("/tmp/model.gpkg",), {"parents": ["Project"]}),
-    ]
     communication.show_warn.assert_not_called()
 
 
-def test_load_local_schematisation_retries_path_only_for_legacy_parents_api(
-    load_schematisation,
-):
-    communication, local_schematisation, editor = load_schematisation
-    editor.load_schematisation.side_effect = [
-        TypeError("unexpected keyword argument 'group_name'"),
-        TypeError("unexpected keyword argument 'parents'"),
-        "Legacy name",
-    ]
+def test_load_local_schematisation_warns_and_omits_unsupported_group_index_and_name():
+    calls = []
 
-    result = load_local_schematisation(
-        communication,
-        local_schematisation,
-        parents=["Project"],
-        group_name="Canonical name",
+    def load(model_gpkg=None, parents=None):
+        calls.append((model_gpkg, parents))
+        return "Legacy name"
+
+    result, communication = load_with_editor(
+        load, parents=["Project"], group_name="Canonical name", group_index=2
     )
 
     assert result == "Legacy name"
-    assert editor.load_schematisation.call_args_list == [
-        (
-            ("/tmp/model.gpkg",),
-            {"parents": ["Project"], "group_name": "Canonical name"},
-        ),
-        (("/tmp/model.gpkg",), {"parents": ["Project"]}),
-        (("/tmp/model.gpkg",), {}),
-    ]
+    assert calls == [("/tmp/model.gpkg", ["Project"])]
     communication.show_warn.assert_called_once()
 
 
-def test_load_local_schematisation_reraises_unrelated_type_error(
-    load_schematisation,
-):
-    communication, local_schematisation, editor = load_schematisation
-    editor.load_schematisation.side_effect = TypeError("invalid layer state")
+def test_load_local_schematisation_omits_group_index_when_none():
+    calls = []
+
+    def load(model_gpkg=None, parents=None, group_name=None, group_index=None):
+        calls.append({"parents": parents, "group_index": group_index})
+        return "Name"
+
+    load_with_editor(load, parents=["Project"], group_name="Name")
+
+    assert calls == [{"parents": ["Project"], "group_index": None}]
+
+
+def test_load_local_schematisation_warns_for_legacy_editor_without_parents():
+    calls = []
+
+    def load(model_gpkg=None):
+        calls.append(model_gpkg)
+        return "Legacy name"
+
+    result, communication = load_with_editor(
+        load, parents=["Project"], group_name="Canonical name", group_index=2
+    )
+
+    assert result == "Legacy name"
+    assert calls == ["/tmp/model.gpkg"]
+    communication.show_warn.assert_called_once()
+
+
+def test_load_local_schematisation_propagates_editor_type_error():
+    def load(model_gpkg=None, parents=None):
+        raise TypeError("invalid layer state")
 
     with pytest.raises(TypeError, match="invalid layer state"):
-        load_local_schematisation(
-            communication,
-            local_schematisation,
-            parents=["Project"],
-            group_name="Canonical name",
-        )
-
-    editor.load_schematisation.assert_called_once()
-
-
-def test_load_local_schematisation_keeps_parents_fallback_without_group_name(
-    load_schematisation,
-):
-    communication, local_schematisation, editor = load_schematisation
-    editor.load_schematisation.side_effect = [
-        TypeError("unexpected keyword argument 'parents'"),
-        "Legacy name",
-    ]
-
-    result = load_local_schematisation(
-        communication,
-        local_schematisation,
-        parents=["Project"],
-    )
-
-    assert result == "Legacy name"
-    editor.load_schematisation.assert_any_call("/tmp/model.gpkg", parents=["Project"])
-    editor.load_schematisation.assert_any_call("/tmp/model.gpkg")
-    communication.show_warn.assert_called_once()
+        load_with_editor(load, parents=["Project"])
 
 
 def test_download_required_files_removes_revision_directory_on_failure(tmp_path):

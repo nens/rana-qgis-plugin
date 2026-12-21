@@ -55,8 +55,10 @@ revision, or cancel.
 After loading, the top-level group is tagged with:
 
 - `rana/schematisation_id`;
-- `rana/revision_number`; and
-- `rana/schematisation_db_filepath`.
+- `rana/revision_number`;
+- `rana/schematisation_db_filepath`; and
+- `rana/order_key`, which places the group among its sibling files (see
+  [Layer order](#layer-order)).
 
 That group receives a **Save revision** action in the layer panel. The action
 handles unsaved edits in the open schematisation layers and uploads the local
@@ -114,12 +116,41 @@ publications of a project; the groups below carry `rana/project_id` and
 `<index>:<name>`, the same segments as the Browser items, so same-named
 sibling maps or folders stay separate groups. The publication group carries
 `rana/publication_version`, the version of the most recent open; the groups
-below it carry none. Re-opening a layer replaces it in place.
+below it carry none. Re-opening a layer replaces it and places it by its order
+key (see [Layer order](#layer-order)).
 
 Vector files use the OGR provider and a `path|layername=...` data-source URI.
 Raster files create one `QgsRasterLayer`. If downloaded QML styling is
 available, it is applied while the layer is created: files opened from the Files
 tree use the sidecar next to the file, publication layers an explicit `qml_path`.
+
+### Layer order
+
+Each file is downloaded by its own `DownloadTask`, and its layers are added to
+the layer panel when that task completes. Downloads run in parallel, so they
+finish in any order, and appending would show the files in completion order
+rather than the order of the Browser. Every Rana-created group and layer
+therefore carries a **sibling order key**, and is inserted before the first
+sibling with a greater key instead of at the end.
+
+
+Every key is an `(int, str)` tuple, so two keys can always be compared. It is
+stored as JSON in the `rana/order_key` property and is derived from the data
+the Browser sorts by:
+
+| Node | Key |
+|---|---|
+| project group, publication group | `(0, name.lower())` |
+| `files`, `publications` group | `(0, "files")`, `(1, "publications")` |
+| folder group | `(0, name.lower())` |
+| file group, schematisation group | `(1, name.lower())` |
+| layer or table in a file | `(0, name.lower())` |
+| publication map, folder or layer | `(index, name.lower())`, from the segment key `<index>:<name>` |
+
+The keys are built such that sorting follows that in the Rana datasource:
+* files: alphabetically, with folders first
+* publications: order as returned by the BE
+
 
 ## Rana references
 
