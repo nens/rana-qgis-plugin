@@ -127,7 +127,13 @@ def project_visibility_file() -> Path:
 
 
 def read_project_visibility() -> dict[str, dict[str, bool]]:
-    """Read the visibility store, dropping invalid scopes."""
+    """Read the visibility store.
+
+    Invalid scopes are dropped entirely, but a malformed entry within an
+    otherwise valid scope is dropped on its own: the project it belongs to
+    is then treated as unlisted, falling back to the current auto-add
+    default instead of losing every other entry in that scope.
+    """
     path = project_visibility_file()
     if not path.exists():
         return {}
@@ -143,12 +149,25 @@ def read_project_visibility() -> dict[str, dict[str, bool]]:
         plugin_log_warn(f"Ignoring invalid project visibility data in {path}")
         return {}
 
-    return {
-        key: visibility
-        for key, visibility in data.items()
-        if isinstance(visibility, dict)
-        and all(isinstance(visible, bool) for visible in visibility.values())
-    }
+    visibility: dict[str, dict[str, bool]] = {}
+
+    for key, scope in data.items():
+        if not isinstance(key, str) or not isinstance(scope, dict):
+            plugin_log_warn(
+                f"Ignoring invalid project visibility scope {key!r} in {path}"
+            )
+            continue
+        entries = {
+            project_id: visible
+            for project_id, visible in scope.items()
+            if isinstance(project_id, str) and isinstance(visible, bool)
+        }
+        if len(entries) != len(scope):
+            plugin_log_warn(
+                f"Dropped invalid project visibility entries for scope {key!r} in {path}"
+            )
+        visibility[key] = entries
+    return visibility
 
 
 def visibility_key(base_url: str, tenant_id: str) -> str:

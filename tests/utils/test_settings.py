@@ -203,6 +203,26 @@ def test_project_visibility_malformed_scopes_are_ignored(visibility_file):
     assert get_project_visibility(OTHER_BASE, TENANT) == {}
 
 
+def test_project_visibility_drops_only_the_malformed_entry_in_a_scope(
+    visibility_file,
+):
+    """A bad entry doesn't take the rest of its scope down with it."""
+    visibility_file.parent.mkdir()
+    visibility_file.write_text(
+        json.dumps(
+            {
+                f"{BASE_URL}|{TENANT}": {
+                    "p1": True,
+                    "p2": False,
+                    "p3": "yes",  # non-bool value, dropped
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert get_project_visibility(BASE_URL, TENANT) == {"p1": True, "p2": False}
+
+
 def test_set_project_visibility_scopes_are_isolated(visibility_file):
     set_project_visibility(BASE_URL, TENANT, {"a": True})
     set_project_visibility(BASE_URL, OTHER_TENANT, {"b": False})
