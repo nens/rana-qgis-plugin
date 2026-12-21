@@ -246,6 +246,13 @@ sequenceDiagram
   accumulated in `_pending_changes` via `SyncChanges.merge`. Only the actual
   prompt is deferred, via a zero-delay `QTimer`, so the whole cascade
   resolves to a **single** prompt once it has finished emitting.
+- A layer-tree move (dragging a node in the Layers panel) is reported as an
+  insert of a clone followed by a removal of the original, so it also triggers
+  `willRemoveChildren`. The flush therefore checks, at the deferred point,
+  whether each queued layer ID is still in the tree (`layerTreeRoot().findLayer`).
+  If all queued layers are still present, the batch is a move: it is discarded
+  (style snapshots released), no prompt is shown, and the IDs are released from
+  `_prompted_layer_ids`. If any queued layer is gone, the whole batch prompts as before.
 - `_prompted_layer_ids` deduplicates across both entry points and across a
   multi-notification cascade, so the same layer is never queued twice for
   one removal.

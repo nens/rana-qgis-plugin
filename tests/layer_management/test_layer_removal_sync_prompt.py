@@ -119,7 +119,7 @@ def test_tree_removal_clears_prompted_ids_for_removed_sibling_only(qgis_applicat
         root.removeChildNode(groups[1])
         qgis_application.processEvents()
 
-        assert prompt._prompted_layer_ids == {first_id, last_id}
+        assert prompt._prompted_layer_ids == set()
         prompt.disconnect()
 
 
@@ -252,3 +252,172 @@ def test_removing_publication_group_prompts_once_for_all_dirty_layers(
 
     assert len(communication.shown) == 1
     assert dispatched_node_paths(sync) == ["0:first", "1:second"]
+
+
+def test_moving_dirty_layer_node_within_file_group_does_not_prompt(qgis_application):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    assert root is not None
+    layer = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "dirty", "memory"), "dirty.gpkg"
+    )
+    layer.setCustomProperty("rana/data_sync_state", "dirty")
+    project.addMapLayer(layer, False)
+    group = add_file_group(root, "dirty-file", layer)
+    with make_layer_removal_prompt(project, SYNC_NOW) as (prompt, communication, sync):
+        prompt.connect()
+        try:
+            node = group.findLayer(layer.id())
+            # Same as QgsLayerTreeModel drop: insert a clone, then remove the original.
+            group.insertChildNode(0, node.clone())
+            group.removeChildNode(node)
+            qgis_application.processEvents()
+
+            assert communication.shown == []
+            assert sync.data_groups == []
+            assert layer.id() not in prompt._prompted_layer_ids
+        finally:
+            prompt.disconnect()
+
+
+def test_real_removal_after_layer_node_move_still_prompts(qgis_application):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    assert root is not None
+    layer = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "dirty", "memory"), "dirty.gpkg"
+    )
+    layer.setCustomProperty("rana/data_sync_state", "dirty")
+    project.addMapLayer(layer, False)
+    group = add_file_group(root, "dirty-file", layer)
+    with make_layer_removal_prompt(project, SYNC_NOW) as (prompt, communication, sync):
+        prompt.connect()
+        try:
+            node = group.findLayer(layer.id())
+            group.insertChildNode(0, node.clone())
+            group.removeChildNode(node)
+            qgis_application.processEvents()
+            assert communication.shown == []
+
+            project.removeMapLayer(layer.id())
+            qgis_application.processEvents()
+
+            assert len(communication.shown) == 1
+            assert sync.data_groups == ["dirty.gpkg"]
+        finally:
+            prompt.disconnect()
+
+
+def test_sibling_still_in_tree_prompts_again_when_removed_later(qgis_application):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    assert root is not None
+    group = root.addGroup("dirty-file")
+    assert group is not None
+    first = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "first", "memory"), "dirty.gpkg"
+    )
+    second = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "second", "memory"), "dirty.gpkg"
+    )
+    project.addMapLayer(first, False)
+    project.addMapLayer(second, False)
+    group.addLayer(first)
+    group.addLayer(second)
+    first.setCustomProperty("rana/data_sync_state", "dirty")
+    second.setCustomProperty("rana/data_sync_state", "dirty")
+    with make_layer_removal_prompt(project, CONTINUE_WITHOUT_SYNCING) as (
+        prompt,
+        communication,
+        _sync,
+    ):
+        prompt.connect()
+        try:
+            project.removeMapLayer(first.id())
+            qgis_application.processEvents()
+            assert len(communication.shown) == 1
+
+            project.removeMapLayer(second.id())
+            qgis_application.processEvents()
+            assert len(communication.shown) == 2
+        finally:
+            prompt.disconnect()
+
+
+def test_same_file_layer_in_other_group_prompts_again_when_removed_later(
+    qgis_application,
+):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    assert root is not None
+    first_group = root.addGroup("first-group")
+    second_group = root.addGroup("second-group")
+    first = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "first", "memory"), "dirty.gpkg"
+    )
+    second = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "second", "memory"), "dirty.gpkg"
+    )
+    project.addMapLayer(first, False)
+    project.addMapLayer(second, False)
+    first_group.addLayer(first)
+    second_group.addLayer(second)
+    first.setCustomProperty("rana/data_sync_state", "dirty")
+    second.setCustomProperty("rana/data_sync_state", "dirty")
+    with make_layer_removal_prompt(project, CONTINUE_WITHOUT_SYNCING) as (
+        prompt,
+        communication,
+        _sync,
+    ):
+        prompt.connect()
+        try:
+            project.removeMapLayer(first.id())
+            qgis_application.processEvents()
+            assert len(communication.shown) == 1
+
+            project.removeMapLayer(second.id())
+            qgis_application.processEvents()
+            assert len(communication.shown) == 2
+        finally:
+            prompt.disconnect()
+
+
+def test_immediate_prompt_while_layer_node_still_attached_prompts_once(
+    qgis_application,
+):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    assert root is not None
+    group = root.addGroup("dirty-file")
+    assert group is not None
+    first = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "first", "memory"), "dirty.gpkg"
+    )
+    second = make_linked_layer(
+        QgsVectorLayer("Point?crs=EPSG:4326", "second", "memory"), "dirty.gpkg"
+    )
+    project.addMapLayer(first, False)
+    project.addMapLayer(second, False)
+    group.addLayer(first)
+    group.addLayer(second)
+    first.setCustomProperty("rana/data_sync_state", "dirty")
+    second.setCustomProperty("rana/data_sync_state", "dirty")
+    with make_layer_removal_prompt(project, CONTINUE_WITHOUT_SYNCING) as (
+        prompt,
+        communication,
+        _sync,
+    ):
+        prompt.connect()
+        try:
+            prompt.on_layers_will_be_removed([first.id()])
+            assert len(communication.shown) == 1
+
+            project.removeMapLayer(first.id())
+            qgis_application.processEvents()
+            assert len(communication.shown) == 1
+
+            project.removeMapLayer(second.id())
+            qgis_application.processEvents()
+            assert len(communication.shown) == 2
+        finally:
+            prompt.disconnect()
