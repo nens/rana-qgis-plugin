@@ -138,10 +138,27 @@ cross-cutting tests no other task has.
 - Downloads are not made to complete in order; no task touches
   `DownloadTask` or the task manager.
 
+## Notes (Task 4 reuse check)
+
+- Outcome B: `threedi_schematisation_editor` `UserLayerManager.create_groups`
+  removes existing groups and always appends a fresh main group via
+  `create_tree_group`, so pre-created leaves are not reused.
+- Moving the group after load is not possible: detaching a group makes
+  `QgsLayerTreeRegistryBridge` queue removal of its layers from the project,
+  leaving the group empty.
+- Resolution: the editor (branch `feat_452_support_rdc_layer_management`)
+  takes `group_index: int | None` and creates the group at that index after
+  its own `remove_groups()`. We compute the index from sibling order keys,
+  excluding any group the editor will remove itself (same name or same gpkg
+  path), and only tag the group afterwards. Plain data only; no callbacks
+  between plugins.
+- `load_local_schematisation` checks the editor signature once with
+  `inspect.signature` instead of chained `TypeError` fallbacks.
+
 ## Progress
 
 - [x] Task 1: Order-key and insertion helpers
 - [x] Task 2: Insert groups by key
 - [x] Task 3: Insert layers by key
-- [ ] Task 4: Order the schematisation group
+- [x] Task 4: Order the schematisation group
 - [ ] Task 5: Cross-cutting ordering tests

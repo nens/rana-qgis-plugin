@@ -1,4 +1,5 @@
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar, cast
@@ -48,6 +49,9 @@ GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
 PUBLICATION_VERSION_KEY = "rana/publication_version"
 PUBLICATION_SHARED_DEPTH = 2
 ORDER_KEY_PROPERTY = "rana/order_key"
+# Property the schematisation editor stores on its group; see its
+# SCHEMATISATION_GPKG_PATH_KEY.
+SCHEMATISATION_EDITOR_GPKG_PATH_KEY = "threedi_schematisation_editor/model_gpkg_path"
 RANA_REF_KIND_KEY = "rana/ref_kind"
 
 
@@ -808,14 +812,13 @@ def open_rana_vector_layers(
 
 def open_rana_schematisation(
     communication: "UICommunication",
-    project_name: str,
     project_id: str,
     local_schematisation: "LocalSchematisation | None",
     revision_number: int,
     wip_replace_requested: bool,
+    parents: list[str],
+    group_name: str,
     geopackage_filepath: str | None = None,
-    parents: list[str] | None = None,
-    group_name: str | None = None,
 ) -> None:
     """Open a downloaded schematisation in the schematisation editor."""
     communication.clear_message_bar()
@@ -824,34 +827,51 @@ def open_rana_schematisation(
         return
 
     assert revision_number in local_schematisation.revisions
-    group_parents = parents or [project_name]
-    # Pre-create the hierarchy because the editor creates groups by name only.
-    # The canonical leaf name is passed separately; Rana still adopts the
-    # hierarchy to attach its metadata.
-    project = QgsProject.instance()
-    assert project is not None
     schematisation_id = (
         local_schematisation.id
         if hasattr(local_schematisation, "id")
         else local_schematisation.schematisation_id
-    )
-    group_name = load_local_schematisation(
-        communication,
-        local_schematisation=local_schematisation.wip_revision
-        if wip_replace_requested
-        else local_schematisation.revisions[revision_number],
-        action=BuildOptionActions.DOWNLOADED,
-        custom_geopackage_filepath=geopackage_filepath,
-        parents=group_parents,
-        group_name=group_name,
     )
     revision = (
         local_schematisation.wip_revision
         if wip_replace_requested
         else local_schematisation.revisions[revision_number]
     )
-    if group_name is not None:
-        group = find_or_create_rana_file_group(group_parents + [group_name], project_id)
+    # The schematisation editor creates the group itself, so pass the index at
+    # which it should be created. The group can't be moved afterwards: detaching
+    # a group from the layer tree makes QGIS remove its layers from the project.
+    order_key = (1, group_name.lower())
+    parent_group = find_or_create_rana_file_group(
+        parents, project_id, leaf_is_file=False
+    )
+    # The editor first removes an existing group with the same name or for the
+    # same gpkg, so leave that group out when computing the index. Paths are
+    # compared with os.path.normpath because that is how the editor compares them.
+    loaded_path = os.path.normpath(
+        geopackage_filepath or revision.schematisation_db_filepath
+    )
+    sibling_keys = []
+    for child in parent_group.children():
+        editor_path = child.customProperty(SCHEMATISATION_EDITOR_GPKG_PATH_KEY)
+        if child.name() == group_name or (
+            editor_path and os.path.normpath(editor_path) == loaded_path
+        ):
+            continue
+        sibling_keys.append(get_order_key(child))
+    loaded_group_name = load_local_schematisation(
+        communication,
+        local_schematisation=revision,
+        action=BuildOptionActions.DOWNLOADED,
+        custom_geopackage_filepath=geopackage_filepath,
+        parents=parents,
+        group_name=group_name,
+        group_index=order_key_insert_index(sibling_keys, order_key),
+    )
+    if loaded_group_name is not None:
+        group = find_or_create_rana_file_group(
+            parents + [loaded_group_name], project_id
+        )
+        set_order_key(group, order_key)
         group.setCustomProperty(GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
         group.setCustomProperty(GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(

@@ -3,6 +3,7 @@ from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 from qgis.core import Qgis, QgsLayerTreeGroup, QgsProject, QgsVectorLayer
+from qgis.PyQt.QtCore import QCoreApplication
 
 import rana_qgis_plugin.layer_management.layer_manager as lm
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
@@ -747,7 +748,6 @@ def test_open_rana_schematisation_tags_loaded_group(
         load.return_value = "Rana schematisation: schema"
         lm.open_rana_schematisation(
             Mock(),
-            "Project",
             "project-id",
             local_schematisation,
             7,
@@ -773,6 +773,124 @@ def test_open_rana_schematisation_tags_loaded_group(
         "folder",
     ]
     assert load.call_args.kwargs["group_name"] == "schema"
+
+
+def make_editor_load(removes_existing_named=None):
+    layers = []
+
+    def editor_load(communication, parents, group_name, group_index=None, **kwargs):
+        parent = lm.find_or_create_rana_file_group(parents, "project-id")
+        if removes_existing_named is not None:
+            existing = parent.findGroup(removes_existing_named)
+            if existing is not None:
+                parent.removeChildNode(existing)
+        group = QgsLayerTreeGroup(group_name)
+        children = parent.children()
+        parent.insertChildNode(
+            len(children) if group_index is None else min(group_index, len(children)),
+            group,
+        )
+        layer = QgsVectorLayer("Point?crs=EPSG:4326", "editor layer", "memory")
+        QgsProject.instance().addMapLayer(layer, False)
+        group.addLayer(layer)
+        layers.append(layer)
+        return group_name
+
+    return editor_load, layers
+
+
+def open_with_editor(editor_load):
+    revision = Mock()
+    type(revision).schematisation_db_filepath = PropertyMock(
+        return_value="/tmp/schema.gpkg"
+    )
+    local_schematisation = type(
+        "LocalSchematisation",
+        (),
+        {"id": 42, "revisions": {7: revision}, "wip_revision": None},
+    )()
+    with patch.object(lm, "load_local_schematisation", side_effect=editor_load):
+        lm.open_rana_schematisation(
+            Mock(),
+            "project-id",
+            local_schematisation,
+            7,
+            wip_replace_requested=False,
+            parents=["Project", "files", "folder"],
+            group_name="mmm.gpkg",
+        )
+    QCoreApplication.processEvents()
+    return lm.find_or_create_rana_file_group(
+        ["Project", "files", "folder"], "project-id"
+    )
+
+
+def test_open_rana_schematisation_is_ordered_among_file_groups():
+    folder = ["Project", "files", "folder"]
+    lm.find_or_create_rana_file_group(folder, "project-id")
+    for name in ["aaa", "zzz"]:
+        lm.find_or_create_rana_file_group([*folder, name], "project-id")
+    editor_load, layers = make_editor_load()
+
+    folder_group = open_with_editor(editor_load)
+
+    names = [child.name() for child in folder_group.children()]
+    assert names == ["aaa", "mmm.gpkg", "zzz"]
+    group = folder_group.findGroup("mmm.gpkg")
+    assert group is not None
+    assert QgsProject.instance().mapLayer(layers[0].id()) is not None
+    assert [node.layer() for node in group.findLayers()] == layers
+
+
+def test_open_rana_schematisation_reopen_ignores_group_the_editor_removes():
+    folder = ["Project", "files", "folder"]
+    lm.find_or_create_rana_file_group(folder, "project-id")
+    for name in ["aaa", "bbb", "zzz"]:
+        lm.find_or_create_rana_file_group([*folder, name], "project-id")
+    parent = lm.find_or_create_rana_file_group(folder, "project-id")
+    parent.insertChildNode(1, QgsLayerTreeGroup("mmm.gpkg"))
+    editor_load, layers = make_editor_load(removes_existing_named="mmm.gpkg")
+
+    folder_group = open_with_editor(editor_load)
+
+    names = [child.name() for child in folder_group.children()]
+    assert names == ["aaa", "bbb", "mmm.gpkg", "zzz"]
+    assert QgsProject.instance().mapLayer(layers[0].id()) is not None
+
+
+def test_open_rana_schematisation_new_folder_is_keyed_as_folder():
+    revision = Mock()
+    type(revision).schematisation_db_filepath = PropertyMock(
+        return_value="/tmp/schema.gpkg"
+    )
+    local_schematisation = type(
+        "LocalSchematisation",
+        (),
+        {"id": 42, "revisions": {7: revision}, "wip_revision": None},
+    )()
+    lm.find_or_create_rana_file_group(["Project", "files", "aaa.gpkg"], "project-id")
+
+    def editor_load(communication, parents, group_name, **kwargs):
+        parent = lm.find_or_create_rana_file_group(
+            parents, "project-id", leaf_is_file=False
+        )
+        parent.addGroup(group_name)
+        return group_name
+
+    with patch.object(lm, "load_local_schematisation", side_effect=editor_load):
+        lm.open_rana_schematisation(
+            Mock(),
+            "project-id",
+            local_schematisation,
+            7,
+            wip_replace_requested=False,
+            parents=["Project", "files", "zzz_folder"],
+            group_name="mmm.gpkg",
+        )
+
+    files_group = lm.find_or_create_rana_file_group(["Project", "files"], "project-id")
+    names = [child.name() for child in files_group.children()]
+    assert names == ["zzz_folder", "aaa.gpkg"]
 
 
 def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):

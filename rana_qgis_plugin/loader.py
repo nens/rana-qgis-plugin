@@ -3410,7 +3410,6 @@ class Loader(QObject):
             )
             open_rana_schematisation(
                 self.communication,
-                project_name,
                 request.project["id"],
                 download_context.local_schematisation,
                 revision_number,
