@@ -187,6 +187,42 @@ def test_build_layer_items_preserves_api_order(qgis_application):
     assert isinstance(items[0], RanaPublicationLayerDataItem)
 
 
+def test_build_layer_items_sort_keys_keep_api_order_beyond_nine_items(qgis_application):
+    layers = [layer_node(f"Layer {index}") for index in range(12)]
+    files = {"file-id": {"id": "file-id", "data_type": "vector"}}
+
+    items = build_layer_items(
+        make_parent(), MagicMock(), layers, files, make_built_publication(), []
+    )
+
+    by_sort_key = sorted(items, key=lambda item: item.sortKey())
+    assert [item.name() for item in by_sort_key] == [f"Layer {i}" for i in range(12)]
+
+
+def test_map_sort_keys_keep_api_order_beyond_nine_maps(qgis_application):
+    version = {
+        "version": 1,
+        "maps": [
+            {"map_id": index, "name": f"Map {index}", "layers": []}
+            for index in range(12)
+        ],
+    }
+    with (
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_details",
+            return_value=version,
+        ),
+        patch(
+            "rana_qgis_plugin.data_items.publication_items.get_publication_version_files",
+            return_value={"items": []},
+        ),
+    ):
+        maps = make_publication_item().createChildren()
+
+    by_sort_key = sorted(maps, key=lambda item: item.sortKey())
+    assert [item.name() for item in by_sort_key] == [f"Map {i}" for i in range(12)]
+
+
 def test_same_name_folder_and_layer_get_unique_paths(qgis_application):
     parent = make_parent()
     layers = [folder_node("Same", []), layer_node("Same")]

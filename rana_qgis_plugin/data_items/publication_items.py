@@ -266,6 +266,15 @@ class RanaPublicationLayerDataItem(QgsDataItem):
         return [action]
 
 
+def publication_sort_key(index: int, name: str) -> str:
+    """Return the Browser sort key of a publication item.
+
+    The Browser compares sort keys as text, so the index is zero-padded to keep
+    item 10 after item 2 and the items in the order of the publication.
+    """
+    return f"{index:05d}:{name.lower()}"
+
+
 def build_layer_items(
     parent: QgsDataItem,
     loader: Loader,
@@ -311,7 +320,7 @@ def build_layer_items(
             )
         else:
             continue
-        children[-1].setSortKey(f"{index}:{name.lower()}")
+        children[-1].setSortKey(publication_sort_key(index, name))
     return children
 
 
@@ -608,7 +617,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 [PathSegment(map_key, map_data["name"])],
             ):
                 map_item.addChildItem(child)
-            map_item.setSortKey(f"{index}:{map_data['name'].lower()}")
+            map_item.setSortKey(publication_sort_key(index, map_data["name"]))
             maps.append(map_item)
         self.built_version = version["version"]
         return maps
