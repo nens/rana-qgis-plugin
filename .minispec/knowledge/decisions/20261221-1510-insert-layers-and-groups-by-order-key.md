@@ -109,9 +109,9 @@ siblings, with no special-cased index-preservation path.
 - Publication-embedded indices (`"{index}:{name}"`) are parsed into
   `(int, name.lower())` before comparison, not compared as raw strings.
   This avoids the lexicographic bug where `"10:x"` sorts before `"2:x"` as
-  text. The browser does compare these sort keys as strings, so for
-  publication items with 10+ siblings the panel follows the manifest
-  while the browser does not; fixing the browser is out of scope.
+  text. The browser compares its sort keys as strings, so the publication
+  items' sort keys are zero-padded (`publication_sort_key`); the Browser and
+  the panel then both follow the publication's order.
 
 ## Code References
 
@@ -121,7 +121,7 @@ siblings, with no special-cased index-preservation path.
   replaced: `layer_manager.py:185-213` (`_CANONICAL_GROUP_ORDER`,
   `add_group_in_canonical_order`)
 - Group lookup/creation to extend: `layer_manager.py:216-280`
-  (`find_or_create_groups`)
+  (`find_or_create_group`)
 
 ## Related Decisions
 

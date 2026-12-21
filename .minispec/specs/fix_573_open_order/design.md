@@ -1,6 +1,6 @@
 ---
 feature: fix_573_open_order
-status: planned
+status: done
 created: 2026-12-21
 decisions:
   - 20261221-1500-layer-order-key-derived-from-intrinsic-data
@@ -44,8 +44,8 @@ mechanism.
   same file.
 - **Schematisations:** the leaf group (`"<file> (#rev)"`) is created by
   the schematisation editor via `load_local_schematisation` and then
-  adopted by Rana (`layer_manager.py:792-813`). It sits among file groups
-  and should sort as a file. Its contents are out of scope.
+  adopted by Rana (`open_rana_schematisation`). It sits among file groups
+  and sorts as a file. Its contents are out of scope.
 - **Publications:** map and folder groups and layers *do* share parents,
   so groups and layers in a publication map/folder are compared against
   each other.
@@ -93,16 +93,29 @@ index is needed for them.
   is removed and re-inserted through the same path. `open_vector_layer_from_file`
   passes the key through, since it calls `add_layer_to_group` after loading
   the style (which wipes custom properties).
-- `find_or_create_groups` takes an order key per path segment and uses the
-  same insertion function when it creates a group.
-  `find_or_create_rana_file_group` computes the keys: folders `0`, the
-  leaf `1` when it is a file or schematisation. `find_or_create_publication_groups`
-  parses the segment keys. `add_group_in_canonical_order` and
+- `find_or_create_group` finds or creates one child group and, when it
+  creates it, inserts it with the same insertion function and stores its key.
+  `find_or_create_rana_file_group` and `find_or_create_publication_groups`
+  each walk their own path and compute the key per segment, so there is no
+  generic multi-segment walker. `find_or_create_rana_file_group` computes
+  the keys: folders `0`, the leaf `1` when it is a file or schematisation
+  (`leaf_is_file`). `find_or_create_publication_groups` parses the segment
+  keys and uses `project_id` alone as identity for the shared project and
+  `publications` groups. `add_group_in_canonical_order` and
   `_CANONICAL_GROUP_ORDER` are removed: `files`/`publications` ordering is
   covered by their keys.
-- Schematisations: the folder path and the leaf group are pre-created at
-  their keyed positions before `load_local_schematisation` runs, so the
-  editor finds them instead of appending new ones.
+- Schematisations: the schematisation editor always removes an existing
+  group for the same gpkg or name and appends a fresh one, so a pre-created
+  leaf would not be reused. The group also cannot be moved afterwards:
+  detaching a group makes `QgsLayerTreeRegistryBridge` queue the removal of
+  its layers from the project. Instead the editor takes a plain
+  `group_index` (`load_schematisation(..., group_index=)`) and creates the
+  group at that index, after its own removal of the old group.
+  `open_rana_schematisation` pre-creates the folder path (keyed as folders)
+  and computes the index from the sibling keys, leaving out the group the
+  editor is about to remove. `load_local_schematisation` passes only the
+  parameters the installed editor supports and warns when any of
+  `parents`, `group_name` or `group_index` is unsupported.
 
 ### Out of scope
 
@@ -115,9 +128,10 @@ index is needed for them.
 - Mixing publication versions: opening from a publication always uses one
   version with fixed content (a future ticket enforces this), so a
   replaced publication layer never changes its key.
-- The browser compares publication sort keys as strings, so `"10:x"`
-  displays before `"2:x"`. Our comparison parses the index as a number, so
-  it doesn't copy that bug. The browser itself is not fixed here.
+- The Browser compared publication sort keys as strings, so `"10:x"`
+  displayed before `"2:x"`. Its sort key is now zero-padded
+  (`publication_sort_key`), so it follows the publication's order like the
+  panel, whose comparison parses the index as a number.
 
 ## Edge Cases
 
@@ -156,6 +170,6 @@ index is needed for them.
 
 ## Open Questions
 
-- Whether `load_local_schematisation` reuses pre-created groups by name
-  (the comment at `layer_manager.py:782` suggests so). Verified in Task 4;
-  if not, the adopted group is moved into place after creation instead.
+- None. The schematisation editor needs the `group_index` parameter, which
+  is on its unreleased branch `feat_452_support_rdc_layer_management`; older
+  editors append the group at the end and the plugin warns.

@@ -112,9 +112,10 @@ ordering mechanism.
 - ✅ Publication layer ordering needs almost no new code: the path is
   already built by `publication_layer_path_and_ref`.
 - ✅ File/folder ordering reuses the exact convention QGIS's browser
-  already uses (`0:`/`1:` + lowercased name), so the two can't disagree
-  except for the known pre-existing lexicographic-index limitation (see
-  the companion insertion decision).
+  already uses (`0:`/`1:` + lowercased name), so the two can't disagree.
+  Publication sort keys are zero-padded so the Browser follows the
+  publication's order beyond nine items (see the companion insertion
+  decision).
 
 ### Negative
 

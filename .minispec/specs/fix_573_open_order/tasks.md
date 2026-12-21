@@ -1,6 +1,6 @@
 ---
 feature: fix_573_open_order
-status: planned
+status: done
 created: 2026-12-21
 chunk_size: adaptive
 total_tasks: 5
@@ -48,14 +48,16 @@ cross-cutting tests no other task has.
 
 #### Task 2: Insert groups by key
 - **Estimate:** ~70 lines
-- **Files:** `layer_manager.py:185-336` (`add_group_in_canonical_order`,
-  `_CANONICAL_GROUP_ORDER`, `find_or_create_groups`,
+- **Files:** `layer_manager.py` (`add_group_in_canonical_order`,
+  `_CANONICAL_GROUP_ORDER`, `find_or_create_group`,
   `find_or_create_rana_file_group`, `find_or_create_publication_groups`),
   `tests/test_layer_manager.py`
 - **Description:** This is the main fix for opening files.
-  - `find_or_create_groups` takes `order_keys` aligned with `parents`;
-    a newly created group is inserted via Task 1's insert index and gets
-    `rana/order_key`. Existing groups are not moved.
+  - `find_or_create_group(parent, segment, identity, order_key)` finds or
+    creates one child group; a newly created group is inserted via Task 1's
+    insert index and gets `rana/order_key`. Existing groups are not moved.
+    The two helpers below each walk their own path with it (no generic
+    multi-segment walker).
   - `find_or_create_rana_file_group(parents, project_id, leaf_is_file=True)`
     computes keys: project `(0, name)`, `files` `(0, "files")`, folders
     `(0, name)`, leaf `(1, name)` when `leaf_is_file`.
@@ -98,20 +100,24 @@ cross-cutting tests no other task has.
 
 #### Task 4: Order the schematisation group
 - **Estimate:** ~40 lines (incl. investigation)
-- **Files:** `layer_manager.py:763-813` (`open_rana_schematisation`),
-  possibly `loader.py:3400-3420`, `tests/test_layer_manager.py`
-- **Description:** Before `load_local_schematisation` runs, pre-create the
-  folder path and the leaf group at their keyed positions with
-  `find_or_create_rana_file_group(group_parents + [group_name], …)`, so the
-  leaf gets `(1, group_name.lower())`. First verify that the editor reuses
-  a pre-existing group with that name; if it doesn't, instead move the
-  adopted group to its keyed index after creation. Group contents are out
-  of scope.
+- **Files:** `layer_manager.py` (`open_rana_schematisation`),
+  `simulation/utils.py` (`load_local_schematisation`), the schematisation
+  editor (`load_schematisation`, `LayersManager.create_groups`),
+  `tests/test_layer_manager.py`
+- **Description:** The editor always creates its own group and appends it,
+  and the group cannot be moved afterwards (see Notes). So the editor takes
+  a plain `group_index` and creates the group there. `open_rana_schematisation`
+  pre-creates the folder path (`leaf_is_file=False`), computes the index
+  from the sibling keys without the group the editor will remove, and tags
+  the group with `(1, group_name.lower())` afterwards.
+  `load_local_schematisation` checks the editor's signature once instead of
+  chained `TypeError` fallbacks. Group contents are out of scope.
 - **Depends on:** Task 2
 - **Acceptance:** A schematisation group opened after file groups in the
-  same folder ends up at its browser position among them. Outcome of the
-  reuse check is recorded in this file's Notes.
-- **Evidence:** `pytest tests/test_layer_manager.py` passes; note present.
+  same folder ends up at its browser position among them, with its layers
+  intact; reopening a group the editor removes gives no off-by-one.
+- **Evidence:** `pytest tests/test_layer_manager.py` and the editor's tests
+  pass.
 
 ### Integration & Polish
 
