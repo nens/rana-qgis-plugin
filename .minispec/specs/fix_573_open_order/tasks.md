@@ -161,4 +161,4 @@ cross-cutting tests no other task has.
 - [x] Task 2: Insert groups by key
 - [x] Task 3: Insert layers by key
 - [x] Task 4: Order the schematisation group
-- [ ] Task 5: Cross-cutting ordering tests
+- [x] Task 5: Cross-cutting ordering tests

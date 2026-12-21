@@ -1183,3 +1183,73 @@ def test_open_publication_raster_with_metadata_and_order_key(tmp_path):
     assert lm.get_order_key(layer) == (2, "dem")
     publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
     assert publication.findLayer(layer.id()) is not None
+
+
+def nested_names(node) -> list:
+    return [
+        (child.name(), nested_names(child))
+        if isinstance(child, QgsLayerTreeGroup)
+        else child.name()
+        for child in node.children()
+    ]
+
+
+def test_out_of_order_arrival_produces_browser_tree_order(tmp_path):
+    x_gpkg = _create_test_gpkg(tmp_path, "x.gpkg", "pts")
+    y_gpkg = _create_test_gpkg(tmp_path, "y.gpkg", "pts")
+    top_tif = _create_test_raster(tmp_path, "top.tif")
+    pub_ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+        layer_in_file="pub",
+    )
+
+    lm.open_rana_file_vector_layer(
+        str(x_gpkg), "pts", ["Project A", "files", "b", "x.gpkg"], REF
+    )
+    lm.open_rana_publication_vector_layer(
+        str(_create_test_gpkg(tmp_path, "p.gpkg", "pub")),
+        "pub",
+        publication_path("Publication A", MAP_SEGMENT),
+        PathSegment("0:pub", "pub"),
+        1,
+        pub_ref,
+        tmp_path / "no-style.qml",
+    )
+    lm.open_rana_file_vector_layer(
+        str(y_gpkg), "pts", ["Project A", "files", "a", "y.gpkg"], REF
+    )
+    lm.open_rana_file_raster(str(top_tif), ["Project A", "files", "top.tif"], REF)
+
+    project = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+    files = project.findGroup("files")
+    assert [child.name() for child in project.children()] == ["files", "publications"]
+    assert nested_names(files) == [
+        ("a", [("y.gpkg", ["pts"])]),
+        ("b", [("x.gpkg", ["pts"])]),
+        ("top.tif", ["top.tif"]),
+    ]
+
+
+def test_user_added_layer_stays_put_while_rana_layers_open_around_it(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "multi.gpkg", "alpha", "bravo", "delta", "zulu")
+
+    def open_layer(name):
+        return lm.open_rana_file_vector_layer(
+            str(gpkg), name, ["Project A", "files", "multi.gpkg"], REF
+        )
+
+    open_layer("alpha")
+    open_layer("delta")
+    group = QgsProject.instance().layerTreeRoot().findGroup("multi.gpkg")
+    user = make_memory_layer("user")
+    QgsProject.instance().addMapLayer(user, False)
+    group.insertLayer(1, user)
+
+    open_layer("bravo")
+    open_layer("zulu")
+
+    assert layer_names(group) == ["alpha", "user", "bravo", "delta", "zulu"]
+    assert group.children()[1] is group.findLayer(user.id())
