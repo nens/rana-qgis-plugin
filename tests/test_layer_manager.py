@@ -319,54 +319,82 @@ MAP_SEGMENT = PathSegment("map:map-1", "Map")
 
 class TestFindOrCreateGroups:
     def test_creates_nested_groups(self):
-        group = lm.find_or_create_groups(
-            segments("Project A", "files", "folder"), {"rana/project_id": "proj-1"}
-        )
+        root = QgsProject.instance().layerTreeRoot()
+        group = root
+        for segment in segments("Project A", "files", "folder"):
+            group = lm.find_or_create_group(
+                group, segment, {"rana/project_id": "proj-1"}, None
+            )
         assert group.name() == "folder"
-        root_group = QgsProject.instance().layerTreeRoot().findGroup("Project A")
+        root_group = root.findGroup("Project A")
         assert root_group.customProperty("rana/project_id") == "proj-1"
 
     def test_reuses_existing_groups(self):
-        first = lm.find_or_create_groups(
-            segments(*PARENTS), {"rana/project_id": "proj-1"}
-        )
-        second = lm.find_or_create_groups(
-            segments(*PARENTS), {"rana/project_id": "proj-1"}
-        )
+        def walk():
+            root = QgsProject.instance().layerTreeRoot()
+            group = root
+            for segment in segments(*PARENTS):
+                group = lm.find_or_create_group(
+                    group, segment, {"rana/project_id": "proj-1"}, None
+                )
+            return group
+
+        first = walk()
+        second = walk()
         assert first is second
 
     def test_different_identity_creates_separate_groups(self):
-        first = lm.find_or_create_groups(segments("Project A"), {"rana/id": "one"})
-        second = lm.find_or_create_groups(segments("Project A"), {"rana/id": "two"})
+        root = QgsProject.instance().layerTreeRoot()
+        first = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/id": "one"}, None
+        )
+        second = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/id": "two"}, None
+        )
         assert first is not second
 
-    def test_creates_and_updates_metadata(self):
-        group = lm.find_or_create_groups(
-            segments("Project A", "files"),
-            {"rana/project_id": "proj-1"},
-            {"rana/status": "current"},
+    def test_creates_and_stores_metadata(self):
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
+        )
+        group = lm.find_or_create_group(
+            project_group, segments("files")[0], {"rana/project_id": "proj-1"}, None
         )
         assert group.name() == "files"
         assert group.customProperty("rana/path_segment") == "files"
         assert group.customProperty("rana/project_id") == "proj-1"
-        assert group.customProperty("rana/status") == "current"
 
     def test_shows_name_and_stores_key(self):
-        group = lm.find_or_create_groups(
-            [*segments("Project A"), PathSegment("0:folder", "folder")],
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
+        )
+        group = lm.find_or_create_group(
+            project_group,
+            PathSegment("0:folder", "folder"),
             {"rana/project_id": "proj-1"},
+            None,
         )
         assert group.name() == "folder"
         assert group.customProperty("rana/path_segment") == "0:folder"
 
     def test_same_name_with_different_keys_creates_sibling_groups(self):
-        first = lm.find_or_create_groups(
-            [*segments("Project A"), PathSegment("0:foo", "foo")],
-            {"rana/project_id": "proj-1"},
+        root = QgsProject.instance().layerTreeRoot()
+        project_group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
         )
-        second = lm.find_or_create_groups(
-            [*segments("Project A"), PathSegment("1:foo", "foo")],
+        first = lm.find_or_create_group(
+            project_group,
+            PathSegment("0:foo", "foo"),
             {"rana/project_id": "proj-1"},
+            None,
+        )
+        second = lm.find_or_create_group(
+            project_group,
+            PathSegment("1:foo", "foo"),
+            {"rana/project_id": "proj-1"},
+            None,
         )
         assert first is not second
         assert first.parent() is second.parent()
@@ -396,8 +424,8 @@ class TestFindOrCreateGroups:
         other = root.addGroup("Project A")
         other.setCustomProperty("rana/project_id", "proj-other")
 
-        group = lm.find_or_create_groups(
-            segments("Project A"), {"rana/project_id": "proj-1"}
+        group = lm.find_or_create_group(
+            root, segments("Project A")[0], {"rana/project_id": "proj-1"}, None
         )
 
         assert group is not other
@@ -431,6 +459,51 @@ class TestCanonicalProjectChildOrder:
             1,
         )
         assert self._project_children() == ["files", "publications"]
+
+
+class TestGroupOrderKeys:
+    def names(self, group):
+        return [child.name() for child in group.children()]
+
+    def files_group(self):
+        return (
+            QgsProject.instance().layerTreeRoot().findGroup("Project A").children()[0]
+        )
+
+    def test_file_groups_sorted_alphabetically(self):
+        lm.find_or_create_rana_file_group(["Project A", "files", "zebra.gpkg"], "p")
+        lm.find_or_create_rana_file_group(["Project A", "files", "apple.gpkg"], "p")
+        assert self.names(self.files_group()) == ["apple.gpkg", "zebra.gpkg"]
+
+    def test_folder_before_file(self):
+        lm.find_or_create_rana_file_group(["Project A", "files", "a.gpkg"], "p")
+        lm.find_or_create_rana_file_group(["Project A", "files", "z", "b.gpkg"], "p")
+        assert self.names(self.files_group()) == ["z", "a.gpkg"]
+
+    def test_publication_maps_in_manifest_order(self):
+        lm.find_or_create_publication_groups(
+            publication_path("Pub", PathSegment("1:b", "b")), "p", "pub", 1
+        )
+        lm.find_or_create_publication_groups(
+            publication_path("Pub", PathSegment("0:z", "z")), "p", "pub", 1
+        )
+        pub = QgsProject.instance().layerTreeRoot().findGroup("Pub")
+        assert self.names(pub) == ["z", "b"]
+
+    def test_unkeyed_group_never_moved(self):
+        project = QgsProject.instance().layerTreeRoot().addGroup("Project A")
+        project.setCustomProperty("rana/project_id", "p")
+        files = project.addGroup("files")
+        files.setCustomProperty("rana/project_id", "p")
+        files.setCustomProperty("rana/path_segment", "files")
+        files.addGroup("m.gpkg")
+        user = files.addGroup("user group")
+        files.addGroup("z.gpkg")
+        lm.find_or_create_rana_file_group(["Project A", "files", "a.gpkg"], "p")
+        lm.find_or_create_rana_file_group(["Project A", "files", "zz.gpkg"], "p")
+        names = self.names(files)
+        assert names.index("m.gpkg") < names.index("user group") < names.index("z.gpkg")
+        assert files.children()[names.index("user group")] is user
 
 
 class TestFindOrCreateRanaFileGroup:

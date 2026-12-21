@@ -49,7 +49,6 @@ PUBLICATION_VERSION_KEY = "rana/publication_version"
 PUBLICATION_SHARED_DEPTH = 2
 ORDER_KEY_PROPERTY = "rana/order_key"
 RANA_REF_KIND_KEY = "rana/ref_kind"
-CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
 
 
 _RanaLayerRefT = TypeVar("_RanaLayerRefT", bound="RanaLayerRef")
@@ -228,110 +227,92 @@ def get_order_key(node: QgsLayerTreeNode | QgsMapLayer) -> tuple[int, str] | Non
     return None
 
 
-def add_group_in_canonical_order(
-    parent: QgsLayerTreeGroup, segment: str
-) -> QgsLayerTreeGroup:
-    """Add a child group, placing well-known siblings in canonical order.
-
-    Groups named ``files`` come before ``publications`` regardless of which
-    was opened first. Other segments are appended as usual.
-    """
-    rank = CANONICAL_GROUP_ORDER.get(segment)
-    if rank is None:
-        group = parent.addGroup(segment)
-    else:
-        insert_index = len(parent.children())
-        for index, child in enumerate(parent.children()):
-            if not isinstance(child, QgsLayerTreeGroup):
-                continue
-            child_segment = child.customProperty(GROUP_PATH_SEGMENT_KEY) or child.name()
-            child_rank = CANONICAL_GROUP_ORDER.get(child_segment)
-            if child_rank is not None and child_rank > rank:
-                insert_index = index
-                break
-        group = parent.insertGroup(insert_index, segment)
-    assert group is not None
-    return group
-
-
-def find_or_create_groups(
-    parents: list[PathSegment],
+def find_or_create_group(
+    parent: QgsLayerTreeGroup,
+    segment: PathSegment,
     identity_metadata: dict[str, str],
-    update_metadata: Optional[dict[str, str | int]] = None,
-    parent: Optional[QgsLayerTreeGroup] = None,
+    order_key: tuple[int, str] | None,
 ) -> QgsLayerTreeGroup:
-    """Find or create a tagged layer-tree path.
+    """Find or create one child group matching ``segment`` and ``identity_metadata``.
 
     Each segment is matched by its key, stored as the ``rana/path_segment``
-    property, and every key/value pair in ``identity_metadata``. New groups
-    are shown with the segment's name and receive both the path property and
-    identity metadata. ``update_metadata`` is applied to the
-    final group after the path has been found, which is useful for mutable
-    values such as a publication version. When ``parent`` is omitted, the
-    path starts at the current QGIS project's layer-tree root.
+    property, and every key/value pair in ``identity_metadata``. A group
+    created for this segment is shown with the segment's name and receives
+    both the path property and identity metadata. A group without a
+    ``rana/path_segment`` property (predating this tagging, or user-created)
+    still matches by name and identity, so it is adopted instead of
+    duplicated.
 
-    Args:
-        parents: Ordered segments forming the path to create or find.
-        identity_metadata: Properties that identify the path's owner.
-        update_metadata: Properties to write on the final group after lookup.
-        parent: Existing group below which to resolve ``parents``.
+    When ``order_key`` is given, a newly created group is inserted before the
+    first keyed sibling with a greater key, else appended; it then receives
+    the key itself. An adopted or already-matching group is never moved or
+    re-keyed. ``order_key`` is ignored (plain append) when ``None``.
+    """
+    match = None
+    untagged_match = None
+    for child in parent.children():
+        if not isinstance(child, QgsLayerTreeGroup):
+            continue
+        child_segment = child.customProperty(GROUP_PATH_SEGMENT_KEY)
+        if child_segment is None:
+            if child.name() == segment.name and all(
+                child.customProperty(key) in (None, value)
+                for key, value in identity_metadata.items()
+            ):
+                untagged_match = child
+            continue
+        if child_segment != segment.key:
+            continue
+        if all(
+            child.customProperty(key) == value
+            for key, value in identity_metadata.items()
+        ):
+            match = child
+            break
+    if match is None:
+        if untagged_match is not None:
+            match = untagged_match
+        elif order_key is None:
+            match = parent.addGroup(segment.name)
+        else:
+            index = order_key_insert_index(
+                [get_order_key(child) for child in parent.children()], order_key
+            )
+            match = parent.insertGroup(index, segment.name)
+            assert match is not None
+            set_order_key(match, order_key)
+        assert match is not None
+        match.setCustomProperty(GROUP_PATH_SEGMENT_KEY, segment.key)
+        for key, value in identity_metadata.items():
+            match.setCustomProperty(key, value)
+    return match
 
-    Returns:
-        The final group in the resolved path.
+
+def find_or_create_rana_file_group(
+    parents: list[str], project_id: str, leaf_is_file: bool = True
+) -> QgsLayerTreeGroup:
+    """Walk *parents* names, creating Rana file groups as needed.
+
+    File paths are unique within a folder, so each name is also the key.
+    Folders sort before files; the leaf segment is ranked as a file when
+    ``leaf_is_file`` is true.
     """
     project = QgsProject.instance()
     assert project is not None
     root = project.layerTreeRoot()
     assert root is not None
-    current: QgsLayerTreeGroup = parent or root
-    for segment in parents:
-        match = None
-        untagged_match = None
-        for child in current.children():
-            if not isinstance(child, QgsLayerTreeGroup):
-                continue
-            child_segment = child.customProperty(GROUP_PATH_SEGMENT_KEY)
-            if child_segment is None:
-                if child.name() == segment.name and all(
-                    child.customProperty(key) in (None, value)
-                    for key, value in identity_metadata.items()
-                ):
-                    untagged_match = child
-                continue
-            if child_segment != segment.key:
-                continue
-            if all(
-                child.customProperty(key) == value
-                for key, value in identity_metadata.items()
-            ):
-                match = child
-                break
-        if match is None:
-            match = untagged_match or add_group_in_canonical_order(
-                current, segment.name
-            )
-            assert match is not None
-            match.setCustomProperty(GROUP_PATH_SEGMENT_KEY, segment.key)
-            for key, value in identity_metadata.items():
-                match.setCustomProperty(key, value)
-        current = match
-    if update_metadata:
-        for update_key, update_value in update_metadata.items():
-            current.setCustomProperty(update_key, update_value)
-    return current
-
-
-def find_or_create_rana_file_group(
-    parents: list[str], project_id: str
-) -> QgsLayerTreeGroup:
-    """Walk *parents* names, creating Rana file groups as needed.
-
-    File paths are unique within a folder, so each name is also the key.
-    """
-    return find_or_create_groups(
-        [PathSegment.from_name(name) for name in parents],
-        {"rana/project_id": project_id},
-    )
+    group: QgsLayerTreeGroup = root
+    identity = {GROUP_PROJECT_ID_KEY: project_id}
+    last = len(parents) - 1
+    for index, name in enumerate(parents):
+        if index == 1 and name == "files":
+            key = (0, "files")
+        elif index == last and leaf_is_file and index > 1:
+            key = (1, name.lower())
+        else:
+            key = (0, name.lower())
+        group = find_or_create_group(group, PathSegment.from_name(name), identity, key)
+    return group
 
 
 def find_or_create_publication_groups(
@@ -344,7 +325,9 @@ def find_or_create_publication_groups(
 
     The project and ``publications`` groups are shared by every publication
     of the project, so they are identified by ``project_id`` alone. The groups
-    below them are identified by ``publication_id`` as well.
+    below them are identified by ``publication_id`` as well. Maps, folders and
+    layers are ordered by their manifest index; the project, ``publications``
+    and publication segments are ordered by name/canonical rank.
 
     Args:
         parents: Complete path: project group, ``publications``, then the
@@ -357,24 +340,32 @@ def find_or_create_publication_groups(
     Returns:
         The final group in the publication path.
     """
-    identity = {
-        GROUP_PROJECT_ID_KEY: project_id,
+    project = QgsProject.instance()
+    assert project is not None
+    root = project.layerTreeRoot()
+    assert root is not None
+    group: QgsLayerTreeGroup = root
+    shared_identity = {GROUP_PROJECT_ID_KEY: project_id}
+    publication_identity = {
+        **shared_identity,
         GROUP_PUBLICATION_ID_KEY: publication_id,
     }
-    shared_root = find_or_create_groups(
-        parents[:PUBLICATION_SHARED_DEPTH], {GROUP_PROJECT_ID_KEY: project_id}
-    )
-    publication_group = find_or_create_groups(
-        parents[PUBLICATION_SHARED_DEPTH : PUBLICATION_SHARED_DEPTH + 1],
-        identity,
-        {PUBLICATION_VERSION_KEY: publication_version},
-        parent=shared_root,
-    )
-    return find_or_create_groups(
-        parents[PUBLICATION_SHARED_DEPTH + 1 :],
-        identity,
-        parent=publication_group,
-    )
+    for index, segment in enumerate(parents):
+        identity = (
+            shared_identity
+            if index < PUBLICATION_SHARED_DEPTH
+            else publication_identity
+        )
+        if index == 1:
+            key = (1, "publications")
+        elif index in (0, 2):
+            key = (0, segment.name.lower())
+        else:
+            key = publication_order_key(segment)
+        group = find_or_create_group(group, segment, identity, key)
+        if index == PUBLICATION_SHARED_DEPTH:
+            group.setCustomProperty(PUBLICATION_VERSION_KEY, publication_version)
+    return group
 
 
 def publication_layer_path_and_ref(
