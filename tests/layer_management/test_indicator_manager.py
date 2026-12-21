@@ -1,4 +1,10 @@
-from qgis.core import QgsLayerTreeModel, QgsProject, QgsVectorLayer
+from qgis.core import (
+    QgsLayerTreeGroup,
+    QgsLayerTreeModel,
+    QgsLayerTreeNode,
+    QgsProject,
+    QgsVectorLayer,
+)
 from qgis.gui import QgsLayerTreeView
 
 from rana_qgis_plugin.layer_management.indicator_manager import IndicatorManager
@@ -329,3 +335,83 @@ def test_dirty_and_upload_indicators_coexist(qgis_application):
     manager.disconnect()
     assert view.indicators(node) == []
     project.clear()
+
+
+def move_node(
+    node: QgsLayerTreeNode,
+    target: QgsLayerTreeGroup,
+    index: int,
+) -> QgsLayerTreeNode:
+    """Mimic QgsLayerTreeModel drop: insert a clone, then remove the original."""
+    clone = node.clone()
+    target.insertChildNode(index, clone)
+    node.parent().removeChildNode(node)
+    return clone
+
+
+def test_moved_dirty_layer_node_keeps_indicator_when_moved_to_other_group(
+    qgis_application,
+):
+    project = QgsProject.instance()
+    project.clear()
+    root = project.layerTreeRoot()
+    view, manager = make_indicator_manager(project)
+    try:
+        layer = make_linked_vector_layer("dirty")
+        project.addMapLayer(layer, False)
+        source = root.addGroup("source")
+        target = root.addGroup("target")
+        node = source.addLayer(layer)
+        layer.setCustomProperty("rana/data_sync_state", "dirty")
+
+        clone = move_node(node, target, 0)
+
+        assert len(view.indicators(clone)) == 1
+    finally:
+        manager.disconnect()
+        project.clear()
+
+
+def test_moved_dirty_layer_node_keeps_indicator_when_moved_within_group(
+    qgis_application,
+):
+    project = QgsProject.instance()
+    project.clear()
+    root = project.layerTreeRoot()
+    view, manager = make_indicator_manager(project)
+    try:
+        layer = make_linked_vector_layer("dirty")
+        project.addMapLayer(layer, False)
+        source = root.addGroup("source")
+        node = source.addLayer(layer)
+        layer.setCustomProperty("rana/data_sync_state", "dirty")
+
+        clone = move_node(node, source, 1)
+
+        assert len(view.indicators(clone)) == 1
+    finally:
+        manager.disconnect()
+        project.clear()
+
+
+def test_moved_group_with_dirty_layer_keeps_indicators(qgis_application):
+    project = QgsProject.instance()
+    project.clear()
+    root = project.layerTreeRoot()
+    view, manager = make_indicator_manager(project)
+    try:
+        layer = make_linked_vector_layer("dirty")
+        project.addMapLayer(layer, False)
+        source = root.addGroup("source")
+        target = root.addGroup("target")
+        moved_group = source.addGroup("moved")
+        moved_group.addLayer(layer)
+        layer.setCustomProperty("rana/data_sync_state", "dirty")
+
+        clone_group = move_node(moved_group, target, 0)
+
+        assert len(view.indicators(clone_group.findLayer(layer.id()))) == 1
+        assert len(view.indicators(clone_group)) == 1
+    finally:
+        manager.disconnect()
+        project.clear()
