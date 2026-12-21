@@ -102,13 +102,39 @@ def get_advanced_settings() -> dict:
     return advanced_settings
 
 
-def hidden_projects_file() -> Path:
-    return Path(QgsApplication.qgisSettingsDirPath()) / "rana" / "hidden_projects.json"
+def hide_project(base_url: str, tenant_id: str, project_id: str) -> None:
+    """Mark a single project as hidden in the visibility store."""
+    visibility = get_project_visibility(base_url, tenant_id)
+    visibility[project_id] = False
+    set_project_visibility(base_url, tenant_id, visibility)
 
 
-def read_hidden_projects() -> dict[str, list[str]]:
-    """Read the hidden-project store, returning an empty store if invalid."""
-    path = hidden_projects_file()
+def auto_add_projects() -> bool:
+    """Whether projects seen for the first time are shown automatically."""
+    return QgsSettings().value(
+        f"{RANA_SETTINGS_ENTRY}/auto_add_projects", True, type=bool
+    )
+
+
+def set_auto_add_projects(value: bool) -> None:
+    QgsSettings().setValue(f"{RANA_SETTINGS_ENTRY}/auto_add_projects", value)
+
+
+def project_visibility_file() -> Path:
+    return (
+        Path(QgsApplication.qgisSettingsDirPath()) / "rana" / "project_visibility.json"
+    )
+
+
+def read_project_visibility() -> dict[str, dict[str, bool]]:
+    """Read the visibility store.
+
+    Invalid scopes are dropped entirely, but a malformed entry within an
+    otherwise valid scope is dropped on its own: the project it belongs to
+    is then treated as unlisted, falling back to the current auto-add
+    default instead of losing every other entry in that scope.
+    """
+    path = project_visibility_file()
     if not path.exists():
         return {}
 
@@ -116,36 +142,53 @@ def read_hidden_projects() -> dict[str, list[str]]:
         with path.open("r", encoding="utf-8") as file:
             data = json.load(file)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        plugin_log_warn(f"Could not read hidden projects from {path}: {error}")
+        plugin_log_warn(f"Could not read project visibility from {path}: {error}")
         return {}
 
     if not isinstance(data, dict):
-        plugin_log_warn(f"Ignoring invalid hidden projects data in {path}")
+        plugin_log_warn(f"Ignoring invalid project visibility data in {path}")
         return {}
 
-    return {
-        key: project_ids
-        for key, project_ids in data.items()
-        if isinstance(key, str)
-        and isinstance(project_ids, list)
-        and all(isinstance(project_id, str) for project_id in project_ids)
-    }
+    visibility: dict[str, dict[str, bool]] = {}
+
+    for key, scope in data.items():
+        if not isinstance(key, str) or not isinstance(scope, dict):
+            plugin_log_warn(
+                f"Ignoring invalid project visibility scope {key!r} in {path}"
+            )
+            continue
+        entries = {
+            project_id: visible
+            for project_id, visible in scope.items()
+            if isinstance(project_id, str) and isinstance(visible, bool)
+        }
+        if len(entries) != len(scope):
+            plugin_log_warn(
+                f"Dropped invalid project visibility entries for scope {key!r} in {path}"
+            )
+        visibility[key] = entries
+    return visibility
 
 
-def get_hidden_projects(base_url: str, tenant_id: str) -> set[str]:
-    """Return the set of hidden project IDs for the given backend and tenant."""
-    data = read_hidden_projects()
-    return set(data.get(f"{base_url.rstrip('/')}|{tenant_id}", []))
+def visibility_key(base_url: str, tenant_id: str) -> str:
+    return f"{base_url.rstrip('/')}|{tenant_id}"
 
 
-def set_hidden_projects(base_url: str, tenant_id: str, hidden_ids: set) -> None:
-    """Overwrite the hidden project IDs for the given backend and tenant."""
-    path = hidden_projects_file()
+def get_project_visibility(base_url: str, tenant_id: str) -> dict[str, bool]:
+    """Return project id -> visible for the given backend and tenant."""
+    return dict(read_project_visibility().get(visibility_key(base_url, tenant_id), {}))
+
+
+def set_project_visibility(
+    base_url: str, tenant_id: str, visibility: dict[str, bool]
+) -> None:
+    """Overwrite the project visibility for the given backend and tenant."""
+    path = project_visibility_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = read_hidden_projects()
-    key = f"{base_url.rstrip('/')}|{tenant_id}"
-    if hidden_ids:
-        data[key] = sorted(hidden_ids)
+    data = read_project_visibility()
+    key = visibility_key(base_url, tenant_id)
+    if visibility:
+        data[key] = visibility
     else:
         data.pop(key, None)
     tmp = path.with_suffix(".tmp")
@@ -154,18 +197,16 @@ def set_hidden_projects(base_url: str, tenant_id: str, hidden_ids: set) -> None:
     tmp.replace(path)
 
 
-def hide_project(base_url: str, tenant_id: str, project_id: str) -> None:
-    """Add a single project to the hidden set."""
-    hidden = get_hidden_projects(base_url, tenant_id)
-    hidden.add(project_id)
-    set_hidden_projects(base_url, tenant_id, hidden)
-
-
-def unhide_project(base_url: str, tenant_id: str, project_id: str) -> None:
-    """Remove a single project from the hidden set."""
-    hidden = get_hidden_projects(base_url, tenant_id)
-    hidden.discard(project_id)
-    set_hidden_projects(base_url, tenant_id, hidden)
+def stamp_new_projects(
+    base_url: str, tenant_id: str, project_ids: list[str], default: bool
+) -> dict[str, bool]:
+    """Give projects without an entry the default visibility; return all entries."""
+    visibility = get_project_visibility(base_url, tenant_id)
+    new_ids = [pid for pid in project_ids if pid not in visibility]
+    if new_ids:
+        visibility.update({pid: default for pid in new_ids})
+        set_project_visibility(base_url, tenant_id, visibility)
+    return visibility
 
 
 def initialize_settings() -> None:

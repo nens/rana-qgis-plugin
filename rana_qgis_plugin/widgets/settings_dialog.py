@@ -1,6 +1,7 @@
 """Rana settings dialog."""
 
 from qgis.PyQt.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -16,7 +17,13 @@ from qgis.PyQt.QtWidgets import (
 from rana_qgis_plugin.auth import update_auth_settings
 from rana_qgis_plugin.constant import PLUGIN_NAME
 from rana_qgis_plugin.utils.local_paths import is_writable
-from rana_qgis_plugin.utils.settings import base_url, rana_root_dir, set_rana_root_dir
+from rana_qgis_plugin.utils.settings import (
+    auto_add_projects,
+    base_url,
+    rana_root_dir,
+    set_auto_add_projects,
+    set_rana_root_dir,
+)
 
 
 class RanaSettingsDialog(QDialog):
@@ -50,6 +57,17 @@ class RanaSettingsDialog(QDialog):
         browse_button.clicked.connect(self.browse_root_dir)
         storage_layout.addWidget(browse_button, 0, 2)
         layout.addWidget(storage_group)
+
+        projects_group = QGroupBox("Projects")
+        projects_layout = QVBoxLayout(projects_group)
+        self._auto_add_checkbox = QCheckBox("Show new projects automatically")
+        self._auto_add_checkbox.setChecked(auto_add_projects())
+        self._auto_add_checkbox.setToolTip(
+            "Automatically add new projects added on Rana web to the browser. "
+            "Only affects projects that appear in Rana after this setting is changed."
+        )
+        projects_layout.addWidget(self._auto_add_checkbox)
+        layout.addWidget(projects_group)
 
         button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -124,4 +142,5 @@ class RanaSettingsDialog(QDialog):
                 return
             self._url_changed = True
         set_rana_root_dir(self._root_dir_edit.text().strip())
+        set_auto_add_projects(self._auto_add_checkbox.isChecked())
         super().accept()

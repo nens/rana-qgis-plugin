@@ -31,7 +31,8 @@ def get_child_names(plugin):
     ]
 
 
-def test_project_listing(plugin, qtbot, rana_project):
+def test_project_listing(plugin, qtbot, rana_project_factory):
+    rana_project = rana_project_factory()
     # Step 1: project created by fixture — assert it appears after refresh
     qtbot.waitUntil(
         lambda: rana_project["name"] in get_child_names(plugin),
@@ -66,7 +67,8 @@ def test_project_listing(plugin, qtbot, rana_project):
     )
 
 
-def test_files(plugin, qtbot, qgis_application, rana_project):
+def test_files(plugin, qtbot, qgis_application, rana_project_factory):
+    rana_project = rana_project_factory()
     # This is one end-to-end file-management flow. It deliberately uses the
     # context menu for mutations so that the test covers the user-facing path,
     # rather than only checking the API helpers in isolation.

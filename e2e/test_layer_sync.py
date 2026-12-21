@@ -45,9 +45,7 @@ from rana_qgis_plugin.layer_management.layer_sync_state import (
 from rana_qgis_plugin.layer_management.sync_prompt_dialog import SyncDialog
 from rana_qgis_plugin.utils.api import (
     FileDescriptorStatus,
-    create_project,
     create_tenant_project_directory,
-    delete_project,
     delete_tenant_project_file,
     get_tenant_file_descriptor,
     get_tenant_project_file,
@@ -57,7 +55,6 @@ from rana_qgis_plugin.utils.api import (
 from rana_qgis_plugin.workers import upload as upload_worker
 from rana_qgis_plugin.workers.upload import FileUploadTask, prepare_new_file_upload
 
-from .conftest import configure_rana_auth
 from .test_utils import click_context_menu_action, make_modal_handler
 
 E2E_DATA_DIR = Path(__file__).parent / "data"
@@ -223,25 +220,18 @@ def wait_for_openable_files(project_id, folder_name, expected_files, timeout=120
 
 
 @pytest.fixture
-def layer_sync_setup(qgis_application):
-    yield from create_layer_sync_setup(qgis_application, VECTOR_FIXTURE)
+def layer_sync_setup(rana_project_factory):
+    yield from create_layer_sync_setup(rana_project_factory, VECTOR_FIXTURE)
 
 
 @pytest.fixture
-def layer_sync_table_setup(qgis_application):
-    yield from create_layer_sync_setup(qgis_application, VECTOR_TABLE_FIXTURE)
+def layer_sync_table_setup(rana_project_factory):
+    yield from create_layer_sync_setup(rana_project_factory, VECTOR_TABLE_FIXTURE)
 
 
-def create_layer_sync_setup(qgis_application, vector_fixture):
+def create_layer_sync_setup(rana_project_factory, vector_fixture):
     """Create an isolated project and upload fixtures for one test."""
-    configure_rana_auth(qgis_application)
-    project = create_project(
-        {
-            "code": f"e2e_{uuid.uuid4().hex[:24]}",
-            "name": f"e2e_{uuid.uuid4().hex[:56]}",
-        }
-    )
-    assert project is not None, "create_project failed — check authentication"
+    project = rana_project_factory()
     folder_name = f"layers_{uuid.uuid4().hex[:8]}"
     assert create_tenant_project_directory(project["id"], folder_name)
 
@@ -271,7 +261,6 @@ def create_layer_sync_setup(qgis_application, vector_fixture):
     )
 
     yield project, folder_name
-    delete_project(project["id"])
 
 
 def test_open_files(plugin, qtbot, qgis_application, layer_sync_table_setup):
