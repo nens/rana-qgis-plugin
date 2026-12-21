@@ -274,6 +274,10 @@ class LayerRemovalSyncPrompt:
         self._pending_style_items: list[StyleUploadItem] = []
         self._pending_data_items: list[UploadableLayerItem] = []
         self._pending_changes = SyncChanges()
+        # Layer IDs queued for the next prompt. At flush time, IDs still in the
+        # tree were moved rather than removed, and a batch of only moved layers
+        # is dropped without prompting.
+        self._pending_layer_ids: set[str] = set()
         # Removal signals may arrive several times during one QGIS tree-removal
         # operation. Keep pre-removal IDs to clean deduplication after each
         # corresponding removedChildren notification.
@@ -310,10 +314,7 @@ class LayerRemovalSyncPrompt:
         # No queued callback should prompt after unload. Captured style sources
         # own temporary snapshot directories, so release them when cancelling.
         self._flush_timer.stop()
-        discard_layer_sources(self._pending_style_items)
-        self._pending_style_items.clear()
-        self._pending_data_items.clear()
-        self._pending_changes = SyncChanges()
+        self.discard_pending()
         self._pending_tree_removal_ids.clear()
         self._pending_tree_only_cleanup_ids.clear()
         self._flush_timer.deleteLater()
@@ -397,13 +398,14 @@ class LayerRemovalSyncPrompt:
         if not style_groups and not data_groups:
             return [], []
         prompted_group_ids = set(style_groups + data_groups)
-        self._prompted_layer_ids.update(
+        marked = {
             layer.id()
             for layer in LayerTreeMenuProvider.collect_all_layers(
                 list(prompted_group_ids)
             )
             if is_rana_file_linked(layer) and should_badge(layer)
-        )
+        }
+        self._prompted_layer_ids.update(marked)
         return style_groups, data_groups
 
     def find_dirty_publication_layers(
@@ -429,6 +431,7 @@ class LayerRemovalSyncPrompt:
         publication_layers = self.find_dirty_publication_layers(layer_ids, root)
         if not style_groups and not data_groups and not publication_layers:
             return
+        self.release_prompted_in_tree(exclude=set(layer_ids))
         self.action.prompt_to_sync_groups(style_groups, data_groups, publication_layers)
 
     def queue_prompt_for_layer_ids(
@@ -474,23 +477,70 @@ class LayerRemovalSyncPrompt:
         )
         # Capture above while the tree/layers are still alive; defer only the
         # prompt and dispatch so notifications from this removal cascade batch.
+        self._pending_layer_ids.update(layer_ids)
         if not self._flush_timer.isActive():
             self._flush_timer.start()
 
+    def discard_pending(self) -> None:
+        """Drop queued prompt inputs, releasing their captured style snapshots."""
+        discard_layer_sources(self._pending_style_items)
+        self._pending_style_items = []
+        self._pending_data_items = []
+        self._pending_changes = SyncChanges()
+        self._pending_layer_ids = set()
+
+    def release_prompted_in_tree(self, exclude: set[str] | None = None) -> None:
+        """Release prompted ids that are still in the tree so they can prompt again.
+
+        A layer still in the tree was not removed, so it must be able to prompt
+        again later. ``exclude`` keeps ids whose removal is still in progress; they
+        are released by ``on_layers_removed``. Ids already out of the tree are kept
+        too, since their removal may still be in progress.
+        """
+        root = self.project.layerTreeRoot()
+        if root is None:
+            return
+        stale_ids = {
+            layer_id
+            for layer_id in self._prompted_layer_ids
+            if layer_id not in (exclude or set())
+            and root.findLayer(layer_id) is not None
+        }
+        self._prompted_layer_ids.difference_update(stale_ids)
+
     def _flush_pending_prompt(self) -> None:
-        """Show one prompt after the removal cascade has finished emitting."""
+        """Show one prompt after the removal cascade has finished emitting.
+
+        A layer-tree move (QgsLayerTreeModel drop: insert clone, then remove the
+        original) also reports the original's removal. By this deferred point the
+        clone is back in the tree, so queued layers still present in the tree
+        were moved, not removed, and their batch is dropped without prompting.
+        """
         registered_ids = set(self.project.mapLayers())
         self._prompted_layer_ids.difference_update(
             self._pending_tree_only_cleanup_ids & registered_ids
         )
         self._pending_tree_only_cleanup_ids.clear()
         self._pending_tree_removal_ids.clear()
+        self.release_prompted_in_tree()
+        if not self._pending_layer_ids:
+            return
+        root = self.project.layerTreeRoot()
+        moved_ids = {
+            layer_id
+            for layer_id in self._pending_layer_ids
+            if root is not None and root.findLayer(layer_id) is not None
+        }
+        if moved_ids == self._pending_layer_ids:
+            self.discard_pending()
+            return
         style_items = self._pending_style_items
         data_items = self._pending_data_items
+        changes = self._pending_changes
         self._pending_style_items = []
         self._pending_data_items = []
-        changes = self._pending_changes
         self._pending_changes = SyncChanges()
+        self._pending_layer_ids = set()
         self.action.prompt_and_dispatch(style_items, data_items, changes)
 
     @staticmethod
