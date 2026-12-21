@@ -859,3 +859,51 @@ def test_set_version_for_unopened_publication_is_noop():
     layer = stamped_publication_layer("map-1/folder/a")
     lm.set_opened_publication_version("proj-1", "other", 9)
     assert lm.opened_publication_version(layer) == 2
+
+
+def test_publication_order_key_falls_back_to_name_for_plain_key():
+    assert lm.publication_order_key(PathSegment("Folder", "Folder B")) == (
+        0,
+        "folder b",
+    )
+
+
+@pytest.mark.parametrize(
+    "siblings, key, expected_index",
+    [
+        ([], (1, "a"), 0),
+        ([(0, "a"), (2, "c"), (3, "d")], (1, "b"), 1),
+        ([(0, "a"), (2, "c"), (3, "d")], (0, "z"), 1),
+        ([(0, "a"), (2, "c"), (3, "d")], (9, "z"), 3),
+        ([None, (5, "e"), None], (1, "b"), 1),
+        ([(0, "a"), None, None], (1, "b"), 3),
+    ],
+)
+def test_order_key_insert_index(siblings, key, expected_index):
+    assert lm.order_key_insert_index(siblings, key) == expected_index
+
+
+def test_order_key_round_trips_through_group():
+    group = QgsLayerTreeGroup("files")
+    lm.set_order_key(group, (1, "publications"))
+    assert lm.get_order_key(group) == (1, "publications")
+
+
+def test_order_key_round_trips_through_layer():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_order_key(layer, (0, "folder"))
+    assert lm.get_order_key(layer) == (0, "folder")
+
+
+def test_get_order_key_is_none_when_absent():
+    assert lm.get_order_key(QgsLayerTreeGroup("g")) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["not json", "[1]", '["a", "b"]', '[1, "a", 2]', '{"a": 1}', "null"],
+)
+def test_get_order_key_is_none_for_malformed_value(raw):
+    group = QgsLayerTreeGroup("g")
+    group.setCustomProperty("rana/order_key", raw)
+    assert lm.get_order_key(group) is None

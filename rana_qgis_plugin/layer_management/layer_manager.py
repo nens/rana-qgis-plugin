@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar, cast
@@ -6,6 +7,7 @@ from qgis.core import (
     QgsDataSourceUri,
     QgsLayerTreeGroup,
     QgsLayerTreeLayer,
+    QgsLayerTreeNode,
     QgsMapLayer,
     QgsProject,
     QgsRasterLayer,
@@ -39,18 +41,18 @@ if TYPE_CHECKING:
 
 
 GROUP_PROJECT_ID_KEY = "rana/project_id"
-_GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
+GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
 GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
-_GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
-_GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
-_PUBLICATION_VERSION_KEY = "rana/publication_version"
-# Project group and "publications" group, shared by all publications of a project.
-_PUBLICATION_SHARED_DEPTH = 2
+GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
+GROUP_PUBLICATION_ID_KEY = "rana/publication_id"
+PUBLICATION_VERSION_KEY = "rana/publication_version"
+PUBLICATION_SHARED_DEPTH = 2
+ORDER_KEY_PROPERTY = "rana/order_key"
+RANA_REF_KIND_KEY = "rana/ref_kind"
+CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
 
 
 _RanaLayerRefT = TypeVar("_RanaLayerRefT", bound="RanaLayerRef")
-
-RANA_REF_KIND_KEY = "rana/ref_kind"
 
 
 @dataclass(frozen=True)
@@ -182,7 +184,48 @@ def is_rana_publication_linked(layer: QgsMapLayer) -> bool:
     return RanaPublicationLayerRef.from_layer(layer) is not None
 
 
-_CANONICAL_GROUP_ORDER = {"files": 0, "publications": 1}
+def publication_order_key(segment: PathSegment) -> tuple[int, str]:
+    """Return the sibling order key for a publication map, folder or layer segment."""
+    index, sep, name = segment.key.partition(":")
+    if sep and index.isdigit():
+        return int(index), name.lower()
+    return 0, segment.name.lower()
+
+
+def order_key_insert_index(
+    sibling_keys: list[tuple[int, str] | None], key: tuple[int, str]
+) -> int:
+    """Return the index before the first keyed sibling greater than ``key``."""
+    for index, sibling_key in enumerate(sibling_keys):
+        if sibling_key is not None and sibling_key > key:
+            return index
+    return len(sibling_keys)
+
+
+def set_order_key(node: QgsLayerTreeNode | QgsMapLayer, key: tuple[int, str]) -> None:
+    node.setCustomProperty(ORDER_KEY_PROPERTY, json.dumps(list(key)))
+
+
+def get_order_key(node: QgsLayerTreeNode | QgsMapLayer) -> tuple[int, str] | None:
+    """Return the stored order key, or None when absent or malformed."""
+    raw = node.customProperty(ORDER_KEY_PROPERTY)
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    # The property may hold any JSON shape, so check the container type, then the
+    # length, then each element type: a non-list, a wrong-length list, and a
+    # length-2 list with wrong element types (e.g. [1.5, "a"]) each need a separate check.
+    if (
+        isinstance(value, list)
+        and len(value) == 2
+        and isinstance(value[0], int)
+        and isinstance(value[1], str)
+    ):
+        return value[0], value[1]
+    return None
 
 
 def add_group_in_canonical_order(
@@ -193,7 +236,7 @@ def add_group_in_canonical_order(
     Groups named ``files`` come before ``publications`` regardless of which
     was opened first. Other segments are appended as usual.
     """
-    rank = _CANONICAL_GROUP_ORDER.get(segment)
+    rank = CANONICAL_GROUP_ORDER.get(segment)
     if rank is None:
         group = parent.addGroup(segment)
     else:
@@ -201,10 +244,8 @@ def add_group_in_canonical_order(
         for index, child in enumerate(parent.children()):
             if not isinstance(child, QgsLayerTreeGroup):
                 continue
-            child_segment = (
-                child.customProperty(_GROUP_PATH_SEGMENT_KEY) or child.name()
-            )
-            child_rank = _CANONICAL_GROUP_ORDER.get(child_segment)
+            child_segment = child.customProperty(GROUP_PATH_SEGMENT_KEY) or child.name()
+            child_rank = CANONICAL_GROUP_ORDER.get(child_segment)
             if child_rank is not None and child_rank > rank:
                 insert_index = index
                 break
@@ -249,7 +290,7 @@ def find_or_create_groups(
         for child in current.children():
             if not isinstance(child, QgsLayerTreeGroup):
                 continue
-            child_segment = child.customProperty(_GROUP_PATH_SEGMENT_KEY)
+            child_segment = child.customProperty(GROUP_PATH_SEGMENT_KEY)
             if child_segment is None:
                 if child.name() == segment.name and all(
                     child.customProperty(key) in (None, value)
@@ -270,7 +311,7 @@ def find_or_create_groups(
                 current, segment.name
             )
             assert match is not None
-            match.setCustomProperty(_GROUP_PATH_SEGMENT_KEY, segment.key)
+            match.setCustomProperty(GROUP_PATH_SEGMENT_KEY, segment.key)
             for key, value in identity_metadata.items():
                 match.setCustomProperty(key, value)
         current = match
@@ -318,19 +359,19 @@ def find_or_create_publication_groups(
     """
     identity = {
         GROUP_PROJECT_ID_KEY: project_id,
-        _GROUP_PUBLICATION_ID_KEY: publication_id,
+        GROUP_PUBLICATION_ID_KEY: publication_id,
     }
     shared_root = find_or_create_groups(
-        parents[:_PUBLICATION_SHARED_DEPTH], {GROUP_PROJECT_ID_KEY: project_id}
+        parents[:PUBLICATION_SHARED_DEPTH], {GROUP_PROJECT_ID_KEY: project_id}
     )
     publication_group = find_or_create_groups(
-        parents[_PUBLICATION_SHARED_DEPTH : _PUBLICATION_SHARED_DEPTH + 1],
+        parents[PUBLICATION_SHARED_DEPTH : PUBLICATION_SHARED_DEPTH + 1],
         identity,
-        {_PUBLICATION_VERSION_KEY: publication_version},
+        {PUBLICATION_VERSION_KEY: publication_version},
         parent=shared_root,
     )
     return find_or_create_groups(
-        parents[_PUBLICATION_SHARED_DEPTH + 1 :],
+        parents[PUBLICATION_SHARED_DEPTH + 1 :],
         identity,
         parent=publication_group,
     )
@@ -373,7 +414,7 @@ def opened_publication_version(layer: QgsMapLayer) -> Optional[int]:
     Returns None when the layer has no ``rana/publication_version`` property or
     the stored value is not an integer.
     """
-    value = layer.customProperty(_PUBLICATION_VERSION_KEY)
+    value = layer.customProperty(PUBLICATION_VERSION_KEY)
     if value is None:
         return None
     try:
@@ -386,7 +427,7 @@ def stamp_publication_version(
     layer: QgsMapLayer, publication_version: int | str
 ) -> None:
     """Store the publication version directly on a publication layer."""
-    layer.setCustomProperty(_PUBLICATION_VERSION_KEY, publication_version)
+    layer.setCustomProperty(PUBLICATION_VERSION_KEY, publication_version)
 
 
 def find_publication_root_groups(
@@ -406,13 +447,13 @@ def find_publication_root_groups(
     for group in root.findGroups(recursive=True):
         if (
             group.customProperty(GROUP_PROJECT_ID_KEY) != project_id
-            or group.customProperty(_GROUP_PUBLICATION_ID_KEY) != publication_id
+            or group.customProperty(GROUP_PUBLICATION_ID_KEY) != publication_id
         ):
             continue
         parent = group.parent()
         if (
             isinstance(parent, QgsLayerTreeGroup)
-            and parent.customProperty(_GROUP_PUBLICATION_ID_KEY) == publication_id
+            and parent.customProperty(GROUP_PUBLICATION_ID_KEY) == publication_id
         ):
             continue
         roots.append(group)
@@ -440,7 +481,7 @@ def set_opened_publication_version(
         ):
             stamp_publication_version(layer, version)
     for group in find_publication_root_groups(project_id, publication_id):
-        group.setCustomProperty(_PUBLICATION_VERSION_KEY, version)
+        group.setCustomProperty(PUBLICATION_VERSION_KEY, version)
 
 
 def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
@@ -807,7 +848,7 @@ def open_rana_schematisation(
     if group_name is not None:
         group = find_or_create_rana_file_group(group_parents + [group_name], project_id)
         group.setCustomProperty(GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
-        group.setCustomProperty(_GROUP_REVISION_NUMBER_KEY, revision_number)
+        group.setCustomProperty(GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(
             "rana/schematisation_db_filepath", revision.schematisation_db_filepath
         )
