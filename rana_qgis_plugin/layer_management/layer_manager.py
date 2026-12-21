@@ -231,6 +231,18 @@ def get_order_key(node: QgsLayerTreeNode | QgsMapLayer) -> tuple[int, str] | Non
     return None
 
 
+def node_order_key(node: QgsLayerTreeNode) -> tuple[int, str] | None:
+    """Return the order key of a layer tree child, whether it is a layer or a group.
+
+    A layer's key is stored on its map layer, which keeps it across tree moves and
+    project save/load; a group's key is stored on the group node itself.
+    """
+    if isinstance(node, QgsLayerTreeLayer):
+        layer = node.layer()
+        return get_order_key(layer) if layer is not None else None
+    return get_order_key(node)
+
+
 def find_or_create_group(
     parent: QgsLayerTreeGroup,
     segment: PathSegment,
@@ -280,7 +292,7 @@ def find_or_create_group(
             match = parent.addGroup(segment.name)
         else:
             index = order_key_insert_index(
-                [get_order_key(child) for child in parent.children()], order_key
+                [node_order_key(child) for child in parent.children()], order_key
             )
             match = parent.insertGroup(index, segment.name)
             assert match is not None
@@ -525,13 +537,9 @@ def add_layer_to_group(
                 break
 
     set_order_key(layer, order_key)
-    sibling_keys: list[tuple[int, str] | None] = []
-    for child in group.children():
-        child_layer = child.layer() if isinstance(child, QgsLayerTreeLayer) else None
-        sibling_keys.append(
-            get_order_key(child_layer) if child_layer is not None else None
-        )
-    insert_index = order_key_insert_index(sibling_keys, order_key)
+    insert_index = order_key_insert_index(
+        [node_order_key(child) for child in group.children()], order_key
+    )
     project.addMapLayer(layer, False)
     group.insertLayer(insert_index, layer)
 
@@ -840,6 +848,12 @@ def open_rana_schematisation(
     # The schematisation editor creates the group itself, so pass the index at
     # which it should be created. The group can't be moved afterwards: detaching
     # a group from the layer tree makes QGIS remove its layers from the project.
+    gpkg_path = geopackage_filepath or revision.schematisation_db_filepath
+    if not gpkg_path:
+        communication.bar_warn(
+            f"No schematisation database found for revision {revision_number}."
+        )
+        return
     order_key = (1, group_name.lower())
     parent_group = find_or_create_rana_file_group(
         parents, project_id, leaf_is_file=False
@@ -847,9 +861,7 @@ def open_rana_schematisation(
     # The editor first removes an existing group with the same name or for the
     # same gpkg, so leave that group out when computing the index. Paths are
     # compared with os.path.normpath because that is how the editor compares them.
-    loaded_path = os.path.normpath(
-        geopackage_filepath or revision.schematisation_db_filepath
-    )
+    loaded_path = os.path.normpath(gpkg_path)
     sibling_keys = []
     for child in parent_group.children():
         editor_path = child.customProperty(SCHEMATISATION_EDITOR_GPKG_PATH_KEY)
@@ -857,21 +869,34 @@ def open_rana_schematisation(
             editor_path and os.path.normpath(editor_path) == loaded_path
         ):
             continue
-        sibling_keys.append(get_order_key(child))
-    loaded_group_name = load_local_schematisation(
-        communication,
-        local_schematisation=revision,
-        action=BuildOptionActions.DOWNLOADED,
-        custom_geopackage_filepath=geopackage_filepath,
-        parents=parents,
-        group_name=group_name,
-        group_index=order_key_insert_index(sibling_keys, order_key),
-    )
+        sibling_keys.append(node_order_key(child))
+    group_index = order_key_insert_index(sibling_keys, order_key)
+    # After removing the existing group, the editor also removes its parent groups
+    # that became empty, and then recreates them at the end without Rana metadata.
+    # A temporary empty group keeps the parents non-empty so they stay in place.
+    placeholder = parent_group.addGroup("")
+    assert placeholder is not None
+    try:
+        loaded_group_name = load_local_schematisation(
+            communication,
+            local_schematisation=revision,
+            action=BuildOptionActions.DOWNLOADED,
+            custom_geopackage_filepath=geopackage_filepath,
+            parents=parents,
+            group_name=group_name,
+            group_index=group_index,
+        )
+    finally:
+        parent_group.removeChildNode(placeholder)
     if loaded_group_name is not None:
         group = find_or_create_rana_file_group(
             parents + [loaded_group_name], project_id
         )
-        set_order_key(group, order_key)
+        # An editor without group_index support appends the group. Only key it
+        # when it ended up at its keyed position, so that later insertions don't
+        # treat a misplaced group as a reference point.
+        if parent_group.children().index(group) == group_index:
+            set_order_key(group, order_key)
         group.setCustomProperty(GROUP_SCHEMATISATION_ID_KEY, schematisation_id)
         group.setCustomProperty(GROUP_REVISION_NUMBER_KEY, revision_number)
         group.setCustomProperty(

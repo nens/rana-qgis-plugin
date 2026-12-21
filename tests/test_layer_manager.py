@@ -775,7 +775,17 @@ def test_open_rana_schematisation_tags_loaded_group(
     assert load.call_args.kwargs["group_name"] == "schema"
 
 
-def make_editor_load(removes_existing_named=None):
+def make_editor_load(
+    removes_existing_named=None,
+    honours_group_index=True,
+    clears_empty_parents=False,
+):
+    """Mimic the schematisation editor's layer tree changes in ``load_schematisation``.
+
+    ``clears_empty_parents`` mimics the editor's ``clear_root``: after removing the
+    existing group it removes parent groups that became empty and recreates them,
+    matched by name, at the end of their parent.
+    """
     layers = []
 
     def editor_load(communication, parents, group_name, group_index=None, **kwargs):
@@ -784,10 +794,31 @@ def make_editor_load(removes_existing_named=None):
             existing = parent.findGroup(removes_existing_named)
             if existing is not None:
                 parent.removeChildNode(existing)
+        if clears_empty_parents:
+            node = parent
+            for _ in parents:
+                above = node.parent()
+                if node.children():
+                    break
+                above.removeChildNode(node)
+                node = above
+            parent = QgsProject.instance().layerTreeRoot()
+            for name in parents:
+                child = next(
+                    (
+                        c
+                        for c in parent.children()
+                        if isinstance(c, QgsLayerTreeGroup) and c.name() == name
+                    ),
+                    None,
+                )
+                parent = child if child is not None else parent.addGroup(name)
         group = QgsLayerTreeGroup(group_name)
         children = parent.children()
         parent.insertChildNode(
-            len(children) if group_index is None else min(group_index, len(children)),
+            len(children)
+            if group_index is None or not honours_group_index
+            else min(group_index, len(children)),
             group,
         )
         layer = QgsVectorLayer("Point?crs=EPSG:4326", "editor layer", "memory")
@@ -891,6 +922,65 @@ def test_open_rana_schematisation_new_folder_is_keyed_as_folder():
     files_group = lm.find_or_create_rana_file_group(["Project", "files"], "project-id")
     names = [child.name() for child in files_group.children()]
     assert names == ["zzz_folder", "aaa.gpkg"]
+
+
+def test_open_rana_schematisation_group_misplaced_by_old_editor_gets_no_key():
+    folder = ["Project", "files", "folder"]
+    for name in ["aaa", "zzz"]:
+        lm.find_or_create_rana_file_group([*folder, name], "project-id")
+    editor_load, _ = make_editor_load(honours_group_index=False)
+
+    folder_group = open_with_editor(editor_load)
+
+    assert layer_names(folder_group) == ["aaa", "zzz", "mmm.gpkg"]
+    assert lm.get_order_key(folder_group.findGroup("mmm.gpkg")) is None
+
+
+def test_open_rana_schematisation_reopen_keeps_parent_groups_in_place():
+    lm.find_or_create_publication_groups(
+        [*segments("Project", "publications", "Pub"), MAP_SEGMENT],
+        "project-id",
+        "pub",
+        1,
+    )
+    editor_load, layers = make_editor_load(
+        removes_existing_named="mmm.gpkg", clears_empty_parents=True
+    )
+    open_with_editor(editor_load)
+
+    folder_group = open_with_editor(editor_load)
+
+    project = QgsProject.instance().layerTreeRoot().findGroup("Project")
+    assert layer_names(project) == ["files", "publications"]
+    assert lm.get_order_key(project.findGroup("files")) == (0, "files")
+    assert layer_names(folder_group) == ["mmm.gpkg"]
+    assert QgsProject.instance().mapLayer(layers[-1].id()) is not None
+
+
+def test_open_rana_schematisation_without_database_warns_and_loads_nothing():
+    revision = Mock()
+    type(revision).schematisation_db_filepath = PropertyMock(return_value=None)
+    local_schematisation = type(
+        "LocalSchematisation",
+        (),
+        {"id": 42, "revisions": {7: revision}, "wip_revision": None},
+    )()
+    communication = Mock()
+
+    with patch.object(lm, "load_local_schematisation") as load:
+        lm.open_rana_schematisation(
+            communication,
+            "project-id",
+            local_schematisation,
+            7,
+            wip_replace_requested=False,
+            parents=["Project", "files", "folder"],
+            group_name="mmm.gpkg",
+        )
+
+    load.assert_not_called()
+    communication.bar_warn.assert_called_once()
+    assert QgsProject.instance().layerTreeRoot().findGroup("Project") is None
 
 
 def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
@@ -1149,6 +1239,33 @@ def test_add_layer_to_group_replacement_uses_new_key_position(tmp_path):
     lm.add_layer_to_group(second, group, (0, "c"))
     assert layer_names(group) == ["y", "x"]
     assert lm.get_order_key(second) == (0, "c")
+
+
+def map_group_with_folder_and_layers(*opened: str):
+    """Open folder F (index 1) and layers A (0) and B (2) of one map in the given order."""
+    for name in opened:
+        if name == "F":
+            lm.find_or_create_publication_groups(
+                publication_path("Pub", MAP_SEGMENT, PathSegment("1:f", "F")),
+                "p",
+                "pub",
+                1,
+            )
+            continue
+        map_group = lm.find_or_create_publication_groups(
+            publication_path("Pub", MAP_SEGMENT), "p", "pub", 1
+        )
+        key = (0, "a") if name == "A" else (2, "b")
+        lm.add_layer_to_group(make_memory_layer(name), map_group, key)
+    return QgsProject.instance().layerTreeRoot().findGroup("Map")
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [("F", "A", "B"), ("A", "B", "F"), ("B", "F", "A")],
+)
+def test_layers_and_folders_of_a_map_interleave_by_manifest_index(opened):
+    assert layer_names(map_group_with_folder_and_layers(*opened)) == ["A", "F", "B"]
 
 
 def test_open_file_vector_layer_order_key_is_lowercased_name(tmp_path):
