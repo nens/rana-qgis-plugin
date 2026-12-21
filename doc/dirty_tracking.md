@@ -166,20 +166,20 @@ deliberately don't all react the same way:
 
 ### Consequences of each state
 
-| Data state | "Sync data to Rana" action | Layer-tree badge | Close/removal prompt |
+| Data state | "Sync file data to Rana" action | Layer-tree badge | Close/removal prompt |
 | ---------- | --------------------------- | ----------------- | ---------------------- |
 | `clean`    | disabled                    | not shown          | not raised             |
 | `dirty`    | enabled                     | shown              | raised                 |
 | `unknown`  | enabled                     | **not shown**      | **not raised**         |
 
 (Style dirtiness is a separate boolean and is always treated the same way
-everywhere: dirty style enables "Sync style to Rana", shows the badge, and
+everywhere: dirty style enables "Sync file style to Rana", shows the badge, and
 raises the prompt.)
 
 So an `unknown` raster — e.g. its cache file briefly becomes unreadable, or
 its baseline fingerprint is missing — gets no passive warning at all: no
 badge in the layer tree, and no prompt when the layer, its group, or the
-project is closed. The only place it's visible is that "Sync data to Rana"
+project is closed. The only place it's visible is that "Sync file data to Rana"
 stays enabled in the context menu, so a user who checks can still sync it
 manually; nothing surfaces it to a user who doesn't check. This is a
 deliberate asymmetry: the badge and close-prompt are reserved for *confirmed*
@@ -187,17 +187,21 @@ local changes to avoid false positives, while the manual action stays
 available whenever data isn't confirmed clean, as a fallback. If this
 trade-off ever needs revisiting (e.g. because `unknown` turns out to be more
 common than expected in practice), start from `should_badge()` and
-`collect_dirty_file_groups()`, both of which currently check for `DIRTY`
+`collect_dirty_file_keys()`, both of which currently check for `DIRTY`
 only.
 
 ### `layer_tree_menu.py`
 
-For a Rana-linked group, "Sync style to Rana" is enabled when any contained
-*file* layer has `has_unsynced_style()` (publication layers nested under the
-same group, e.g. below a project root, are excluded — their dirty style only
-drives **Sync style to Rana Publication**); "Sync data to Rana" is enabled when any
-contained layer's `layer_sync_state()` is not `clean` (so `dirty` or
-`unknown`). Both are disabled while the file's sync key is locked (see
+Enablement is per file, not per group. A Rana file group names its file by its
+stored `rana/file_id` (with `rana/project_id`). That file's layers count
+wherever they are in the tree, including ones dragged out of the group, and
+layers of other files dropped into the group do not count. "Sync file style to
+Rana" is enabled when one of those layers has `has_unsynced_style()` and the file
+has a descriptor, since style upload needs it. Publication layers are never
+counted; their dirty style only drives **Sync style to Rana Publication**. "Sync
+file data to Rana" is enabled when one of those layers' `layer_sync_state()` is
+not `clean` (so `dirty` or `unknown`). Both enablement and capture read the same
+`file_targets` result, so an enabled action always has something to upload. Both are disabled while the file's sync key is locked (see
 [Sync locking](sync_locking.md)), regardless of dirty state. Choosing either action opens `SyncDialog` to
 confirm (see `LayerTreeMenuProvider.sync`); the on-demand route also lists
 layers whose data state is `unknown` (`include_unknown_data`), matching the
@@ -229,10 +233,12 @@ changes, and keeps indicators in sync as the tree is built or torn down
 ### [`close_sync_prompt.py`](../rana_qgis_plugin/layer_management/close_sync_prompt.py)
 
 Warns before unsynced changes would be lost, and offers to dispatch the
-existing sync actions instead of just closing silently. A file group is
-considered for the prompt when it has unsynced style, **or** when a
-contained layer's data state is exactly `dirty` (`unknown` is excluded, same
-as the badge). The prompt is a `SyncDialog` tree (project, folders, file,
+existing sync actions instead of just closing silently. A file is considered
+for the prompt when a dirty layer of it has unsynced style, **or** when its data
+state is exactly `dirty` (`unknown` is excluded, same as the badge). Each dirty
+layer counts for its own file (`rana/file_id` of its link), not for the group it
+sits in, so a dirty layer dropped into another file's group prompts for its own
+file. The prompt is a `SyncDialog` tree (project, folders, file,
 layers) built from `SyncChanges`, which is read from the layers and uses the
 Rana reference (path, project name), not the (possibly renamed) QGIS layer-tree
 group label. The upload items (`UploadableLayerItem` / `StyleUploadItem`) are
@@ -271,12 +277,12 @@ accumulation:
 ```mermaid
 flowchart LR
     aboutToBeCleared([aboutToBeCleared]) --> on_project_about_to_be_cleared
-    on_project_about_to_be_cleared --> collect_dirty_file_groups
+    on_project_about_to_be_cleared --> collect_dirty_file_keys
     on_project_about_to_be_cleared --> collect_dirty_publication_layers
-    collect_dirty_file_groups --> dirty{Any dirty file groups\nor publication layers?}
+    collect_dirty_file_keys --> dirty{Any dirty files\nor publication layers?}
     collect_dirty_publication_layers --> dirty
-    dirty -- yes --> prompt_to_sync_groups
-    prompt_to_sync_groups --> prompt_and_dispatch
+    dirty -- yes --> prompt_to_sync_files
+    prompt_to_sync_files --> prompt_and_dispatch
     prompt_and_dispatch --> dialog[SyncDialog]
     dialog --> checked[dispatch checked items]
 ```
@@ -302,9 +308,9 @@ flowchart LR
     on_layers_will_be_removed --> pending{"Layer IDs already in\n_prompted_layer_ids?"}
     pending -- Yes --> skip(["Skip, already queued"])
     pending -- No --> prompt_for_layer_ids
-    prompt_for_layer_ids --> find_dirty_groups
+    prompt_for_layer_ids --> find_dirty_file_keys
     prompt_for_layer_ids --> find_dirty_publication_layers
-    find_dirty_groups --> dirty{Any dirty file groups\nor publication layers?}
+    find_dirty_file_keys --> dirty{Any dirty files\nor publication layers?}
     find_dirty_publication_layers --> dirty
     dirty --> prompt_and_dispatch
     prompt_and_dispatch --> dialog[SyncDialog]
@@ -323,9 +329,9 @@ flowchart LR
     on_will_remove_children --> pending{"Layer IDs already in\n_prompted_layer_ids?"}
     pending -- Yes --> skip(["Skip, already queued"])
     pending -- No --> queue_prompt_for_layer_ids
-    queue_prompt_for_layer_ids --> find_dirty_groups
+    queue_prompt_for_layer_ids --> find_dirty_file_keys
     queue_prompt_for_layer_ids --> find_dirty_publication_layers
-    find_dirty_groups --> dirty{Any dirty file groups\nor publication layers?}
+    find_dirty_file_keys --> dirty{Any dirty files\nor publication layers?}
     find_dirty_publication_layers --> dirty
     dirty --> add[append to pending items and merge SyncChanges]
 ```

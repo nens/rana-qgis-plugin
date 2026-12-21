@@ -514,6 +514,31 @@ class TestFindOrCreateRanaFileGroup:
         assert group.customProperty("rana/project_id") == "proj-1"
 
 
+class TestFileGroupIdentity:
+    def test_names_differing_only_in_case_get_their_own_groups(self):
+        first = lm.find_or_create_rana_file_group(
+            ["Project A", "files", "folder", "A.gpkg"],
+            "proj-1",
+            file_id="folder/A.gpkg",
+        )
+        second = lm.find_or_create_rana_file_group(
+            ["Project A", "files", "folder", "a.gpkg"],
+            "proj-1",
+            file_id="folder/a.gpkg",
+        )
+        again = lm.find_or_create_rana_file_group(
+            ["Project A", "files", "folder", "A.gpkg"],
+            "proj-1",
+            file_id="folder/A.gpkg",
+        )
+
+        assert second is not first
+        assert again is first
+        assert first.customProperty(lm.GROUP_FILE_ID_KEY) == "folder/A.gpkg"
+        assert second.customProperty(lm.GROUP_FILE_ID_KEY) == "folder/a.gpkg"
+        assert first.parent() is second.parent()
+
+
 class TestFindOrCreatePublicationGroups:
     parents = publication_path(
         "Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")

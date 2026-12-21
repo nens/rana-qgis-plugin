@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,11 +20,13 @@ from qgis.PyQt.QtWidgets import QAction, QDialog, QMenu
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.icons import rana_icon
 from rana_qgis_plugin.layer_management.layer_manager import (
+    GROUP_FILE_ID_KEY,
     GROUP_PROJECT_ID_KEY,
     GROUP_SCHEMATISATION_ID_KEY,
     RanaFileLayerRef,
     RanaPublicationLayerRef,
     is_rana_file_linked,
+    layers_for_sync_keys,
     opened_publication_version,
 )
 from rana_qgis_plugin.layer_management.layer_sync_state import (
@@ -36,7 +38,11 @@ from rana_qgis_plugin.layer_management.sync_changes import (
     SyncChanges,
     SyncKind,
 )
-from rana_qgis_plugin.layer_management.sync_lock import LayerLockRegistry, sync_key
+from rana_qgis_plugin.layer_management.sync_lock import (
+    LayerLockRegistry,
+    SyncKey,
+    sync_key,
+)
 from rana_qgis_plugin.layer_management.sync_prompt_dialog import (
     SyncDialog,
     select_items,
@@ -140,9 +146,14 @@ class LayerTreeMenuProvider:
         self, kind: SyncKind, groups: list[QgsLayerTreeGroup]
     ) -> SyncChanges:
         """Return the changed layers per file for the one kind being synced."""
-        return SyncChanges.from_layers(
-            self.collect_all_layers(groups), {kind}, include_unknown_data=True
-        )
+        layers = [
+            layer
+            for _ref, file_layers in self.file_targets(
+                groups, self.identity_keys(groups)
+            )
+            for layer in file_layers
+        ]
+        return SyncChanges.from_layers(layers, {kind}, include_unknown_data=True)
 
     def connect(self) -> None:
         view = self.iface.layerTreeView()
@@ -297,54 +308,81 @@ class LayerTreeMenuProvider:
             sync_key(ref.project_id, ref.file_id)
         )
 
-        sync_style = QAction(rana_icon, "Sync style to Rana", menu)
-        all_layers = [
-            layer
-            for layer in self.collect_all_layers([node])
-            if RanaPublicationLayerRef.from_layer(layer) is None
-        ]
-        style_dirty = any(has_unsynced_style(layer) for layer in all_layers)
-        data_dirty = any(
-            layer_sync_state(layer) is not LayerSyncState.CLEAN for layer in all_layers
+        # Enablement reads the same targets as the capture that the action runs,
+        # so an action is only offered when it has something to upload.
+        targets = self.file_targets([node], self.identity_keys([node]))
+        file_layers = [layer for _target, layers in targets for layer in layers]
+        has_descriptor = any(target.descriptor_id for target, _ in targets)
+        style_dirty = has_descriptor and any(
+            has_unsynced_style(layer) for layer in file_layers
         )
+        data_dirty = any(
+            layer_sync_state(layer) is not LayerSyncState.CLEAN for layer in file_layers
+        )
+        sync_style = QAction(rana_icon, "Sync file style to Rana", menu)
         if locked or not style_dirty:
             sync_style.setEnabled(False)
         else:
             sync_style.triggered.connect(lambda: self.sync(SyncKind.STYLE, [node]))
-        sync_data = QAction(rana_icon, "Sync data to Rana", menu)
+        sync_data = QAction(rana_icon, "Sync file data to Rana", menu)
         if locked or not data_dirty:
             sync_data.setEnabled(False)
         else:
             sync_data.triggered.connect(lambda: self.sync(SyncKind.DATA, [node]))
         return [sync_style, sync_data]
 
-    def capture_style_items(
-        self, groups: list[QgsLayerTreeGroup], for_close: bool = False
-    ) -> list[StyleUploadItem]:
-        """Extract file-level style upload inputs from still-live groups.
+    @staticmethod
+    def layers_of_file(
+        roots: list[QgsLayerTreeGroup], ref: RanaFileLayerRef
+    ) -> list[QgsMapLayer]:
+        """Return every layer of a Rana file under the given roots, deduplicated.
 
-        ``for_close`` snapshots each group's styles to disk instead of keeping
-        references to the live layers. Use it when the layers are about to be
-        removed from the project, since the upload task runs after that.
+        Roots are searched in the given order, so the result is deterministic.
+        A layer present in several nodes is returned once.
+        """
+        keys = [sync_key(ref.project_id, ref.file_id)]
+        unique: dict[str, QgsMapLayer] = {}
+        for root in roots:
+            tree_layers = [
+                layer
+                for node in root.findLayers()
+                if (layer := node.layer()) is not None
+            ]
+            for layer in layers_for_sync_keys(tree_layers, keys):
+                unique.setdefault(layer.id(), layer)
+        return list(unique.values())
+
+    def capture_style_items(
+        self,
+        groups: list[QgsLayerTreeGroup],
+        for_close: bool = False,
+        keys: set[SyncKey] | None = None,
+        extra_roots: Sequence[QgsLayerTreeGroup] = (),
+    ) -> list[StyleUploadItem]:
+        """Extract file-level style upload inputs from still-live layers.
+
+        ``keys`` selects the files to capture; by default these are the files
+        the groups themselves identify. ``for_close`` snapshots each file's
+        styles to disk instead of keeping references to the live layers. Use it
+        when the layers are about to be removed from the project, since the
+        upload task runs after that.
         """
         items: list[StyleUploadItem] = []
-        seen: set[tuple[str, str]] = set()
-        for group, ref, layer in self.iterate_file_groups(groups):
-            if ref is None or not ref.descriptor_id:
+        for ref, file_layers in self.file_targets(
+            groups, self.identity_keys(groups) if keys is None else keys, extra_roots
+        ):
+            if not ref.descriptor_id:
                 continue
-            key = sync_key(ref.project_id, ref.file_id)
-            if key in seen:
-                continue
+            layer = file_layers[0]
             data_type = (
                 DataType.raster
                 if isinstance(layer, QgsRasterLayer)
                 else DataType.vector
             )
-            group_layers = self.collect_all_layers([group])
             layer_source = (
-                capture_layer_styles(group_layers)
+                capture_layer_styles(file_layers)
                 if for_close
-                else LiveLayerSource(group_layers)
+                else LiveLayerSource(file_layers)
             )
             items.append(
                 make_file_style_upload_item(
@@ -355,9 +393,9 @@ class LayerTreeMenuProvider:
                     layer_source,
                     project_id=ref.project_id,
                     file_id=ref.file_id,
+                    layer_ids=frozenset(layer.id() for layer in file_layers),
                 )
             )
-            seen.add(key)
         return items
 
     def dispatch_style_items(
@@ -434,27 +472,30 @@ class LayerTreeMenuProvider:
             self.dispatch_style_items(style_to_sync)
 
     def capture_data_items(
-        self, groups: list[QgsLayerTreeGroup]
+        self,
+        groups: list[QgsLayerTreeGroup],
+        keys: set[SyncKey] | None = None,
+        extra_roots: Sequence[QgsLayerTreeGroup] = (),
     ) -> list[UploadableLayerItem]:
-        """Extract linked-file upload inputs from still-live groups."""
-        items: list[UploadableLayerItem] = []
-        seen: set[tuple[str, str]] = set()
-        for group, ref, layer in self.iterate_file_groups(groups):
-            if ref is None:
-                continue
-            key = sync_key(ref.project_id, ref.file_id)
-            if key in seen:
-                continue
-            items.append(
-                UploadableLayerItem(
-                    ref,
-                    Path(layer.source().split("|", 1)[0]),
-                    layer.name(),
-                    ref.project_id,
-                )
+        """Extract linked-file upload inputs from still-live layers.
+
+        ``keys`` selects the files, as in ``capture_style_items``. The source
+        path comes from the file's own layer, never from a foreign layer that
+        happens to sit in a group.
+        """
+        return [
+            UploadableLayerItem(
+                ref,
+                Path(file_layers[0].source().split("|", 1)[0]),
+                file_layers[0].name(),
+                ref.project_id,
             )
-            seen.add(key)
-        return items
+            for ref, file_layers in self.file_targets(
+                groups,
+                self.identity_keys(groups) if keys is None else keys,
+                extra_roots,
+            )
+        ]
 
     def dispatch_data_items(
         self, items: list[UploadableLayerItem], message: str | None = None
@@ -470,18 +511,6 @@ class LayerTreeMenuProvider:
             return
         group = groups[0]
         self.loader.commit_opened_revision(group, self.error_signals)
-
-    @staticmethod
-    def file_groups(groups: list[QgsLayerTreeGroup]) -> list[QgsLayerTreeGroup]:
-        """Return file-level descendants, excluding folder-only groups."""
-        result = []
-        for group in groups:
-            if any(isinstance(child, QgsLayerTreeLayer) for child in group.children()):
-                result.append(group)
-            for child in group.children():
-                if isinstance(child, QgsLayerTreeGroup):
-                    result.extend(LayerTreeMenuProvider.file_groups([child]))
-        return result
 
     @staticmethod
     def collect_all_layers(groups: list[QgsLayerTreeGroup]) -> list[QgsMapLayer]:
@@ -502,34 +531,94 @@ class LayerTreeMenuProvider:
         return group.customProperty(GROUP_PROJECT_ID_KEY) is not None
 
     @staticmethod
-    def get_first_layer_from_group(group: QgsLayerTreeGroup) -> QgsMapLayer | None:
-        """Return the first layer directly contained in a file group."""
-        for child in group.children():
-            if isinstance(child, QgsLayerTreeLayer) and child.layer() is not None:
-                return child.layer()
-        return None
-
-    @staticmethod
-    def iterate_file_groups(
-        groups: list[QgsLayerTreeGroup],
-    ) -> Iterator[tuple[QgsLayerTreeGroup, RanaFileLayerRef, QgsMapLayer]]:
-        """Yield file groups with their Rana reference and backing layer."""
-        for group in LayerTreeMenuProvider.file_groups(groups):
-            ref = LayerTreeMenuProvider.get_group_rana_ref(group)
-            layer = LayerTreeMenuProvider.get_first_layer_from_group(group)
-            if ref is not None and layer is not None:
-                yield group, ref, layer
-
-    @staticmethod
     def get_group_rana_ref(group: QgsLayerTreeGroup) -> RanaFileLayerRef | None:
-        """Return the RanaFileLayerRef from the first rana-linked child layer."""
-        for child in group.children():
-            if isinstance(child, QgsLayerTreeLayer):
-                layer = child.layer()
-                if layer is not None and is_rana_file_linked(layer):
-                    return RanaFileLayerRef.from_layer(layer)
-            elif isinstance(child, QgsLayerTreeGroup):
-                ref = LayerTreeMenuProvider.get_group_rana_ref(child)
-                if ref is not None:
-                    return ref
-        return None
+        """Return the Rana file a file group belongs to, or None if it has none.
+
+        The file is the one stored on the group, so layers of other files dropped
+        into the group do not change it. The descriptor and project name come from
+        a layer of this file under the group when there is one. Without such a
+        layer the ref has no descriptor: data uploads still work from the file id,
+        but style capture skips the file.
+        """
+        project_id = group.customProperty(GROUP_PROJECT_ID_KEY)
+        file_id = group.customProperty(GROUP_FILE_ID_KEY)
+        if not isinstance(project_id, str) or not isinstance(file_id, str):
+            return None
+        for layer in LayerTreeMenuProvider.collect_all_layers([group]):
+            ref = RanaFileLayerRef.from_layer(layer)
+            if (
+                ref is not None
+                and is_rana_file_linked(layer)
+                and ref.project_id == project_id
+                and ref.file_id == file_id
+            ):
+                return ref
+        return RanaFileLayerRef(project_id, file_id)
+
+    @staticmethod
+    def identity_keys(groups: list[QgsLayerTreeGroup]) -> set[SyncKey]:
+        """Return the sync keys of the files the given groups identify."""
+        keys: set[SyncKey] = set()
+        for group in groups:
+            ref = LayerTreeMenuProvider.get_group_rana_ref(group)
+            if ref is not None:
+                keys.add(sync_key(ref.project_id, ref.file_id))
+        return keys
+
+    @staticmethod
+    def file_targets(
+        groups: list[QgsLayerTreeGroup],
+        keys: set[SyncKey],
+        extra_roots: Sequence[QgsLayerTreeGroup] = (),
+    ) -> list[tuple[RanaFileLayerRef, list[QgsMapLayer]]]:
+        """Return each selected file once, with all of its layers.
+
+        Files are found from the Rana layers under ``groups``, so a layer of
+        another file dropped into a group is attributed to its own file.
+
+        A file's layers are searched in the top-level roots of ``groups``
+        (detached subtrees first, then the live tree), followed by
+        ``extra_roots``, so a layer dragged out of a group that is being removed
+        is still found in the live tree.
+
+        Invariants: each returned list holds at least one layer of that file
+        (the layer the file was found from), and ``layers[0]`` is deterministic
+        because the roots and their tree order are. The returned ref comes from
+        the first layer found, so its descriptor can be missing when that layer
+        has none.
+        """
+        roots = LayerTreeMenuProvider.top_roots(groups)
+        for root in extra_roots:
+            if all(root is not known for known in roots):
+                roots.append(root)
+        targets: dict[SyncKey, tuple[RanaFileLayerRef, list[QgsMapLayer]]] = {}
+        for group in groups:
+            for node in group.findLayers():
+                layer = node.layer()
+                if layer is None or not is_rana_file_linked(layer):
+                    continue
+                ref = RanaFileLayerRef.from_layer(layer)
+                if ref is None:
+                    continue
+                key = sync_key(ref.project_id, ref.file_id)
+                if key not in keys or key in targets:
+                    continue
+                targets[key] = (
+                    ref,
+                    LayerTreeMenuProvider.layers_of_file(roots, ref),
+                )
+        return list(targets.values())
+
+    @staticmethod
+    def top_roots(groups: list[QgsLayerTreeGroup]) -> list[QgsLayerTreeGroup]:
+        """Return the topmost ancestor of each group, once each, in order."""
+        roots: list[QgsLayerTreeGroup] = []
+        for group in groups:
+            top: QgsLayerTreeNode = group
+            while (parent := top.parent()) is not None:
+                top = parent
+            if isinstance(top, QgsLayerTreeGroup) and all(
+                top is not known for known in roots
+            ):
+                roots.append(top)
+        return roots

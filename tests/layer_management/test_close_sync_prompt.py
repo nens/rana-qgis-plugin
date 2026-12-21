@@ -9,7 +9,7 @@ from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.layer_management.close_sync_prompt import (
     SyncPromptAction,
-    collect_dirty_file_groups,
+    collect_dirty_file_keys,
 )
 from rana_qgis_plugin.layer_management.layer_dirty_flags import DATA_SYNC_STATE_PROPERTY
 from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
@@ -25,6 +25,10 @@ from rana_qgis_plugin.utils.data_models import (
     UploadableLayerItem,
 )
 from tests.layer_management.sync_prompt_helpers import add_file_group, make_linked_layer
+
+
+def project_key(file_id: str):
+    return sync_key("project", file_id)
 
 
 def create_test_raster(path: Path) -> None:
@@ -44,13 +48,13 @@ def test_collects_style_dirty_rana_file_groups(qgis_application):
         QgsVectorLayer("Point?crs=EPSG:4326", "clean", "memory"), "clean.gpkg"
     )
     dirty.setCustomProperty("rana/style_dirty", True)
-    dirty_group = add_file_group(root, "dirty-file", dirty)
+    add_file_group(root, "dirty-file", dirty)
     add_file_group(root, "clean-file", clean)
 
-    style_groups, data_groups = collect_dirty_file_groups(root)
+    style_keys, data_keys = collect_dirty_file_keys(root)
 
-    assert style_groups == [dirty_group]
-    assert data_groups == []
+    assert style_keys == {project_key("dirty.gpkg")}
+    assert data_keys == set()
 
 
 def test_collects_vector_data_dirty_groups_and_ignores_unchanged_raster_data(
@@ -65,13 +69,13 @@ def test_collects_vector_data_dirty_groups_and_ignores_unchanged_raster_data(
     )
     vector.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
     raster.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
-    vector_group = add_file_group(root, "vector-file", vector)
+    add_file_group(root, "vector-file", vector)
     add_file_group(root, "raster-file", raster)
 
-    style_groups, data_groups = collect_dirty_file_groups(root)
+    style_keys, data_keys = collect_dirty_file_keys(root)
 
-    assert style_groups == []
-    assert data_groups == [vector_group]
+    assert style_keys == set()
+    assert data_keys == {project_key("vector.gpkg")}
 
 
 def test_close_prompt_rechecks_raster_source_before_collecting_dirty_groups(
@@ -85,7 +89,7 @@ def test_close_prompt_rechecks_raster_source_before_collecting_dirty_groups(
         QgsRasterLayer(str(raster_path), "dem", "gdal"), "dem.tif"
     )
     assert isinstance(raster, QgsRasterLayer)
-    raster_group = add_file_group(root, "raster-file", raster)
+    add_file_group(root, "raster-file", raster)
 
     with patch(
         "rana_qgis_plugin.layer_management.file_fingerprint.rana_cache_dir",
@@ -98,10 +102,10 @@ def test_close_prompt_rechecks_raster_source_before_collecting_dirty_groups(
             raster.customProperty(DATA_SYNC_STATE_PROPERTY)
             == LayerSyncState.CLEAN.value
         )
-        style_groups, data_groups = collect_dirty_file_groups(root)
+        style_keys, data_keys = collect_dirty_file_keys(root)
 
-    assert style_groups == []
-    assert data_groups == [raster_group]
+    assert style_keys == set()
+    assert data_keys == {project_key("dem.tif")}
     assert raster.customProperty(DATA_SYNC_STATE_PROPERTY) == LayerSyncState.DIRTY.value
 
 
@@ -114,10 +118,10 @@ def test_close_prompt_ignores_raster_when_source_is_unavailable(qgis_application
     raster.setCustomProperty("rana/data_fingerprint", "stored-baseline")
     raster.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
 
-    style_groups, data_groups = collect_dirty_file_groups(root)
+    style_keys, data_keys = collect_dirty_file_keys(root)
 
-    assert style_groups == []
-    assert data_groups == []
+    assert style_keys == set()
+    assert data_keys == set()
     assert (
         raster.customProperty(DATA_SYNC_STATE_PROPERTY) == LayerSyncState.UNKNOWN.value
     )
@@ -135,33 +139,31 @@ def test_ignores_dirty_unlinked_layers_and_finds_nested_file_group(qgis_applicat
         QgsVectorLayer("Point?crs=EPSG:4326", "linked", "memory"), "linked.gpkg"
     )
     linked.setCustomProperty("rana/data_sync_state", "dirty")
-    linked_group = add_file_group(folder, "linked-file", linked)
+    add_file_group(folder, "linked-file", linked)
 
-    style_groups, data_groups = collect_dirty_file_groups(root)
+    style_keys, data_keys = collect_dirty_file_keys(root)
 
-    assert style_groups == []
-    assert data_groups == [linked_group]
+    assert style_keys == set()
+    assert data_keys == {project_key("linked.gpkg")}
 
 
 def test_file_group_is_listed_once_when_multiple_layers_are_dirty(qgis_application):
     root = QgsLayerTreeGroup()
-    group = root.addGroup("multi-layer-file")
-    assert group is not None
     first = make_linked_layer(
         QgsVectorLayer("Point?crs=EPSG:4326", "first", "memory"), "multi.gpkg"
     )
     second = make_linked_layer(
         QgsVectorLayer("Point?crs=EPSG:4326", "second", "memory"), "multi.gpkg"
     )
-    group.addLayer(first)
+    group = add_file_group(root, "multi-layer-file", first)
     group.addLayer(second)
     first.setCustomProperty("rana/style_dirty", True)
     second.setCustomProperty("rana/style_dirty", True)
 
-    style_groups, data_groups = collect_dirty_file_groups(root)
+    style_keys, data_keys = collect_dirty_file_keys(root)
 
-    assert style_groups == [group]
-    assert data_groups == []
+    assert style_keys == {project_key("multi.gpkg")}
+    assert data_keys == set()
 
 
 class FakeCloseSyncDialog:

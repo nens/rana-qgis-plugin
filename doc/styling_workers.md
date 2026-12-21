@@ -77,7 +77,7 @@ sequenceDiagram
     participant Builder
     participant Rana as Rana API
 
-    User->>Menu: Sync style to Rana
+    User->>Menu: Sync file style to Rana
     Menu->>Menu: capture style items, build SyncChanges
     Menu->>Dialog: show changed files
     Dialog-->>Menu: selected files (or cancel)
@@ -96,7 +96,7 @@ Before dispatching, the action shows a `SyncDialog` ("Continue sync" /
 "Cancel sync") listing the changed files. Only checked files are passed to
 `Loader` as `StyleUploadItem`s; cancelling dispatches nothing.
 
-Rana-linked groups in the QGIS layer panel expose **Sync style to Rana** (or
+Rana-linked groups in the QGIS layer panel expose **Sync file style to Rana** (or
 **Sync styles to Rana** for a folder containing multiple files). The action is
 enabled only when a linked layer has a dirty style state. It is disabled while
 the referenced Rana file is being synchronized.

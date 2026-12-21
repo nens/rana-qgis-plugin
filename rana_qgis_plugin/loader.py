@@ -58,6 +58,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     find_publication_root_groups,
     find_schematisation_group,
     get_vector_layer_names,
+    layers_for_sync_keys,
     open_rana_file_raster,
     open_rana_file_vector_layer,
     open_rana_file_wms,
@@ -145,6 +146,7 @@ from rana_qgis_plugin.utils.generic import (
     get_threedi_organisations,
     save_layer_changes,
 )
+from rana_qgis_plugin.utils.local_paths import sanitize_path_segment
 from rana_qgis_plugin.utils.publication_version import (
     copy_publication_version_with_style_ids,
 )
@@ -2028,6 +2030,7 @@ class Loader(QObject):
             self.release_sync_keys(keys)
             discard_layer_sources(items)
             return None
+        captured_layer_ids = frozenset().union(*(item.layer_ids for item in items))
         task = StyleUploadTask(prepared)
         task.rana_sync_keys = keys
         task.item_started.connect(
@@ -2040,7 +2043,11 @@ class Loader(QObject):
         )
         task.taskCompleted.connect(
             lambda: self.handle_sync_completed(
-                task, STYLE_DIRTY_PROPERTY, "Styles saved to Rana.", task.failed_items
+                task,
+                STYLE_DIRTY_PROPERTY,
+                "Styles saved to Rana.",
+                task.failed_items,
+                cleared_layer_ids=captured_layer_ids,
             )
         )
         task.taskTerminated.connect(lambda: self.release_sync_keys(task.rana_sync_keys))
@@ -2297,8 +2304,31 @@ class Loader(QObject):
             acquired.append(key)
         return True
 
+    def refuse_mismatched_local_file(
+        self, layer_name: str, local_file: str | Path, file_id: str
+    ) -> bool:
+        """Warn and return True when a local file is not the Rana file it is uploaded to.
+
+        Uploads replace the Rana file with the local one, so a local file of another
+        name must never be sent under this file's id. The expected local name is the
+        remote name after the same sanitizing the download uses for local paths.
+        """
+        local_name = Path(local_file).name
+        expected_name = sanitize_path_segment(PurePosixPath(file_id).name)
+        if local_name == expected_name:
+            return False
+        self.communication.bar_warn(
+            f"{layer_name}: the local file '{local_name}' does not match the Rana "
+            f"file '{PurePosixPath(file_id).name}'. Nothing was uploaded."
+        )
+        return True
+
     def verify_data_target(self, item: UploadableLayerItem, layers: list) -> bool:
         """Verify that a data-upload target still exists in Rana."""
+        if self.refuse_mismatched_local_file(
+            item.layer_name, item.local_file_path, item.rana_ref.file_id
+        ):
+            return False
         try:
             get_tenant_project_file(
                 item.rana_ref.project_id,
@@ -2327,6 +2357,10 @@ class Loader(QObject):
     def verify_style_target(self, item: StyleUploadItem, layers: list) -> bool:
         """Verify that a style-upload target still exists in Rana."""
         if item.descriptor_id is None:
+            return False
+        if item.file_id is not None and self.refuse_mismatched_local_file(
+            item.file_ref_str, item.local_file_path, item.file_id
+        ):
             return False
         try:
             descriptor = get_tenant_file_descriptor(item.descriptor_id)
@@ -2367,21 +2401,31 @@ class Loader(QObject):
 
     @staticmethod
     def layers_for_keys(keys: list[tuple[str, str]]) -> list:
-        layers: list = []
         project = QgsProject.instance()
         if project is None:
-            return layers
-        for layer in project.mapLayers().values():
-            ref = RanaFileLayerRef.from_layer(layer)
-            if ref is not None and sync_key(ref.project_id, ref.file_id) in keys:
-                layers.append(layer)
-        return layers
+            return []
+        return layers_for_sync_keys(project.mapLayers().values(), keys)
 
     def handle_sync_completed(
-        self, task, dirty_property: str, message: str, failures: list
+        self,
+        task,
+        dirty_property: str,
+        message: str,
+        failures: list,
+        cleared_layer_ids: frozenset[str] | None = None,
     ) -> None:
+        """Clear dirty flags after a sync.
+
+        ``cleared_layer_ids`` limits the clear to layers that were uploaded. None
+        clears every layer of the file (data uploads send the whole file).
+        """
         if not failures and not task.isCanceled():
             for layer in self.layers_for_keys(task.rana_sync_keys):
+                if (
+                    cleared_layer_ids is not None
+                    and layer.id() not in cleared_layer_ids
+                ):
+                    continue
                 if dirty_property == DATA_SYNC_STATE_PROPERTY and isinstance(
                     layer, QgsRasterLayer
                 ):

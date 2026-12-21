@@ -152,7 +152,7 @@ sequenceDiagram
 
     QGIS->>Prompt: aboutToBeCleared
     Prompt->>Prompt: is_clearing = True
-    Prompt->>Prompt: scan whole tree, collect dirty file groups and dirty publication layers
+    Prompt->>Prompt: scan whole tree, collect dirty files and dirty publication layers
     Prompt->>User: SyncDialog via prompt_and_dispatch (Sync changes now / Continue without syncing)
     alt Sync changes now
         Prompt->>Prompt: dispatch checked style / data items
@@ -211,12 +211,12 @@ sequenceDiagram
 
     alt Registry removal (layersWillBeRemoved)
         QGIS->>Prompt: layersWillBeRemoved
-        Prompt->>Prompt: find_dirty_groups() + find_dirty_publication_layers(), mark _prompted_layer_ids
+        Prompt->>Prompt: find_dirty_file_keys() + find_dirty_publication_layers(), mark _prompted_layer_ids
         Prompt->>User: SyncDialog via prompt_and_dispatch, immediately
     else Tree-driven removal (willRemoveChildren), possibly several times
         loop each notification, node still live
             QGIS->>Prompt: willRemoveChildren
-            Prompt->>Prompt: find_dirty_groups() + find_dirty_publication_layers() -> capture_style_items/\ncapture_publication_style_items/capture_data_items + SyncChanges.merge, accumulate as plain data
+            Prompt->>Prompt: find_dirty_file_keys() + find_dirty_publication_layers() -> capture_style_items/\ncapture_publication_style_items/capture_data_items + SyncChanges.merge, accumulate as plain data
             Prompt->>Prompt: mark layer IDs in _prompted_layer_ids
             Prompt->>Timer: start() (if not already running)
         end
@@ -253,6 +253,13 @@ sequenceDiagram
   If all queued layers are still present, the batch is a move: it is discarded
   (style snapshots released), no prompt is shown, and the IDs are released from
   `_prompted_layer_ids`. If any queued layer is gone, the whole batch prompts as before.
+- **Files, not groups:** a removal prompts for the files of the removed layers
+  (`candidate_file_keys`). For each such file, every dirty layer of that file in
+  the tree counts, including one moved out of its group, and it is captured
+  with the file's own path and all of its layers. A dirty layer whose file is
+  not among the removed layers does not prompt when other files are removed; it
+  prompts when it is itself removed. Removing a layer of file F, even a clean
+  one, therefore also prompts for F's dirty layers elsewhere in the tree.
 - `_prompted_layer_ids` deduplicates across both entry points and across a
   multi-notification cascade, so the same layer is never queued twice for
   one removal.

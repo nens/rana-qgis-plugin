@@ -533,8 +533,8 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     # that Rana sync actions appear in the context menu
     menu = get_layer_tree_context_menu(plugin, vector_group)
     action_texts = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert "Sync style to Rana" in action_texts
-    assert "Sync data to Rana" in action_texts
+    assert "Sync file style to Rana" in action_texts
+    assert "Sync file data to Rana" in action_texts
 
     # --- Data sync: edit vector layer, commit, save data to Rana ---
 
@@ -573,10 +573,10 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
 
     monkeypatch.setattr(upload_worker, "finish_file_upload", pause_before_finish)
 
-    # Trigger "Sync data to Rana" from the layer tree context menu
+    # Trigger "Sync file data to Rana" from the layer tree context menu
     commit_message = f"Vector sync {uuid.uuid4().hex}"
     trigger_sync_action(
-        qtbot, plugin, vector_group, "Sync data to Rana", commit_message
+        qtbot, plugin, vector_group, "Sync file data to Rana", commit_message
     )
     qtbot.waitUntil(finish_started.is_set, timeout=30000)
 
@@ -588,8 +588,8 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     locked_actions = {
         action.text(): action for action in locked_menu.actions() if action.text()
     }
-    assert not locked_actions["Sync data to Rana"].isEnabled()
-    assert not locked_actions["Sync style to Rana"].isEnabled()
+    assert not locked_actions["Sync file data to Rana"].isEnabled()
+    assert not locked_actions["Sync file style to Rana"].isEnabled()
     assert any(
         indicator.toolTip() == "Uploading to Rana — read-only until the upload finishes"
         for indicator in plugin.iface.layerTreeView().indicators(
@@ -637,8 +637,8 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
         vector_layer.setCustomProperty("rana/style_dirty", True)
     assert is_style_dirty(vector_layer)
 
-    # Trigger "Sync style to Rana" from the layer tree context menu
-    trigger_sync_action(qtbot, plugin, vector_group, "Sync style to Rana")
+    # Trigger "Sync file style to Rana" from the layer tree context menu
+    trigger_sync_action(qtbot, plugin, vector_group, "Sync file style to Rana")
     wait_for_qgis_tasks(qtbot)
 
     # Verify style dirty flag is cleared
@@ -693,7 +693,7 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
         timeout=10000,
     )
 
-    trigger_sync_action(qtbot, plugin, raster_group, "Sync data to Rana")
+    trigger_sync_action(qtbot, plugin, raster_group, "Sync file data to Rana")
     wait_for_qgis_tasks(qtbot)
     qtbot.waitUntil(
         lambda: layer_sync_state(raster_layer) is LayerSyncState.CLEAN,
@@ -733,13 +733,13 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
         raster_layer.setCustomProperty("rana/style_dirty", True)
     assert is_style_dirty(raster_layer)
 
-    trigger_sync_action(qtbot, plugin, raster_group, "Sync style to Rana")
+    trigger_sync_action(qtbot, plugin, raster_group, "Sync file style to Rana")
     wait_for_qgis_tasks(qtbot)
     qtbot.waitUntil(lambda: not is_style_dirty(raster_layer), timeout=30000)
 
     # --- Remote deletion guard: delete file via API, attempt save ---
 
-    # "Sync data to Rana" is gated on dirty state. Real dirty detection is
+    # "Sync file data to Rana" is gated on dirty state. Real dirty detection is
     # already verified above (data-sync round trip); set the property
     # directly here only to re-enable the action for this guard.
     raster_layer.setCustomProperty("rana/data_sync_state", "dirty")
@@ -747,7 +747,7 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
     assert raster_ref is not None and is_rana_file_linked(raster_layer)
     delete_tenant_project_file(raster_ref.project_id, {"path": raster_ref.file_id})
 
-    trigger_sync_action(qtbot, plugin, raster_group, "Sync data to Rana")
+    trigger_sync_action(qtbot, plugin, raster_group, "Sync file data to Rana")
     qtbot.waitUntil(lambda: not is_rana_file_linked(raster_layer), timeout=30000)
     assert RanaFileLayerRef.from_layer(raster_layer) is None
     assert raster_layer.id() in project.mapLayers()
@@ -813,17 +813,17 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
         for action in menu.actions()
         if not action.isSeparator()
     }
-    assert enabled_actions["Sync data to Rana"]
-    assert enabled_actions["Sync style to Rana"]
+    assert enabled_actions["Sync file data to Rana"]
+    assert enabled_actions["Sync file style to Rana"]
 
-    trigger_sync_action(qtbot, plugin, vector_group, "Sync data to Rana")
+    trigger_sync_action(qtbot, plugin, vector_group, "Sync file data to Rana")
     wait_for_qgis_tasks(qtbot)
     qtbot.waitUntil(lambda: not is_data_dirty(vector_layer), timeout=30000)
 
     updated_ref = RanaFileLayerRef.from_layer(vector_layer)
     assert updated_ref is not None and updated_ref.descriptor_id is not None
     wait_for_descriptor_ready(updated_ref.descriptor_id)
-    trigger_sync_action(qtbot, plugin, vector_group, "Sync style to Rana")
+    trigger_sync_action(qtbot, plugin, vector_group, "Sync file style to Rana")
     wait_for_qgis_tasks(qtbot)
     qtbot.waitUntil(lambda: not is_style_dirty(vector_layer), timeout=30000)
     qtbot.waitUntil(lambda: not has_unsynced_indicator(view, layer_node), timeout=5000)
@@ -872,7 +872,7 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
     # Dirty both a vector and a raster file so the real project-clear dialog
     # is verified to batch heterogeneous dirty groups into one prompt.
     # Raster dirtiness is re-evaluated against the real cache file when the
-    # prompt is built (collect_dirty_file_groups), not just the stored
+    # prompt is built (collect_dirty_file_keys), not just the stored
     # property, so the file itself must change.
     vector_layer.setCustomProperty("rana/data_sync_state", "dirty")
     touch_raster_cache_file(raster_layer)

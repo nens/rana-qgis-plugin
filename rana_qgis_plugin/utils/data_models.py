@@ -67,6 +67,8 @@ class StyleUploadItem:
     file_id: str | None = None
     layer_source: Optional["LayerSource"] = None
     publication: Optional[PublicationStyleTarget] = None
+    # Ids of the layers whose styles this item uploads; only these are cleared.
+    layer_ids: frozenset[str] = frozenset()
 
 
 class PublicationOpenKind(Enum):
