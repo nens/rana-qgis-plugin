@@ -645,6 +645,7 @@ def test_open_raster(tmp_path):
     assert layer.isValid()
     assert layer.name() == "dem.tif"
     assert lm.RanaFileLayerRef.from_layer(layer) == REF
+    assert lm.get_order_key(layer) == (0, "dem.tif")
 
 
 def test_open_vector_layer_ignores_dirty_flags_stored_in_the_qml(tmp_path):
@@ -685,6 +686,7 @@ def test_open_rana_file_wms():
     with patch.object(lm, "QgsRasterLayer") as raster_layer:
         with patch.object(lm, "add_layer_to_group") as add_layer:
             raster_layer.return_value.isValid.return_value = True
+            raster_layer.return_value.name.return_value = "Depth (Maximum depth)"
             opened = lm.open_rana_file_wms(
                 descriptor, layers, PARENTS + ["wms"], "proj-1"
             )
@@ -697,7 +699,9 @@ def test_open_rana_file_wms():
     assert provider == "wms"
     assert opened == [raster_layer.return_value]
     group = lm.find_or_create_rana_file_group(PARENTS + ["wms"], "proj-1")
-    add_layer.assert_called_once_with(raster_layer.return_value, group)
+    add_layer.assert_called_once_with(
+        raster_layer.return_value, group, (0, "depth (maximum depth)")
+    )
 
 
 @pytest.mark.parametrize(
@@ -787,6 +791,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
         str(gpkg),
         "Pub points",
         publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
+        PathSegment("2:points", "points"),
         3,
         ref,
         tmp_path / "no-style.qml",
@@ -798,6 +803,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert layer.customProperty("rana/publication_id") == "pub-1"
     assert layer.customProperty("rana/layer_in_file") == "points"
     assert layer.customProperty("rana/project_name") == "Flood study"
+    assert lm.get_order_key(layer) == (2, "points")
 
 
 def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):
@@ -813,6 +819,7 @@ def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_p
         str(gpkg),
         "Pub points",
         publication_path("Publication", MAP_SEGMENT),
+        PathSegment("0:points", "points"),
         3,
         ref,
         tmp_path / "no-style.qml",
@@ -858,7 +865,7 @@ def test_opened_version_reads_layer_property_without_tree():
 def test_opened_version_survives_move_into_other_group():
     layer = stamped_publication_layer("map-1/folder/a")
     group = QgsProject.instance().layerTreeRoot().addGroup("Elsewhere")
-    lm.add_layer_to_group(layer, group)
+    lm.add_layer_to_group(layer, group, (0, "a"))
     assert lm.opened_publication_version(layer) == 2
 
 
@@ -887,6 +894,7 @@ def test_open_publication_vector_layer_stamps_layer_and_group_version(tmp_path):
         str(gpkg),
         "Pub points",
         publication_path("Publication", MAP_SEGMENT),
+        PathSegment("0:points", "points"),
         4,
         ref,
         tmp_path / "no-style.qml",
@@ -902,7 +910,7 @@ def test_set_version_updates_all_matching_layers_after_reparenting():
     first = stamped_publication_layer("map-1/folder/a")
     second = publication_layer("map-1/folder/b")
     group = QgsProject.instance().layerTreeRoot().addGroup("Moved")
-    lm.add_layer_to_group(second, group)
+    lm.add_layer_to_group(second, group, (0, "b"))
     lm.set_opened_publication_version("proj-1", "pub-1", 7)
     assert lm.opened_publication_version(first) == 7
     assert lm.opened_publication_version(second) == 7
@@ -980,3 +988,80 @@ def test_get_order_key_is_none_for_malformed_value(raw):
     group = QgsLayerTreeGroup("g")
     group.setCustomProperty("rana/order_key", raw)
     assert lm.get_order_key(group) is None
+
+
+def make_memory_layer(name: str) -> QgsVectorLayer:
+    return QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
+
+
+def layer_names(group) -> list[str]:
+    return [child.name() for child in group.children()]
+
+
+def test_add_layer_to_group_inserts_before_greater_key():
+    group = QgsProject.instance().layerTreeRoot().addGroup("G")
+    lm.add_layer_to_group(make_memory_layer("b"), group, (0, "b"))
+    first = make_memory_layer("a")
+    lm.add_layer_to_group(first, group, (0, "a"))
+    lm.add_layer_to_group(make_memory_layer("c"), group, (1, "a"))
+    assert layer_names(group) == ["a", "b", "c"]
+    assert lm.get_order_key(first) == (0, "a")
+
+
+def test_add_layer_to_group_never_moves_unkeyed_siblings():
+    group = QgsProject.instance().layerTreeRoot().addGroup("G")
+    unkeyed = make_memory_layer("zzz")
+    QgsProject.instance().addMapLayer(unkeyed, False)
+    group.addLayer(unkeyed)
+    lm.add_layer_to_group(make_memory_layer("b"), group, (0, "b"))
+    lm.add_layer_to_group(make_memory_layer("a"), group, (0, "a"))
+    assert layer_names(group) == ["zzz", "a", "b"]
+
+
+def test_add_layer_to_group_replacement_uses_new_key_position(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "r.gpkg", "points")
+    group = QgsProject.instance().layerTreeRoot().addGroup("G")
+
+    def open_points():
+        return QgsVectorLayer(f"{gpkg}|layername=points", "x", "ogr")
+
+    lm.add_layer_to_group(open_points(), group, (0, "a"))
+    lm.add_layer_to_group(make_memory_layer("y"), group, (0, "b"))
+    second = open_points()
+    lm.add_layer_to_group(second, group, (0, "c"))
+    assert layer_names(group) == ["y", "x"]
+    assert lm.get_order_key(second) == (0, "c")
+
+
+def test_open_file_vector_layer_order_key_is_lowercased_name(tmp_path):
+    gpkg = _create_test_gpkg(tmp_path, "k.gpkg", "Points")
+    layer = lm.open_rana_file_vector_layer(str(gpkg), "Points", PARENTS, REF)
+    assert layer is not None
+    assert lm.get_order_key(layer) == (0, "points")
+
+
+def test_open_publication_raster_with_metadata_and_order_key(tmp_path):
+    tif = _create_test_raster(tmp_path, "dem.tif")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="file-1",
+        node_path="node",
+    )
+
+    layer = lm.open_rana_publication_raster(
+        str(tif),
+        "DEM",
+        publication_path("Publication", MAP_SEGMENT),
+        PathSegment("2:dem", "dem"),
+        5,
+        ref,
+        tmp_path / "no-style.qml",
+    )
+
+    assert layer is not None
+    assert layer.customProperty("rana/publication_id") == "pub-1"
+    assert lm.opened_publication_version(layer) == 5
+    assert lm.get_order_key(layer) == (2, "dem")
+    publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+    assert publication.findLayer(layer.id()) is not None

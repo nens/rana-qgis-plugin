@@ -498,28 +498,36 @@ def find_schematisation_group(db_filepath: str) -> Optional[QgsLayerTreeGroup]:
     return find(root)
 
 
-def add_layer_to_group(layer: QgsMapLayer, group: QgsLayerTreeGroup) -> None:
-    """Add *layer* to *group*, replacing an existing layer with the same source."""
+def add_layer_to_group(
+    layer: QgsMapLayer, group: QgsLayerTreeGroup, order_key: tuple[int, str]
+) -> None:
+    """Add *layer* to *group* at the position given by *order_key*.
+
+    An existing layer with the same name and source is replaced. Children
+    without an order key are never moved.
+    """
     project = QgsProject.instance()
     assert project is not None
 
-    existing_layers = []
     for child in group.children():
         if isinstance(child, QgsLayerTreeLayer):
-            child_layer = child.layer()
-            if child_layer is not None:
-                existing_layers.append(child_layer)
-    insert_index = len(group.children())
-    for existing in existing_layers:
-        if existing.name() == layer.name() and existing.source() == layer.source():
-            node = group.findLayer(existing.id())
-            if node:
-                parent = node.parent()
-                assert parent is not None
-                insert_index = parent.children().index(node)
-            project.removeMapLayer(existing.id())
-            break
+            existing = child.layer()
+            if (
+                existing is not None
+                and existing.name() == layer.name()
+                and existing.source() == layer.source()
+            ):
+                project.removeMapLayer(existing.id())
+                break
 
+    set_order_key(layer, order_key)
+    sibling_keys: list[tuple[int, str] | None] = []
+    for child in group.children():
+        child_layer = child.layer() if isinstance(child, QgsLayerTreeLayer) else None
+        sibling_keys.append(
+            get_order_key(child_layer) if child_layer is not None else None
+        )
+    insert_index = order_key_insert_index(sibling_keys, order_key)
     project.addMapLayer(layer, False)
     group.insertLayer(insert_index, layer)
 
@@ -581,7 +589,7 @@ def open_rana_file_raster(
     # the style so the stale flags are not what remains.
     set_rana_refs(layer, ref)
     attach_dirty_tracking(layer)
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, (0, display_name.lower()))
     return layer
 
 
@@ -604,6 +612,7 @@ def open_rana_publication_wms(
     href: str,
     layer_info: dict,
     parents: list[PathSegment],
+    layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
 ) -> Optional[QgsRasterLayer]:
@@ -621,7 +630,7 @@ def open_rana_publication_wms(
         ):
             parent.removeChildNode(group)
         return None
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, publication_order_key(layer_segment))
     ref.apply_to(layer)
     stamp_publication_version(layer, publication_version)
     return layer
@@ -655,7 +664,7 @@ def open_rana_file_wms(
             continue
         layer = build_wms_layer(wms_link["href"], layer_info)
         if layer.isValid():
-            add_layer_to_group(layer, group)
+            add_layer_to_group(layer, group, (0, layer.name().lower()))
             opened_layers.append(layer)
     return opened_layers
 
@@ -665,6 +674,7 @@ def open_vector_layer_from_file(
     layer_in_file: str,
     display_name: str,
     group: QgsLayerTreeGroup,
+    order_key: tuple[int, str],
     qml_path: Optional[Path] = None,
 ) -> Optional[QgsVectorLayer]:
     """Construct an OGR vector layer, apply its QML, and add it to a group.
@@ -689,7 +699,7 @@ def open_vector_layer_from_file(
     if qml_path.exists():
         strip_rana_properties_from_qml(qml_path)
         layer.loadNamedStyle(str(qml_path))
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, order_key)
     return layer
 
 
@@ -707,6 +717,7 @@ def open_rana_file_vector_layer(
         layer_name,
         layer_name,
         group,
+        (0, layer_name.lower()),
     )
     if layer is not None:
         set_rana_refs(layer, ref)
@@ -718,6 +729,7 @@ def open_rana_publication_vector_layer(
     local_file_path: str,
     display_name: str,
     parents: list[PathSegment],
+    layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
     qml_path: Path,
@@ -738,6 +750,7 @@ def open_rana_publication_vector_layer(
         ref.layer_in_file,
         display_name,
         group,
+        publication_order_key(layer_segment),
         qml_path,
     )
     if layer is not None:
@@ -752,6 +765,7 @@ def open_rana_publication_raster(
     local_file_path: str,
     display_name: str,
     parents: list[PathSegment],
+    layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
     qml_path: Path,
@@ -768,7 +782,7 @@ def open_rana_publication_raster(
     layer = open_raster_layer_from_file(local_file_path, display_name, group, qml_path)
     if layer is None:
         return None
-    add_layer_to_group(layer, group)
+    add_layer_to_group(layer, group, publication_order_key(layer_segment))
     ref.apply_to(layer)
     stamp_publication_version(layer, publication_version)
     attach_style_dirty_tracking(layer)

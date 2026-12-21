@@ -2794,6 +2794,7 @@ class Loader(QObject):
             local_path,
             file_data.display_name,
             parents,
+            file_data.layer_segment,
             request.publication_version["version"],
             ref,
             qml_path,
@@ -2951,6 +2952,7 @@ class Loader(QObject):
             wms_link["href"],
             layer_info,
             parents,
+            file_data.layer_segment,
             publication_version["version"],
             ref,
         )
