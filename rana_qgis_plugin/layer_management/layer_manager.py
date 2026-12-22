@@ -121,6 +121,8 @@ class RanaFileLayerRef(RanaLayerRef):
     layer_id: Optional[str] = None
     # Optional: layers linked before the name was stored have none.
     project_name: Optional[str] = None
+    # Optional: the file ref the local copy was last synced to.
+    file_ref: Optional[str] = None
 
     KIND: ClassVar[str] = "file"
     PROPERTY_KEYS: ClassVar[dict[str, str]] = {
@@ -129,6 +131,7 @@ class RanaFileLayerRef(RanaLayerRef):
         "descriptor_id": "rana/descriptor_id",
         "layer_id": "rana/layer_id",
         "project_name": "rana/project_name",
+        "file_ref": "rana/file_ref",
     }
     REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = ("project_id", "file_id")
 

@@ -50,6 +50,36 @@ def test_project_name_round_trips_through_layer_property():
     assert lm.RanaFileLayerRef.from_layer(layer) == ref
 
 
+def test_file_ref_round_trips_through_layer_property():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    ref = lm.RanaFileLayerRef("project", "file.gpkg", file_ref="ref-123")
+
+    lm.set_rana_refs(layer, ref)
+
+    assert layer.customProperty("rana/file_ref") == "ref-123"
+    assert lm.RanaFileLayerRef.from_layer(layer) == ref
+
+
+def test_layer_without_file_ref_is_still_rana_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    ref = lm.RanaFileLayerRef.from_layer(layer)
+
+    assert ref is not None and ref.file_ref is None
+    assert lm.is_rana_file_linked(layer)
+
+
+def test_clear_rana_file_ref_removes_file_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg", file_ref="ref"))
+
+    lm.clear_rana_file_ref(layer)
+
+    assert layer.customProperty("rana/file_ref") is None
+    assert not lm.is_rana_file_linked(layer)
+
+
 def test_publication_ref_round_trips_and_is_not_a_file_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
     ref = lm.RanaPublicationLayerRef(
