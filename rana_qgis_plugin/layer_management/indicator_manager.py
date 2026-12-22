@@ -110,35 +110,54 @@ class IndicatorManager:
         self, parent: QgsLayerTreeNode, index_from: int, index_to: int
     ) -> None:
         """Refresh tracked layers when their layer-tree nodes are attached."""
+        layer_nodes: list[QgsLayerTreeLayer] = []
         for child in parent.children()[index_from : index_to + 1]:
             if isinstance(child, QgsLayerTreeLayer):
-                layer = child.layer()
-                if layer is not None and layer.id() in self._tracked_layers:
-                    self.update_layer(layer)
+                layer_nodes.append(child)
             elif isinstance(child, QgsLayerTreeGroup):
-                for layer_node in self.descendant_layers(child):
-                    layer = layer_node.layer()
-                    if layer is not None and layer.id() in self._tracked_layers:
-                        self.update_layer(layer)
+                layer_nodes.extend(self.descendant_layers(child))
+        ancestors: set[QgsLayerTreeGroup] = set()
+        for layer_node in layer_nodes:
+            layer = layer_node.layer()
+            if layer is None or layer.id() not in self._tracked_layers:
+                continue
+            self.set_layer_indicators(layer_node, layer)
+            ancestors.update(self.ancestor_groups(layer_node))
+        for group in ancestors:
+            self.update_group(group)
 
     def update_layer(self, layer: QgsMapLayer) -> None:
-        """Refresh a layer indicator and its ancestor group indicators."""
-        layer_id = layer.id()
-        is_dirty = should_badge(layer)
+        """Refresh the indicators of every tree node holding this layer."""
         root = self.project.layerTreeRoot()
         if root is None:
             return
-        node = root.findLayer(layer_id)
-        if node is None:
-            return
+        for node in root.findLayers():
+            if node.layerId() == layer.id():
+                self.update_layer_node(node, layer)
+
+    def update_layer_node(self, node: QgsLayerTreeLayer, layer: QgsMapLayer) -> None:
+        """Refresh one layer node's indicators and its ancestor group indicators."""
+        self.set_layer_indicators(node, layer)
+        for group in self.ancestor_groups(node):
+            self.update_group(group)
+
+    def set_layer_indicators(self, node: QgsLayerTreeLayer, layer: QgsMapLayer) -> None:
+        """Set the dirty and upload-lock indicators on one layer node."""
+        is_dirty = should_badge(layer)
         self.set_indicator(node, IndicatorKind.DIRTY, is_dirty)
         # Not tied to Rana linking: any layer on the uploading file is locked.
         is_locked = layer.customProperty(UPLOAD_LOCK_PROPERTY) is not None
         self.set_indicator(node, IndicatorKind.UPLOAD, is_locked)
+
+    @staticmethod
+    def ancestor_groups(node: QgsLayerTreeNode) -> list[QgsLayerTreeGroup]:
+        """Return the groups above a tree node, nearest first."""
+        groups: list[QgsLayerTreeGroup] = []
         parent = node.parent()
         while isinstance(parent, QgsLayerTreeGroup):
-            self.update_group(parent)
+            groups.append(parent)
             parent = parent.parent()
+        return groups
 
     def update_group(self, group: QgsLayerTreeGroup) -> None:
         """Set a group indicator if any linked descendant layer is dirty."""

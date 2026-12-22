@@ -19,7 +19,7 @@ menu, and closing a layer or project with unsynced changes. The context menu act
 renamed from "Save" to "Sync".
 
 ## User Stories
-- As a user choosing "Sync data to Rana" on a layer group, I want to see the files and
+- As a user choosing "Sync file data to Rana" on a layer group, I want to see the files and
   layers that will be uploaded, and to leave out the ones I do not want.
 - As a user closing a dirty layer or project, I want to see which files have unsynced
   changes and choose whether to sync them before they are discarded.
@@ -28,9 +28,9 @@ renamed from "Save" to "Sync".
 ## Components
 
 ### Context menu (`layer_tree_menu.py`)
-- "Save style to Rana" / "Save styles to Rana" becomes "Sync style to Rana" /
+- "Save style to Rana" / "Save styles to Rana" becomes "Sync file style to Rana" /
   "Sync styles to Rana".
-- "Save data to Rana" becomes "Sync data to Rana".
+- "Save data to Rana" becomes "Sync file data to Rana".
 - "Save revision" is unchanged (out of scope).
 
 ### Sync dialog (`layer_management/sync_prompt_dialog.py`)
@@ -67,8 +67,8 @@ Titles and labels:
 | Route | Title | Confirm | Cancel |
 | --- | --- | --- | --- |
 | Close, project close, layer or group removal | "Unsynced changes" | "Sync changes now" | "Continue without syncing" |
-| On-demand (data) | "Sync data to Rana" | "Continue sync" | "Cancel sync" |
-| On-demand (style) | "Sync style to Rana" | "Continue sync" | "Cancel sync" |
+| On-demand (data) | "Sync file data to Rana" | "Continue sync" | "Cancel sync" |
+| On-demand (style) | "Sync file style to Rana" | "Continue sync" | "Cancel sync" |
 
 ### Icons
 - File: raster icon for a raster file, vector icon otherwise.

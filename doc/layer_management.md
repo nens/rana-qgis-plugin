@@ -105,7 +105,16 @@ name is what the layer panel shows. File paths are unique within a folder, so
 file groups use the name as key. A group without a path segment but with the
 same name, for example one the schematisation editor created by name, is
 adopted and tagged instead of duplicated, unless it already belongs to another
-owner.
+owner. Reopening the file also stamps the file's `rana/file_id` onto an adopted
+untagged group with that name.
+
+A Rana file group also stores the file's path as `rana/file_id`, next to
+`rana/project_id`; reopening the file sets it again. That pair is the file the
+group belongs to, so sync actions and uploads use it rather than whichever
+layer happens to be in the group: a layer of another file dropped into the group does
+not change the group's file, and its path is never uploaded under this file.
+A group without `rana/file_id`, from before this property, belongs to no file
+and gets no sync actions until its file is opened again.
 
 ### Publication groups
 
@@ -189,9 +198,9 @@ before a project or layer is closed. See
 
 The layer-tree menu provider adds actions for Rana-linked groups:
 
-- **Sync style to Rana** uploads style files for the linked layer or file;
+- **Sync file style to Rana** uploads style files for the linked layer or file;
 - **Sync styles to Rana** is used when a group contains multiple files; and
-- **Sync data to Rana** is available at file level only.
+- **Sync file data to Rana** is available at file level only.
 
 For publication layers and groups the menu offers **Sync style to Rana
 Publication**, a separate action that syncs the style of the selected

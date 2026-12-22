@@ -9,6 +9,8 @@ from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.layer_management.close_sync_prompt import SYNC_NOW
 from rana_qgis_plugin.layer_management.layer_manager import (
+    GROUP_FILE_ID_KEY,
+    GROUP_PROJECT_ID_KEY,
     RanaFileLayerRef,
     RanaPublicationLayerRef,
     set_rana_refs,
@@ -57,9 +59,14 @@ def make_linked_layer(
 def add_file_group(
     root: QgsLayerTreeGroup, name: str, layer: QgsMapLayer
 ) -> QgsLayerTreeGroup:
+    """Add a group holding one Rana file layer, identified as that file."""
     group = root.addGroup(name)
     assert group is not None
     group.addLayer(layer)
+    ref = RanaFileLayerRef.from_layer(layer)
+    if ref is not None:
+        group.setCustomProperty(GROUP_PROJECT_ID_KEY, ref.project_id)
+        group.setCustomProperty(GROUP_FILE_ID_KEY, ref.file_id)
     return group
 
 
@@ -104,6 +111,13 @@ def file_id_for_group(group: QgsLayerTreeGroup) -> str:
     ref = RanaFileLayerRef.from_layer(layers[0])
     assert ref is not None
     return ref.file_id
+
+
+def captured_file_ids(groups, keys) -> list[str]:
+    """Return the file IDs a fake capture covers: the given keys, else the groups'."""
+    if keys is None:
+        return [file_id_for_group(group) for group in groups]
+    return sorted(file_id for _project_id, file_id in keys)
 
 
 class ChoiceRecorder:
@@ -213,9 +227,11 @@ class SyncRecorder:
         self.capture_for_close: list[bool] = []
         self.data_messages: list[str | None] = []
 
-    def capture_style_items(self, groups, for_close: bool = False):
+    def capture_style_items(
+        self, groups, for_close: bool = False, keys=None, extra_roots=()
+    ):
         self.capture_for_close.append(for_close)
-        items = [FakeStyleItem(file_id_for_group(group)) for group in groups]
+        items = [FakeStyleItem(file_id) for file_id in captured_file_ids(groups, keys)]
         self.captured_style_items.extend(items)
         return items
 
@@ -226,8 +242,8 @@ class SyncRecorder:
             for item in items
         )
 
-    def capture_data_items(self, groups):
-        return [FakeDataItem(file_id_for_group(group)) for group in groups]
+    def capture_data_items(self, groups, keys=None, extra_roots=()):
+        return [FakeDataItem(file_id) for file_id in captured_file_ids(groups, keys)]
 
     def dispatch_data_items(self, items, message=None):
         self.data_messages.append(message)

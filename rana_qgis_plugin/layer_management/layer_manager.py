@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional, TypeVar, cast
@@ -23,6 +24,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     attach_style_dirty_tracking,
     clear_data_sync_state,
 )
+from rana_qgis_plugin.layer_management.sync_lock import SyncKey, sync_key
 from rana_qgis_plugin.simulation.utils import (
     BuildOptionActions,
     load_local_schematisation,
@@ -42,6 +44,9 @@ if TYPE_CHECKING:
 
 
 GROUP_PROJECT_ID_KEY = "rana/project_id"
+# Rana file path of a file group. Stored on the group so its identity does not
+# depend on which layer happens to sit first in it.
+GROUP_FILE_ID_KEY = "rana/file_id"
 GROUP_PATH_SEGMENT_KEY = "rana/path_segment"
 GROUP_SCHEMATISATION_ID_KEY = "rana/schematisation_id"
 GROUP_REVISION_NUMBER_KEY = "rana/revision_number"
@@ -305,13 +310,17 @@ def find_or_create_group(
 
 
 def find_or_create_rana_file_group(
-    parents: list[str], project_id: str, leaf_is_file: bool = True
+    parents: list[str],
+    project_id: str,
+    leaf_is_file: bool = True,
+    file_id: str | None = None,
 ) -> QgsLayerTreeGroup:
     """Walk *parents* names, creating Rana file groups as needed.
 
     File paths are unique within a folder, so each name is also the key.
     Folders sort before files; the leaf segment is ranked as a file when
-    ``leaf_is_file`` is true.
+    ``leaf_is_file`` is true. When ``file_id`` is given, the leaf group stores
+    it, which is what identifies the file the group belongs to.
     """
     project = QgsProject.instance()
     assert project is not None
@@ -328,6 +337,8 @@ def find_or_create_rana_file_group(
         else:
             key = (0, name.lower())
         group = find_or_create_group(group, PathSegment.from_name(name), identity, key)
+    if file_id is not None:
+        group.setCustomProperty(GROUP_FILE_ID_KEY, file_id)
     return group
 
 
@@ -592,7 +603,7 @@ def open_rana_file_raster(
 ) -> Optional[QgsRasterLayer]:
     """Open a Rana raster file into the layer panel."""
     display_name = Path(local_file_path).name
-    group = find_or_create_rana_file_group(parents, ref.project_id)
+    group = find_or_create_rana_file_group(parents, ref.project_id, file_id=ref.file_id)
     layer = open_raster_layer_from_file(local_file_path, display_name, group)
     if layer is None:
         return None
@@ -723,7 +734,7 @@ def open_rana_file_vector_layer(
 ) -> Optional[QgsVectorLayer]:
     """Open a single vector layer into the layer panel."""
 
-    group = find_or_create_rana_file_group(parents, ref.project_id)
+    group = find_or_create_rana_file_group(parents, ref.project_id, file_id=ref.file_id)
     layer = open_vector_layer_from_file(
         local_file_path,
         layer_name,
@@ -960,3 +971,19 @@ def get_vector_layer_names(local_file_path: str) -> list[str]:
     names = [ds.GetLayerByIndex(i).GetName() for i in range(ds.GetLayerCount())]
     ds = None
     return names
+
+
+def layers_for_sync_keys(
+    layers: Iterable[QgsMapLayer], keys: list[SyncKey]
+) -> list[QgsMapLayer]:
+    """Return the Rana file layers among ``layers`` whose sync key is in ``keys``.
+
+    Matching is by file, not by layer-tree position, so a layer moved out of
+    its file group still belongs to that file.
+    """
+    matched: list[QgsMapLayer] = []
+    for layer in layers:
+        ref = RanaFileLayerRef.from_layer(layer)
+        if ref is not None and sync_key(ref.project_id, ref.file_id) in keys:
+            matched.append(layer)
+    return matched

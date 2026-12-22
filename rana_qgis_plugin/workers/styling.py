@@ -364,6 +364,7 @@ def make_file_style_upload_item(
     layer_in_file: str | None = None,
     project_id: str | None = None,
     file_id: str | None = None,
+    layer_ids: frozenset[str] = frozenset(),
 ) -> StyleUploadItem:
     """Build a style item for the file-descriptor styling endpoint."""
 
@@ -380,4 +381,5 @@ def make_file_style_upload_item(
         descriptor_id=descriptor_id,
         file_id=file_id,
         layer_source=layer_source,
+        layer_ids=layer_ids,
     )
