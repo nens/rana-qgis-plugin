@@ -1827,8 +1827,13 @@ class Loader(QObject):
                 ref = RanaFileLayerRef.from_layer(layer)
                 if ref is not None:
                     descriptor_id = task.updated_descriptors.get(ref.file_id)
+                    updated_ref = ref
                     if descriptor_id:
-                        layer.setCustomProperty("rana/descriptor_id", descriptor_id)
+                        updated_ref = replace(updated_ref, descriptor_id=descriptor_id)
+                    if job.file_ref is not None:
+                        updated_ref = replace(updated_ref, file_ref=job.file_ref)
+                    if updated_ref != ref:
+                        updated_ref.apply_to(layer)
         finally:
             if lock is not None:
                 lock.release()
@@ -3468,6 +3473,7 @@ class Loader(QObject):
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
             project_name=project["name"],
+            file_ref=file_item.get("ref"),
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
 
@@ -3495,6 +3501,7 @@ class Loader(QObject):
             descriptor_id=file_item.get("descriptor_id"),
             layer_id=layer_id,
             project_name=project["name"],
+            file_ref=file_item.get("ref"),
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
         open_rana_file_vector_layer(local_file_path, layer_name, parents, ref)
@@ -3515,6 +3522,7 @@ class Loader(QObject):
             descriptor_id=file_item.get("descriptor_id"),
             layer_id=table_id,
             project_name=project["name"],
+            file_ref=file_item.get("ref"),
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
         open_rana_file_vector_layer(local_file_path, table_name, parents, ref)

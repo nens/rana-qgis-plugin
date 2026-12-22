@@ -273,6 +273,25 @@ def test_upload_task_stores_server_timestamp(finish, put, tmp_path):
     )
 
 
+@patch("rana_qgis_plugin.workers.upload.requests.put")
+@patch(
+    "rana_qgis_plugin.workers.upload.finish_file_upload",
+    return_value={"id": "file.tif", "ref": "uploaded-ref"},
+)
+def test_upload_task_stores_uploaded_file_ref(finish, put, tmp_path):
+    put.return_value = MagicMock()
+    job = make_job(tmp_path)
+    task = make_task([job])
+
+    with (
+        patch.object(FileUploadTask, "isCanceled", return_value=False),
+        patch.object(FileUploadTask, "setProgress"),
+    ):
+        assert task.run() is True
+
+    assert job.file_ref == "uploaded-ref"
+
+
 @patch(
     "rana_qgis_plugin.workers.upload.finish_file_upload",
     return_value={"id": "uploaded"},

@@ -45,6 +45,19 @@ def create_test_vector(path: Path) -> None:
     dataset = None
 
 
+def create_test_vector_with_table(path: Path) -> None:
+    """Create a minimal GeoPackage containing a vector layer and a table."""
+    from osgeo import ogr, osr
+
+    driver = ogr.GetDriverByName("GPKG")
+    dataset = driver.CreateDataSource(str(path))
+    spatial_ref = osr.SpatialReference()
+    spatial_ref.ImportFromEPSG(4326)
+    dataset.CreateLayer("points", spatial_ref, ogr.wkbPoint)
+    dataset.CreateLayer("attributes", None, ogr.wkbNone)
+    dataset = None
+
+
 @pytest.mark.parametrize(
     "entrypoint", ["download_and_open_file", "download_and_open_vector_file"]
 )
@@ -107,6 +120,44 @@ def test_project_file_open_falls_back_without_changing_file_item(failure):
         loader.download_and_open_file(request)
 
     assert download.call_args.args[0].file_item is file_item
+
+
+def test_project_file_opens_stamp_file_ref_on_file_layer_variants(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader = Loader(None)
+    gpkg_path = tmp_path / "roads.gpkg"
+    create_test_vector_with_table(gpkg_path)
+    project_data = {"id": "project", "name": "Project"}
+    file_item = {"id": "roads.gpkg", "data_type": "vector", "ref": "ref-1"}
+
+    loader.open_file(str(gpkg_path), project_data, file_item)
+    opened = list(project.mapLayers().values())
+    assert opened
+    assert {RanaFileLayerRef.from_layer(layer).file_ref for layer in opened} == {
+        "ref-1"
+    }
+
+    project.clear()
+    loader.open_layer(
+        str(gpkg_path), project_data, file_item, "points", layer_id="points-id"
+    )
+    loader.open_table(
+        str(gpkg_path), project_data, file_item, "attributes", table_id="table-id"
+    )
+    refs = [
+        RanaFileLayerRef.from_layer(layer) for layer in project.mapLayers().values()
+    ]
+    assert {ref.file_ref for ref in refs if ref is not None} == {"ref-1"}
+
+    project.clear()
+    loader.open_layer(str(gpkg_path), project_data, {"id": "roads.gpkg"}, "points")
+    ref = RanaFileLayerRef.from_layer(next(iter(project.mapLayers().values())))
+    assert ref is not None
+    assert ref.file_ref is None
+    project.clear()
 
 
 def test_open_file_captures_and_replaces_raster_baseline(
