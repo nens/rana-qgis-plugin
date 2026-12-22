@@ -334,6 +334,21 @@ def find_or_create_rana_file_group(
     return group
 
 
+def collect_open_file_layers(
+    root: QgsLayerTreeGroup, project_id: str, file_id: str
+) -> list[QgsMapLayer]:
+    """Return open layers for one Rana project file."""
+    layers = []
+    for node in root.findLayers():
+        layer = node.layer()
+        if layer is None:
+            continue
+        ref = RanaFileLayerRef.from_layer(layer)
+        if ref is not None and ref.project_id == project_id and ref.file_id == file_id:
+            layers.append(layer)
+    return layers
+
+
 def find_or_create_publication_groups(
     parents: list[PathSegment],
     project_id: str,

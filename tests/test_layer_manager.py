@@ -96,6 +96,37 @@ def test_publication_ref_round_trips_and_is_not_a_file_ref():
     assert lm.RanaFileLayerRef.from_layer(layer) is None
 
 
+def test_collect_open_file_layers_matches_only_requested_file(qgis_application):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    matching = [
+        QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
+        for name in ("first", "second")
+    ]
+    other_file = QgsVectorLayer("Point?crs=EPSG:4326", "other", "memory")
+    other_project = QgsVectorLayer("Point?crs=EPSG:4326", "other-project", "memory")
+    publication = QgsVectorLayer("Point?crs=EPSG:4326", "publication", "memory")
+    unlinked = QgsVectorLayer("Point?crs=EPSG:4326", "unlinked", "memory")
+    for layer in matching:
+        lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+    lm.set_rana_refs(other_file, lm.RanaFileLayerRef("project", "other.gpkg"))
+    lm.set_rana_refs(other_project, lm.RanaFileLayerRef("other", "file.gpkg"))
+    lm.set_rana_refs(
+        publication,
+        lm.RanaPublicationLayerRef("project", "pub", "file.gpkg", "publication"),
+    )
+    for layer in (*matching, other_file, other_project, publication, unlinked):
+        project.addMapLayer(layer, False)
+        group = root.addGroup(layer.name())
+        assert group is not None
+        group.addLayer(layer)
+
+    assert set(lm.collect_open_file_layers(root, "project", "file.gpkg")) == set(
+        matching
+    )
+    assert lm.collect_open_file_layers(root, "project", "missing.gpkg") == []
+
+
 @pytest.mark.parametrize(
     "ref",
     [
