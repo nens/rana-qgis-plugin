@@ -1,6 +1,7 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from osgeo import gdal
 from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
 
@@ -15,6 +16,12 @@ from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     evaluate_raster_data_dirty,
 )
 from rana_qgis_plugin.loader import Loader
+from rana_qgis_plugin.network_manager import NetworkUnavailableError
+from rana_qgis_plugin.utils import api
+from rana_qgis_plugin.utils.data_models import (
+    OpenFileRequest,
+    OpenVectorFileRequest,
+)
 from rana_qgis_plugin.utils.qgis import get_qml_path_for_raster
 
 
@@ -36,6 +43,70 @@ def create_test_vector(path: Path) -> None:
     spatial_ref.ImportFromEPSG(4326)
     dataset.CreateLayer("points", spatial_ref, ogr.wkbPoint)
     dataset = None
+
+
+@pytest.mark.parametrize(
+    "entrypoint", ["download_and_open_file", "download_and_open_vector_file"]
+)
+def test_project_file_open_pins_latest_ref_and_merges_details(entrypoint):
+    loader = Loader(None)
+    file_item = {"id": "roads.gpkg", "data_type": "vector"}
+    details = {"descriptor_id": "descriptor"}
+    request = (
+        OpenFileRequest(project={"id": "project"}, file_item=file_item)
+        if entrypoint == "download_and_open_file"
+        else OpenVectorFileRequest(
+            project={"id": "project"}, file_item=file_item, children=()
+        )
+    )
+
+    with (
+        patch("rana_qgis_plugin.loader.latest_file_ref", return_value="ref-1"),
+        patch(
+            "rana_qgis_plugin.loader.get_project_file_details",
+            return_value=details,
+        ),
+        patch.object(loader, "download_and_open") as download,
+    ):
+        getattr(loader, entrypoint)(request)
+
+    passed_request = download.call_args.args[0]
+    assert passed_request.file_item == {
+        "id": "roads.gpkg",
+        "data_type": "vector",
+        "descriptor_id": "descriptor",
+        "ref": "ref-1",
+    }
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        NetworkUnavailableError(),
+        api.RanaFetchError("failed", "url", {}),
+        None,
+        "no-details",
+    ],
+)
+def test_project_file_open_falls_back_without_changing_file_item(failure):
+    loader = Loader(None)
+    file_item = {"id": "dem.tif", "data_type": "raster"}
+    request = OpenFileRequest(project={"id": "project"}, file_item=file_item)
+    details = MagicMock(return_value=None) if failure == "no-details" else MagicMock()
+    latest = (
+        MagicMock(side_effect=failure)
+        if isinstance(failure, BaseException)
+        else MagicMock(return_value=failure)
+    )
+
+    with (
+        patch("rana_qgis_plugin.loader.latest_file_ref", latest),
+        patch("rana_qgis_plugin.loader.get_project_file_details", details),
+        patch.object(loader, "download_and_open") as download,
+    ):
+        loader.download_and_open_file(request)
+
+    assert download.call_args.args[0].file_item is file_item
 
 
 def test_open_file_captures_and_replaces_raster_baseline(

@@ -2,6 +2,7 @@
 
 import traceback
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
@@ -109,7 +110,9 @@ from rana_qgis_plugin.utils.api import (
     delete_tenant_project_directory,
     delete_tenant_project_file,
     get_default_result,
+    get_latest_file_ref,
     get_process_id_for_tag,
+    get_project_file_details,
     get_publication_version_details,
     get_tenant_file_descriptor,
     get_tenant_project_file,
@@ -2590,6 +2593,7 @@ class Loader(QObject):
         return result
 
     def download_and_open_file(self, request: OpenFileRequest) -> None:
+        request = self._pin_project_file_request(request)
         project = request.project
         file_item = request.file_item
         context = FileDownloadContext(
@@ -2601,6 +2605,8 @@ class Loader(QObject):
         self.download_and_open(request, self.open_file, context)
 
     def download_and_open_vector_file(self, request: OpenVectorFileRequest) -> None:
+        request = self._pin_project_file_request(request)
+
         def open_children(local_path, project, file_item):
             for child in request.children:
                 if isinstance(child, VectorLayerRef):
@@ -2621,6 +2627,24 @@ class Loader(QObject):
             file_data_type=file_item.get("data_type", ""),
         )
         self.download_and_open(request, open_children, context)
+
+    def _pin_project_file_request(
+        self, request: OpenFileRequest | OpenVectorFileRequest
+    ):
+        file_item = request.file_item
+        try:
+            ref = get_latest_file_ref(request.project["id"], file_item["id"])
+            if not ref:
+                return request
+            details = get_project_file_details(
+                request.project["id"], file_item["id"], ref
+            )
+            if not details:
+                return request
+        except (NetworkUnavailableError, RanaFetchError):
+            return request
+        updated_file_item = {**file_item, **details, "ref": ref}
+        return replace(request, file_item=updated_file_item)
 
     def download_and_open(
         self,
