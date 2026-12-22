@@ -3510,8 +3510,12 @@ class Loader(QObject):
             layer_names = get_vector_layer_names(local_file_path)
             open_rana_vector_layers(local_file_path, layer_names, parents, ref)
         else:
+            project_instance = QgsProject.instance()
+            assert project_instance is not None
+            open_ids = set(project_instance.mapLayers())
             layer = open_rana_file_raster(local_file_path, parents, ref)
-            if layer is not None:
+            # A kept same-version layer may hold edits, so its baseline stays.
+            if layer is not None and layer.id() not in open_ids:
                 capture_raster_baseline(layer)
 
         self._store_server_timestamp(project["name"], file_item)

@@ -1044,6 +1044,34 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert lm.get_order_key(layer) == (2, "points")
 
 
+def test_reopening_publication_vector_layer_replaces_existing_layer(tmp_path):
+    project = QgsProject.instance()
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="f",
+        node_path="node",
+        layer_in_file="points",
+    )
+    args = (
+        str(gpkg),
+        "Pub points",
+        publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
+        PathSegment("2:points", "points"),
+        3,
+        ref,
+        tmp_path / "no-style.qml",
+    )
+
+    first = lm.open_rana_publication_vector_layer(*args)
+    first_id = first.id()
+    second = lm.open_rana_publication_vector_layer(*args)
+
+    assert second is not first
+    assert first_id not in project.mapLayers()
+
+
 def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):
     gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
     ref = lm.RanaPublicationLayerRef(

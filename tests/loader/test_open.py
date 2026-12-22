@@ -334,3 +334,118 @@ def test_download_and_open_skips_download_only_for_same_version(
         callback.assert_not_called()
         assert task.call_count == 2
     project.clear()
+
+
+def open_vector(tmp_path: Path, file_ref: str | None):
+    """Open points via open_layer into a clean project; return (loader, layer)."""
+    gpkg_path = tmp_path / "roads.gpkg"
+    if not gpkg_path.exists():
+        create_test_vector(gpkg_path)
+    loader = Loader(None)
+    file_item = {"id": "roads.gpkg", "data_type": "vector", "ref": file_ref}
+    loader.open_layer(
+        str(gpkg_path), {"id": "p", "name": "P"}, file_item, "points", layer_id="l1"
+    )
+    project = QgsProject.instance()
+    layers = list(project.mapLayers().values())
+    assert len(layers) == 1
+    return loader, layers[0]
+
+
+def reopen(tmp_path: Path, loader: Loader, file_ref: str | None) -> list:
+    removed = []
+    project = QgsProject.instance()
+    project.layersWillBeRemoved.connect(removed.extend)
+    file_item = {"id": "roads.gpkg", "data_type": "vector", "ref": file_ref}
+    loader.open_layer(
+        str(tmp_path / "roads.gpkg"),
+        {"id": "p", "name": "P"},
+        file_item,
+        "points",
+        layer_id="l1",
+    )
+    project.layersWillBeRemoved.disconnect(removed.extend)
+    return removed
+
+
+def test_same_version_reopen_keeps_layer_and_edits(tmp_path: Path, qgis_application):
+    project = QgsProject.instance()
+    project.clear()
+    loader, layer = open_vector(tmp_path, "ref-1")
+    layer.startEditing()
+    layer_id = layer.id()
+
+    removed = reopen(tmp_path, loader, "ref-1")
+
+    assert removed == []
+    assert list(project.mapLayers()) == [layer_id]
+    assert project.mapLayer(layer_id) is layer
+    assert layer.isEditable()
+    assert len(project.layerTreeRoot().findLayers()) == 1
+    layer.rollBack()
+    project.clear()
+
+
+@pytest.mark.parametrize("existing_ref, new_ref", [("ref-1", "ref-2"), (None, "ref-1")])
+def test_other_version_or_unstamped_reopen_replaces_layer(
+    tmp_path: Path, qgis_application, existing_ref, new_ref
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, layer = open_vector(tmp_path, existing_ref)
+    old_id = layer.id()
+
+    removed = reopen(tmp_path, loader, new_ref)
+
+    assert removed == [old_id]
+    assert len(project.mapLayers()) == 1
+    assert old_id not in project.mapLayers()
+    project.clear()
+
+
+def test_reopen_with_duplicate_same_version_layers_keeps_first(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, first = open_vector(tmp_path, "ref-1")
+    group = project.layerTreeRoot().findLayer(first.id()).parent()
+    duplicate = first.clone()
+    project.addMapLayer(duplicate, False)
+    group.addLayer(duplicate)
+
+    removed = reopen(tmp_path, loader, "ref-1")
+
+    assert removed == []
+    assert set(project.mapLayers()) == {first.id(), duplicate.id()}
+    project.clear()
+
+
+def test_same_version_raster_reopen_keeps_baseline_and_dirty_state(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader = Loader(None)
+    cache_dir = tmp_path / "cache"
+    raster_path = cache_dir / "project" / "files" / "dem" / "dem.tif"
+    create_test_raster(raster_path)
+    project_data = {"id": "project", "name": "Project"}
+    file_item = {"id": "dem.tif", "data_type": "raster", "ref": "ref-1"}
+
+    with patch(
+        "rana_qgis_plugin.layer_management.file_fingerprint.rana_cache_dir",
+        return_value=str(cache_dir),
+    ):
+        loader.open_file(str(raster_path), project_data, file_item)
+        layer = next(iter(project.mapLayers().values()))
+        assert layer.customProperty(DATA_FINGERPRINT_PROPERTY)
+        layer.setCustomProperty(DATA_FINGERPRINT_PROPERTY, "old-baseline")
+        assert evaluate_raster_data_dirty(layer) is LayerSyncState.DIRTY
+
+        loader.open_file(str(raster_path), project_data, file_item)
+
+        assert list(project.mapLayers().values()) == [layer]
+        assert layer.customProperty(DATA_FINGERPRINT_PROPERTY) == "old-baseline"
+        assert evaluate_raster_data_dirty(layer) is LayerSyncState.DIRTY
+    project.clear()
