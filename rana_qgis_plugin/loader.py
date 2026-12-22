@@ -2651,6 +2651,30 @@ class Loader(QObject):
         updated_file_item = {**file_item, **details, "ref": ref}
         return replace(request, file_item=updated_file_item)
 
+    @staticmethod
+    def can_open_local_copy(project: dict, file_item: dict, local_path: Path) -> bool:
+        """Return whether the local copy is the pinned version of an open file.
+
+        True only if the file has open layers, all of them are stamped with the
+        pinned ``file_item["ref"]``, and the local file exists.
+        """
+        ref = file_item.get("ref")
+        if not ref or not local_path.exists():
+            return False
+        qgis_project = QgsProject.instance()
+        if qgis_project is None:
+            return False
+        file_refs = []
+        for layer in qgis_project.mapLayers().values():
+            layer_ref = RanaFileLayerRef.from_layer(layer)
+            if (
+                layer_ref is not None
+                and layer_ref.project_id == project["id"]
+                and layer_ref.file_id == file_item["id"]
+            ):
+                file_refs.append(layer_ref.file_ref)
+        return bool(file_refs) and all(file_ref == ref for file_ref in file_refs)
+
     def download_and_open(
         self,
         request,
@@ -2665,6 +2689,11 @@ class Loader(QObject):
         """
         project = request.project
         file_item = request.file_item
+        if lock_key is None and self.can_open_local_copy(
+            project, file_item, context.local_file_path
+        ):
+            callback(str(context.local_file_path), project, file_item)
+            return
         try:
             downloader = RanaFileDownloader(
                 project, file_item, context, ref=file_item.get("ref")

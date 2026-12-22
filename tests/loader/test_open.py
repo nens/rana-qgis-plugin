@@ -275,3 +275,62 @@ def test_raster_qml_sidecar_name_matches_between_download_and_open(tmp_path: Pat
     assert written_by_download == read_by_open_path == tmp_path / "dem.qml"
     # The name QGIS itself auto-loads is the file stem, not the full filename.
     assert written_by_download.name != f"{raster_path.name}.qml"
+
+
+@pytest.mark.parametrize(
+    "stamps, ref, local_exists, expected",
+    [
+        ([], "ref-1", True, False),
+        (["ref-1", "ref-1"], "ref-1", True, True),
+        (["ref-1", "ref-0"], "ref-1", True, False),
+        (["ref-1", None], "ref-1", True, False),
+        (["ref-1"], "ref-1", False, False),
+        (["ref-1"], None, True, False),
+    ],
+    ids=["no-layers", "same", "different", "unstamped", "no-local-file", "no-ref"],
+)
+def test_download_and_open_skips_download_only_for_same_version(
+    tmp_path: Path, qgis_application, stamps, ref, local_exists, expected
+):
+    project = QgsProject.instance()
+    project.clear()
+    for file_ref in stamps:
+        layer = QgsVectorLayer("Point?crs=EPSG:4326", "points", "memory")
+        RanaFileLayerRef(
+            project_id="project", file_id="roads.gpkg", file_ref=file_ref
+        ).apply_to(layer)
+        project.addMapLayer(layer, False)
+    other = QgsVectorLayer("Point?crs=EPSG:4326", "other", "memory")
+    RanaFileLayerRef(
+        project_id="project", file_id="other.gpkg", file_ref="ref-x"
+    ).apply_to(other)
+    project.addMapLayer(other, False)
+
+    local = tmp_path / "roads.gpkg"
+    if local_exists:
+        local.touch()
+    context = MagicMock(local_file_path=local)
+    file_item = {"id": "roads.gpkg", "data_type": "vector"}
+    if ref:
+        file_item["ref"] = ref
+    request = OpenFileRequest(project={"id": "project"}, file_item=file_item)
+    loader = Loader(MagicMock())
+    callback = MagicMock()
+
+    with (
+        patch("rana_qgis_plugin.loader.RanaFileDownloader") as downloader,
+        patch("rana_qgis_plugin.loader.DownloadTask") as task,
+        patch("rana_qgis_plugin.loader.QgsApplication"),
+    ):
+        loader.download_and_open(request, callback, context)
+        loader.download_and_open(
+            request, callback, context, lock_key=("project", "publication")
+        )
+
+    if expected:
+        callback.assert_called_once_with(str(local), {"id": "project"}, file_item)
+        assert task.call_count == 1  # only the publication-keyed call downloads
+    else:
+        callback.assert_not_called()
+        assert task.call_count == 2
+    project.clear()
