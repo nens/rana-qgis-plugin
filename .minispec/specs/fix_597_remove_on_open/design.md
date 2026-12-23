@@ -41,13 +41,13 @@ files is deliberately minimal; UX will revisit it.
   `collect_dirty_file_groups`): block. Skip the file; one bar warning for all
   blocked files naming the dirty layers ("sync or discard first").
 - Changed file without dirty layers: confirm. One modal dialog per request
-  listing every such file and its open layers. Reload: add the file's open
+  listing every such file and its open layers. Yes: add the file's open
   layers to its request (vector: extra children by `layer_id`; raster: the
   file is one layer), then download; replaced layers are clean so no sync
-  prompt fires. Cancel: abort the whole request.
+  prompt fires. No: abort the whole request.
 - No sync or removal is started by the open itself.
 - Tests: dirty lookup per file (incl. other layers of the file), block,
-  confirm Reload/Cancel, request expansion, batch with mixed outcomes.
+  confirm Yes/No, request expansion, batch with mixed outcomes.
 
 ## Out of scope
 Upload conflict handling, `legacy/`, publications (separate ticket),
@@ -65,10 +65,15 @@ syncing from the open flow, per-layer choices.
 - Layers opened before this feature have no stamp: the first open after
   upgrading treats their file as changed (confirm or block once).
 
+- Follow-up (not part of #597): `open_file` guards `capture_raster_baseline`
+  itself because `layer_manager` cannot import `raster_dirty_evaluator`
+  (circular import via `file_fingerprint`/`layer_dirty_flags`). Breaking that
+  cycle would let the opener capture the baseline for new layers only.
+
 ## Manual testing
 - Open a layer, edit it, open it again: no prompt, edits kept.
 - Open `bar` while `foo` of the same file is edited (same version): bar opens, foo keeps its edits.
 - Change the file on the server, then open a layer of it:
   - with an edited open layer: blocked, warning names it;
-  - without edits: confirm dialog lists the open layers; Reload refreshes all, Cancel does nothing.
+  - without edits: confirm dialog lists the open layers; Yes refreshes all, No does nothing.
 - Batch (folder) open with a mix of the above: one warning, at most one dialog.

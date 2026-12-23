@@ -3,7 +3,7 @@ feature: fix_597_remove_on_open
 status: planned
 created: 2026-12-22
 chunk_size: adaptive
-total_tasks: 8
+total_tasks: 7
 estimated_lines: 420
 ---
 
@@ -54,58 +54,48 @@ other changed files. Never touch `legacy/`.
 - **Acceptance:** opened layers carry the opened ref; after upload all layers of the file carry the new ref
 - **Evidence:** unit tests pass
 
-#### Task 3: Don't replace an already-open layer on same-version open
-- **Estimate:** ~60 lines incl. tests
-- **Model:** sonnet 5.5 — subtle interplay of `add_layer_to_group` with removal signals and `LayerRemovalSyncPrompt`; open design choice.
-- **Files:** `rana_qgis_plugin/layer_management/layer_manager.py` (`add_layer_to_group` and `open_rana_*` callers), `rana_qgis_plugin/loader.py`, `tests/`
-- **Description:** When opening from the local copy and a layer with the same name and source is already in the group, leave it and skip re-adding, so `LayerRemovalSyncPrompt` is not triggered. Design choice at implementation: parameter on the open functions vs. checking in the callback.
+#### Task 3: Don't rebuild an already-open layer on same-version open
+- **Estimate:** ~70 lines incl. tests
+- **Model:** sonnet 5.5 — touches the open functions and their callers; easy to re-apply state onto an edited layer by accident.
+- **Files:** `rana_qgis_plugin/layer_management/layer_manager.py` (project-file openers: `open_rana_file_raster`, `open_rana_file_vector_layer`, `open_rana_file_wms` if it stamps a `file_ref`; small lookup helper), `rana_qgis_plugin/loader.py` (callers), `tests/`
+- **Description:** At the start of the project-file openers, look in the target group for an existing layer that is the same Rana layer at the same version (match on `RanaFileLayerRef` project_id/file_id/layer_id and equal `file_ref`; layers without `layer_id`: match on file_id only when exactly one candidate). If found, return it and build nothing, so `add_layer_to_group` never removes it and `LayerRemovalSyncPrompt` is not triggered. Callers must not re-apply style/properties to the kept layer. `add_layer_to_group` and the publication openers stay unchanged.
 - **Depends on:** Task 2b
-- **Acceptance:** re-opening an edited, same-version layer shows no sync prompt and keeps its edits
-- **Evidence:** test with a real `QgsProject`: no removal, layer count unchanged
+- **Acceptance:** re-opening an edited, same-version layer shows no sync prompt, keeps its edits and its tree position; layer count unchanged; a different version or a publication open still replaces as before
+- **Evidence:** tests with a real `QgsProject`
 
 ### Phase 2: changed files — block or confirm
 
-#### Task 4: Find open and dirty layers per file
+#### Task 4: Find the open layers of a file
 - **Estimate:** ~50 lines incl. tests
 - **Model:** luna 5.6 — builds on `collect_dirty_file_groups`; needs to understand dirty tracking, no `loader.py`.
-- **Files:** `rana_qgis_plugin/layer_management/close_sync_prompt.py` or `layer_manager.py`, `tests/`
-- **Description:** Given project id and file id, return the open layers of that file and which of them have unsynced data or style (build on `collect_dirty_file_groups`).
+- **Files:** `rana_qgis_plugin/layer_management/layer_manager.py`, `tests/test_layer_manager.py`
+- **Description:** `collect_open_file_layers(root, project_id, file_id)` in `layer_manager.py` returns the open layers of that file as a plain list. Dirtiness is not part of this task: Task 5 filters the list with the existing per-layer checks (`has_unsynced_style`, `layer_sync_state`, `evaluate_raster_data_dirty` for rasters).
 - **Depends on:** None (can start in parallel with Phase 1)
 - **Acceptance:** covers all layers of the file, including ones not being opened (foo when opening bar); other files ignored
 - **Evidence:** unit tests with real layers pass
 
-#### Task 5: Reload confirmation dialog
-- **Estimate:** ~50 lines incl. tests
-- **Model:** haiku 5.5 — self-contained `QMessageBox` and tests.
-- **Files:** small function next to `rana_qgis_plugin/layer_management/sync_prompt_dialog.py`, `tests/layer_management/`
-- **Description:** Modal `QMessageBox` listing the changed files and their open layers that will be reloaded at the new version; Reload / Cancel, returns a bool. Layer list in the detail text if long.
-- **Depends on:** None
-- **Acceptance:** Reload → True; Cancel and Esc → False
-- **Evidence:** dialog tests pass
-
-#### Task 6: Block or confirm in `open_in_qgis`
-- **Estimate:** ~75 lines incl. tests
+#### Task 5: Block or confirm in `open_in_qgis`
+- **Estimate:** ~95 lines incl. tests
 - **Model:** sonnet 5.5 — orchestration in `open_in_qgis`, request expansion with an unresolved detail (rebuilding vector children).
 - **Files:** `rana_qgis_plugin/loader.py`, `tests/`
-- **Description:** For changed files with open layers: if any is dirty (Task 4), drop the file and collect it for one bar warning naming the dirty layers. Otherwise collect it for one confirm dialog (Task 5) for the whole request. Cancel aborts the request; Reload expands each confirmed file's request with its open layers (vector: add children by `layer_id`; raster: whole file) and dispatches as normal. Children are `VectorLayerRef(name, id)` / `VectorTableRef`: check how to rebuild them from an open layer (name source, telling tables from spatial layers) before starting.
-- **Depends on:** Tasks 2b, 4, 5
-- **Acceptance:** blocked files skipped with warning; confirm shown at most once per request; Cancel opens nothing; Reload reopens all open layers of the file; no sync prompt during or after the open
+- **Description:** For changed files with open layers (Task 4): if any is dirty (per-layer checks listed under Task 4), drop the file and collect it for one bar warning naming the dirty layers. Otherwise collect it for one confirm dialog for the whole request: an inline `QMessageBox` (Warning icon, Yes / No, No default, tested by patching `QMessageBox`), next to the existing ">10 files" question in `open_in_qgis`, following the plugin convention of inline confirmations without their own module or `Communication.ask`. A small pure function builds the text from a mapping of file name to layer names, so it can be tested without Qt. Text: "These files may have a different version on Rana. Reloading replaces the open layers with the Rana version. Any changes that were not uploaded to Rana will be lost." followed by each file with its layers indented underneath. No aborts the request; Yes expands each confirmed file's request with its open layers (vector: add children by `layer_id`; raster: whole file) and dispatches as normal. Children are `VectorLayerRef(name, id)` / `VectorTableRef`: check how to rebuild them from an open layer (name source, telling tables from spatial layers) before starting.
+- **Depends on:** Tasks 2b, 4
+- **Acceptance:** blocked files skipped with warning; confirm shown at most once per request; No opens nothing; Yes reopens all open layers of the file; no sync prompt during or after the open
 - **Evidence:** loader unit tests incl. a mixed batch; manual test list in design.md
 
 ## Notes
 - Publications: out of scope, separate ticket; they pin their own ref and bypass the classification.
 - `last_modified` (QSettings, upload conflict detection) is left untouched.
-- Reviewability: Phase 1 (Tasks 1a, 2a, 1b, 2b, 3) can be its own PR; Phase 2 (4-6) a second.
-- Order: 1a ✓ → 2a → 1b → 2b → 3; 4 and 5 can start any time.
+- Reviewability: Phase 1 (Tasks 1a, 2a, 1b, 2b, 3) can be its own PR; Phase 2 (4-5) a second.
+- Order: 1a ✓ → 2a → 1b → 2b → 3; 4 can start any time.
 - Models: haiku 5.5 (100k) only for tasks that don't need `loader.py`; luna 5.6 (200k) for medium tasks; sonnet 5.5 where judgement is needed.
 - Manual UI testing: see design.md "Manual testing". No E2E tests without explicit permission.
 
 ## Progress
 - [x] Task 1a: `file_ref` field on `RanaFileLayerRef`
 - [x] Task 2a: Latest-ref lookup and pinned download for project files
-- [ ] Task 1b: Stamp `file_ref` on open and after upload
-- [ ] Task 2b: Classify files and skip the download when the version matches
-- [ ] Task 3: Don't replace an already-open layer on same-version open
-- [ ] Task 4: Find open and dirty layers per file
-- [ ] Task 5: Reload confirmation dialog
-- [ ] Task 6: Block or confirm in `open_in_qgis`
+- [x] Task 1b: Stamp `file_ref` on open and after upload
+- [x] Task 2b: Classify files and skip the download when the version matches
+- [x] Task 3: Don't rebuild an already-open layer on same-version open
+- [x] Task 4: Find the open layers of a file
+- [x] Task 5: Block or confirm in `open_in_qgis`
