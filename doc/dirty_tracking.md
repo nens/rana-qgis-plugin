@@ -250,6 +250,10 @@ group label. The upload items (`UploadableLayerItem` / `StyleUploadItem`) are
 used for dispatch only; they are matched to tree rows through `SyncFileKey`
 (`file_key`), and only checked files are dispatched.
 
+A file style covers every layer of the file, so for style the dialog and the
+upload also include the file's layers outside the file group
+(`file_style_changes()`); data stays limited to the dirty groups.
+
 Publication layers with unsynced style are part of the same prompt
 (`collect_dirty_publication_layers()`). Each dirty layer is one entry of
 the dialog, in a separate **Publication styles** section, shown as

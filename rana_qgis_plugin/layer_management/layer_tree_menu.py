@@ -24,6 +24,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     GROUP_SCHEMATISATION_ID_KEY,
     RanaFileLayerRef,
     RanaPublicationLayerRef,
+    find_rana_file_layers,
     is_rana_file_linked,
     opened_publication_version,
 )
@@ -138,10 +139,15 @@ class LayerTreeMenuProvider:
     def collect_sync_changes(
         self, kind: SyncKind, groups: list[QgsLayerTreeGroup]
     ) -> SyncChanges:
-        """Return the changed layers per file for the one kind being synced."""
-        return SyncChanges.from_layers(
-            self.collect_all_layers(groups), {kind}, include_unknown_data=True
-        )
+        """Return the changed layers per file for the one kind being synced.
+
+        A file style covers every layer of the file, so a style sync also lists
+        the file's layers outside the groups.
+        """
+        layers = self.collect_all_layers(groups)
+        if kind is SyncKind.STYLE:
+            layers += self.collect_file_layers(groups)
+        return SyncChanges.from_layers(layers, {kind}, include_unknown_data=True)
 
     def connect(self) -> None:
         view = self.iface.layerTreeView()
@@ -335,8 +341,8 @@ class LayerTreeMenuProvider:
                     if isinstance(layer, QgsRasterLayer)
                     else DataType.vector
                 )
-                group_layers = self.collect_all_layers([group])
-                layer_source = capture_layer_styles(group_layers)
+                file_layers = find_rana_file_layers(ref.project_id, ref.file_id)
+                layer_source = capture_layer_styles(file_layers)
                 items.append(
                     make_file_style_upload_item(
                         ref.descriptor_id,
@@ -486,6 +492,14 @@ class LayerTreeMenuProvider:
                         layers.append(layer)
                 elif isinstance(child, QgsLayerTreeGroup):
                     layers.extend(LayerTreeMenuProvider.collect_all_layers([child]))
+        return layers
+
+    @staticmethod
+    def collect_file_layers(groups: list[QgsLayerTreeGroup]) -> list[QgsMapLayer]:
+        """Return every layer of the files in the groups, also outside them."""
+        layers: list[QgsMapLayer] = []
+        for _, ref, _ in LayerTreeMenuProvider.iterate_file_groups(groups):
+            layers.extend(find_rana_file_layers(ref.project_id, ref.file_id))
         return layers
 
     def _is_rana_group(self, group: QgsLayerTreeGroup) -> bool:

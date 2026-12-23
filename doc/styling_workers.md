@@ -34,8 +34,8 @@ classDiagram
 The builder is selected from the file data type:
 
 - `RasterStyleBuilder` handles one raster layer;
-- `VectorStyleBuilder` handles all layers it is given: every layer of a file, or
-  the single layer of a publication item.
+- `VectorStyleBuilder` handles all layers it is given: every layer of a file in
+  the project, or the single layer of a publication item.
 
 Builders generate and validate styles without owning API orchestration:
 
@@ -57,6 +57,13 @@ rebuilds equivalent layers from those files during preparation. This holds for
 the sync menu, the close prompt and the removal prompt alike, so the uploaded
 style is the style at capture time, also when the layers are gone by the time
 the upload runs. The capture runs under a busy cursor.
+
+A file style covers every layer of the file, so a file's capture takes every
+project layer linked to that file (`find_rana_file_layers()` in
+`layer_management/layer_manager.py`), in layer-tree order. That includes layers
+moved out of the file's group and layers in a second group of the same file. The
+sync dialogs list those layers under the file too, and they are the layers that
+are marked clean after a successful upload.
 
 Vector styles are named after the **Rana layer name**: the layer name inside the
 file, which is `meta.layers[].name` in the file descriptor and what the web

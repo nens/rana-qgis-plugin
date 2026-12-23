@@ -7,6 +7,8 @@ from qgis.PyQt.QtWidgets import QDialog
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.layer_management import layer_tree_menu
+from rana_qgis_plugin.layer_management.close_sync_prompt import file_style_changes
+from rana_qgis_plugin.layer_management.layer_dirty_flags import STYLE_DIRTY_PROPERTY
 from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
 from rana_qgis_plugin.layer_management.layer_tree_menu import LayerTreeMenuProvider
 from rana_qgis_plugin.layer_management.sync_changes import (
@@ -20,6 +22,7 @@ from rana_qgis_plugin.utils.data_models import (
     StyleUploadItem,
     UploadableLayerItem,
 )
+from rana_qgis_plugin.workers.styling import discard_layer_sources
 from tests.layer_management.sync_prompt_helpers import (
     ChoiceRecorder,
     add_file_group,
@@ -156,3 +159,69 @@ def test_sync_dispatches_the_file_the_user_kept_checked(kind, qgis_application):
         assert uploaded[0].rana_ref.file_id == "first.gpkg"
     else:
         assert uploaded[0].descriptor_id == "first.gpkg"
+
+
+@pytest.fixture
+def file_layer_moved_out_of_its_group(qgis_application):
+    """A file group with one layer, a style-dirty layer of the same file moved to
+    the root, and a style-dirty layer of another file."""
+    project = QgsProject.instance()
+    project.clear()
+    root = project.layerTreeRoot()
+    inside = make_linked_layer(QgsVectorLayer("Point", "inside", "memory"), "a.gpkg")
+    moved = make_linked_layer(QgsVectorLayer("Point", "moved", "memory"), "a.gpkg")
+    other = make_linked_layer(QgsVectorLayer("Point", "other", "memory"), "b.gpkg")
+    for layer in (moved, other):
+        layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    project.addMapLayers([inside, moved, other], False)
+    group = add_file_group(root, "a.gpkg", inside)
+    root.addLayer(moved)
+    root.addLayer(other)
+    yield group
+    project.clear()
+
+
+def test_style_items_take_every_layer_of_the_file_also_outside_its_group(
+    file_layer_moved_out_of_its_group,
+):
+    provider = LayerTreeMenuProvider(
+        FakeInterface(), LayerLockRegistry(), ApiErrorSignals()
+    )
+
+    items = provider.capture_style_items([file_layer_moved_out_of_its_group])
+
+    try:
+        assert len(items) == 1
+        snapshots = items[0].layer_source.snapshots
+        assert [snapshot.name for snapshot in snapshots] == ["inside", "moved"]
+    finally:
+        discard_layer_sources(items)
+
+
+def test_style_sync_dialog_lists_the_file_layer_outside_its_group(
+    file_layer_moved_out_of_its_group,
+):
+    provider = LayerTreeMenuProvider(
+        FakeInterface(), LayerLockRegistry(), ApiErrorSignals()
+    )
+
+    changes = provider.collect_sync_changes(
+        SyncKind.STYLE, [file_layer_moved_out_of_its_group]
+    )
+
+    assert {
+        changed.path: [layer.name for layer in changed.layers]
+        for changed in changes.style.values()
+    } == {"a.gpkg": ["moved"]}
+
+
+def test_close_prompt_style_changes_list_the_file_layer_outside_its_group(
+    file_layer_moved_out_of_its_group,
+):
+    changes = file_style_changes([file_layer_moved_out_of_its_group])
+
+    assert {
+        changed.path: [layer.name for layer in changed.layers]
+        for changed in changes.style.values()
+    } == {"a.gpkg": ["moved"]}
+    assert changes.data == {}
