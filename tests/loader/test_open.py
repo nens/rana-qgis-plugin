@@ -74,7 +74,7 @@ def test_project_file_open_pins_latest_ref_and_merges_details(entrypoint):
     )
 
     with (
-        patch("rana_qgis_plugin.loader.latest_file_ref", return_value="ref-1"),
+        patch("rana_qgis_plugin.loader.get_latest_file_ref", return_value="ref-1"),
         patch(
             "rana_qgis_plugin.loader.get_project_file_details",
             return_value=details,
@@ -113,7 +113,7 @@ def test_project_file_open_falls_back_without_changing_file_item(failure):
     )
 
     with (
-        patch("rana_qgis_plugin.loader.latest_file_ref", latest),
+        patch("rana_qgis_plugin.loader.get_latest_file_ref", latest),
         patch("rana_qgis_plugin.loader.get_project_file_details", details),
         patch.object(loader, "download_and_open") as download,
     ):
