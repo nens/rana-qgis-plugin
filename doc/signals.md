@@ -240,7 +240,8 @@ sequenceDiagram
   group is only still fully live at the moment of its own notification, so
   `queue_prompt_for_layer_ids` captures that group's upload items as plain
   data (`StyleUploadItem`/`UploadableLayerItem`, snapshotting styles to disk
-  since the upload runs after the layers are gone) immediately, accumulating
+  as every style capture does, which also covers the upload running after the
+  layers are gone) immediately, accumulating
   them in `_pending_style_items`/`_pending_data_items`. The `SyncChanges`
   shown in the dialog are read from the layers at the same moment and
   accumulated in `_pending_changes` via `SyncChanges.merge`. Only the actual

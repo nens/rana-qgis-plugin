@@ -132,6 +132,7 @@ from rana_qgis_plugin.utils.api import (
     upload_publication_version,
 )
 from rana_qgis_plugin.utils.data_models import (
+    DataType,
     OpenFileRequest,
     OpenFolderRequest,
     OpenPublicationLayerRequest,
@@ -158,6 +159,7 @@ from rana_qgis_plugin.utils.generic import (
 from rana_qgis_plugin.utils.publication_version import (
     copy_publication_version_with_style_ids,
 )
+from rana_qgis_plugin.utils.qgis import find_duplicate_rana_layer_names
 from rana_qgis_plugin.utils.scenario import ScenarioInfo
 from rana_qgis_plugin.utils.settings import hcc_working_dir
 from rana_qgis_plugin.utils.time import convert_timestamp_str_to_relative_time
@@ -2010,6 +2012,18 @@ class Loader(QObject):
             self.communication.bar_error("Could not start style upload.")
             discard_layer_sources(items)
             return None
+        for item in items:
+            if item.data_type != DataType.vector or item.layer_source is None:
+                continue
+            duplicates = find_duplicate_rana_layer_names(item.layer_source.layers)
+            if duplicates:
+                names = ", ".join(f"'{name}'" for name in duplicates)
+                self.communication.bar_warn(
+                    f"Layer {names} of {item.file_ref_str} is in the project more "
+                    "than once. Remove the extra copy before syncing its style."
+                )
+                discard_layer_sources(items)
+                return None
         keys = list(
             {
                 sync_key(item.project_id, item.file_id)
@@ -2972,7 +2986,10 @@ class Loader(QObject):
         def open_layers(local_path, project, file_item) -> None:
             for request in group:
                 self.open_downloaded_publication_layer(
-                    local_path, request, context.style_path(request.file_data)
+                    local_path,
+                    request,
+                    context.style_path(request.file_data),
+                    context.get_rana_layer_name(request.file_data),
                 )
 
         self.download_and_open(
@@ -2983,30 +3000,49 @@ class Loader(QObject):
         )
 
     def open_downloaded_publication_layer(
-        self, local_path: str, request: OpenPublicationLayerRequest, qml_path: Path
+        self,
+        local_path: str,
+        request: OpenPublicationLayerRequest,
+        qml_path: Path,
+        rana_layer_name: str | None,
     ) -> None:
         """Open one downloaded publication layer, reporting a failure to the user.
 
         ``qml_path`` is where the download wrote the layer's style, if it has one.
+        ``rana_layer_name`` is the layer name inside the file as resolved by the
+        download; a vector layer without one is not opened and the user is warned.
         """
-        open_layer: Callable[..., QgsMapLayer | None]
-        if request.open_kind is PublicationOpenKind.RASTER:
-            open_layer = open_rana_publication_raster
-        else:
-            open_layer = open_rana_publication_vector_layer
         file_data = request.file_data
         parents, ref = publication_layer_path_and_ref(
             request.project, request.publication, file_data
         )
-        layer = open_layer(
-            local_path,
-            file_data.display_name,
-            parents,
-            file_data.layer_segment,
-            request.publication_version["version"],
-            ref,
-            qml_path,
-        )
+        layer: QgsMapLayer | None
+        if request.open_kind is PublicationOpenKind.RASTER:
+            layer = open_rana_publication_raster(
+                local_path,
+                file_data.display_name,
+                parents,
+                file_data.layer_segment,
+                request.publication_version["version"],
+                ref,
+                qml_path,
+            )
+        elif rana_layer_name:
+            layer = open_rana_publication_vector_layer(
+                local_path,
+                file_data.display_name,
+                parents,
+                file_data.layer_segment,
+                request.publication_version["version"],
+                ref,
+                rana_layer_name,
+                qml_path,
+            )
+        else:
+            self.communication.bar_warn(
+                f"Layer {file_data.display_name} not found in file {file_data.file['id']}."
+            )
+            return
         if layer is None:
             self.communication.bar_error(f"Could not open {file_data.display_name}.")
 

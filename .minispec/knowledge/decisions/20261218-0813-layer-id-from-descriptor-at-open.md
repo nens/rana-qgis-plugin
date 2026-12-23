@@ -2,9 +2,9 @@
 type: decision
 id: 20261218-0813-layer-id-from-descriptor-at-open
 date: 2026-12-18
-status: accepted
+status: superseded
 supersedes: null
-superseded_by: null
+superseded_by: 20261223-1445-resolve-publication-layer-name-in-download-worker
 impacts:
   - rana_qgis_plugin/layer_management/layer_manager.py
   - rana_qgis_plugin/loader.py

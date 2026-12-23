@@ -128,7 +128,12 @@ sibling maps or folders stay separate groups. The publication group carries
 below it carry none. Re-opening a layer replaces it and places it by its order
 key (see [Layer order](#layer-order)).
 
-Vector files use the OGR provider and a `path|layername=...` data-source URI.
+Vector files use the OGR provider and a `path|layername=...` data-source URI,
+where the layer name is always the Rana layer name (the file descriptor's
+`meta.layers[].name`). For a publication layer that is resolved from
+`layer_in_file`, which is an id and can differ from the name (see
+[`download_workers.md`](download_workers.md)). Style uploads read the name back
+from the URI, so renaming the layer in the panel does not affect them.
 Raster files create one `QgsRasterLayer`. If downloaded QML styling is
 available, it is applied while the layer is created: files opened from the Files
 tree use the sidecar next to the file, publication layers an explicit `qml_path`.
@@ -224,7 +229,9 @@ prevents concurrent uploads and downloads of the same Rana file: opening a
 file that is being uploaded is refused, and batch opens skip it. While a file
 uploads, its vector layers are read-only, and a file with unsaved edits is not
 uploaded. See [Sync locking](sync_locking.md). The loader also
-checks that the remote target still exists immediately before saving.
+checks that the remote target still exists immediately before saving, and
+refuses a style sync when the same file layer is in the project twice (see
+[Dirty state and failures](styling_workers.md#dirty-state-and-failures)).
 
 ## Local reference updates
 

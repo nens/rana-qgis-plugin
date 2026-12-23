@@ -186,13 +186,31 @@ def publication_context(*layers: RanaPublicationFileData):
     )
 
 
+def descriptor_for(context: PublicationFileDownloadContext) -> dict:
+    """A descriptor whose layer ids and names equal each layer_in_file."""
+    return {
+        "meta": {
+            "layers": [
+                {"id": layer.layer_in_file, "name": layer.layer_in_file}
+                for layer in context.layers
+            ]
+        }
+    }
+
+
+MATCHING_DESCRIPTOR = object()
+
+
 def get_style_files(
     context: PublicationFileDownloadContext,
     publication_zips: dict[str, bytes | None] | None = None,
     file_zip: bytes | None = None,
+    descriptor: object = MATCHING_DESCRIPTOR,
 ):
     """Return the style files and the publication/file style fetch mocks."""
     zips = publication_zips or {}
+    if descriptor is MATCHING_DESCRIPTOR:
+        descriptor = descriptor_for(context)
     with (
         patch(
             "rana_qgis_plugin.workers.download.get_publication_style",
@@ -202,7 +220,12 @@ def get_style_files(
             "rana_qgis_plugin.workers.download.get_file_descriptor_style",
             return_value=file_zip,
         ) as file_style,
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            return_value=descriptor,
+        ),
     ):
+        context.prepare()
         style_files = context.get_style_files()
     return style_files, publication_style, file_style
 
@@ -330,16 +353,21 @@ def test_postprocess_writes_clean_styles_to_styling_not_next_to_data(cache_dir: 
 )
 def test_select_vector_qml(zip_items):
     zip_bytes = _style_zip(**zip_items)
-    assert select_vector_qml(zip_bytes, "points") == b"<p/>"
+    assert select_vector_qml(zip_bytes, ["points.qml"]) == b"<p/>"
 
 
 def test_select_vector_qml_never_falls_back_to_another_layer():
     zip_bytes = _style_zip(**{"roads.qml": "<r/>"})
-    assert select_vector_qml(zip_bytes, "points") is None
+    assert select_vector_qml(zip_bytes, ["points.qml"]) is None
+
+
+def test_select_vector_qml_earlier_name_wins():
+    zip_bytes = _style_zip(**{"legacy.qml": "<legacy/>", "new.qml": "<new/>"})
+    assert select_vector_qml(zip_bytes, ["new.qml", "legacy.qml"]) == b"<new/>"
 
 
 def test_select_vector_qml_without_zip_returns_none():
-    assert select_vector_qml(None, "points") is None
+    assert select_vector_qml(None, ["points.qml"]) is None
 
 
 @pytest.mark.parametrize(
@@ -367,3 +395,85 @@ def test_select_raster_qml_ignores_other_qmls_and_files():
 
 def test_select_raster_qml_without_zip_returns_none():
     assert select_raster_qml(None, "dem.tif") is None
+
+
+def test_layer_name_is_the_descriptor_name_not_the_id(cache_dir: Path):
+    context = publication_context(publication_layer("a", layer_in_file="id-1"))
+    descriptor = {"meta": {"layers": [{"id": "id-1", "name": "Pipes"}]}}
+
+    get_style_files(context, descriptor=descriptor)
+
+    assert context.get_rana_layer_name(context.layers[0]) == "Pipes"
+
+
+def test_style_is_selected_by_escaped_rana_layer_name(cache_dir: Path):
+    context = publication_context(publication_layer("a", layer_in_file="id-1"))
+    descriptor = {"meta": {"layers": [{"id": "id-1", "name": "my layer/1"}]}}
+    file_zip = _style_zip(**{"my%20layer%2F1.qml": "<new/>", "id-1.qml": "<old/>"})
+
+    style_files, _, _ = get_style_files(
+        context, file_zip=file_zip, descriptor=descriptor
+    )
+
+    assert [f.content for f in style_files] == [b"<new/>"]
+
+
+def test_style_uploaded_under_layer_in_file_is_still_found(cache_dir: Path):
+    context = publication_context(publication_layer("a", layer_in_file="id-1"))
+    descriptor = {"meta": {"layers": [{"id": "id-1", "name": "Pipes"}]}}
+    file_zip = _style_zip(**{"id-1.qml": "<old/>"})
+
+    style_files, _, _ = get_style_files(
+        context, file_zip=file_zip, descriptor=descriptor
+    )
+
+    assert [f.content for f in style_files] == [b"<old/>"]
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        None,
+        {},
+        {"meta": None},
+        {"meta": {"layers": [{"id": "other", "name": "Other"}]}},
+    ],
+)
+def test_unresolvable_vector_layer_has_no_name_and_no_style(
+    cache_dir: Path, descriptor
+):
+    context = publication_context(publication_layer("a", layer_in_file="id-1"))
+    file_zip = _style_zip(**{"id-1.qml": "<old/>", "a.qml": "<a/>"})
+
+    style_files, _, _ = get_style_files(
+        context, file_zip=file_zip, descriptor=descriptor
+    )
+
+    assert context.get_rana_layer_name(context.layers[0]) is None
+    assert style_files == []
+
+
+def test_layer_name_is_none_before_the_worker_resolved_it(cache_dir: Path):
+    context = publication_context(publication_layer("a"))
+
+    assert context.get_rana_layer_name(context.layers[0]) is None
+
+
+def test_style_files_do_not_fetch_the_descriptor(cache_dir: Path):
+    context = publication_context(publication_layer("a"))
+
+    with (
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            return_value=descriptor_for(context),
+        ) as file_descriptor,
+        patch(
+            "rana_qgis_plugin.workers.download.get_file_descriptor_style",
+            return_value=None,
+        ),
+    ):
+        context.prepare()
+        file_descriptor.reset_mock()
+        context.get_style_files()
+
+    file_descriptor.assert_not_called()

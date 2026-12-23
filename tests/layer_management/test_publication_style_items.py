@@ -16,7 +16,7 @@ from rana_qgis_plugin.utils.data_models import (
     PublicationStyleTarget,
     StyleUploadItem,
 )
-from rana_qgis_plugin.workers.style_layers import LiveLayerSource, SnapshotLayerSource
+from rana_qgis_plugin.workers.style_layers import SnapshotLayerSource
 
 
 class FakeInterface:
@@ -67,8 +67,8 @@ def test_capture_creates_one_item_per_dirty_publication_layer(qgis_application):
         PublicationStyleTarget("pub", 4, "1:second"),
     ]
     assert all(item.project_id == "project" for item in items)
-    assert all(isinstance(item.layer_source, LiveLayerSource) for item in items)
-    assert items[0].layer_source.layers == [first]
+    assert all(isinstance(item.layer_source, SnapshotLayerSource) for item in items)
+    assert [layer.name() for layer in items[0].layer_source.layers] == ["first"]
     assert items[0].file_ref_str == "publication pub 0:first"
 
 
@@ -84,10 +84,10 @@ def test_capture_skips_clean_layers_and_layers_without_opened_version(
     assert [item.publication.node_path for item in items] == ["2:dirty"]
 
 
-def test_capture_for_close_snapshots_layer_styles(qgis_application):
+def test_capture_snapshots_layer_styles(qgis_application):
     layer = make_publication_layer("closing", "0:closing", 3)
 
-    items = capture_publication_style_items([layer], for_close=True)
+    items = capture_publication_style_items([layer])
 
     assert isinstance(items[0].layer_source, SnapshotLayerSource)
     items[0].layer_source.discard()

@@ -2,13 +2,69 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from qgis.core import QgsVectorLayer
+from qgis.core import QgsCoordinateTransformContext, QgsVectorFileWriter, QgsVectorLayer
 
 from rana_qgis_plugin.utils.qgis import (
+    find_duplicate_rana_layer_names,
     get_qml_name_for_layer,
+    get_rana_layer_name,
     rescale_qml_ranges,
     strip_rana_properties_from_qml,
 )
+
+
+class TestRanaLayerName:
+    """The Rana layer name is read back from the OGR source URI."""
+
+    def make_gpkg_layer(self, tmp_path: Path, layer_name: str) -> QgsVectorLayer:
+        gpkg_path = tmp_path / "data.gpkg"
+        memory = QgsVectorLayer("Point?crs=EPSG:4326", layer_name, "memory")
+        options = QgsVectorFileWriter.SaveVectorOptions()
+        options.driverName = "GPKG"
+        options.layerName = layer_name
+        error = QgsVectorFileWriter.writeAsVectorFormatV3(
+            memory,
+            str(gpkg_path),
+            QgsCoordinateTransformContext(),
+            options,
+        )
+        assert error[0] == QgsVectorFileWriter.NoError
+        return QgsVectorLayer(f"{gpkg_path}|layername={layer_name}", "display", "ogr")
+
+    def test_returns_layername_from_gpkg_uri(self, tmp_path, qgis_application):
+        layer = self.make_gpkg_layer(tmp_path, "roads")
+        assert get_rana_layer_name(layer) == "roads"
+
+    def test_special_characters_are_returned_unchanged(
+        self, tmp_path, qgis_application
+    ):
+        layer = self.make_gpkg_layer(tmp_path, "my layer (1)")
+        assert get_rana_layer_name(layer) == "my layer (1)"
+
+    def test_display_name_does_not_affect_result(self, tmp_path, qgis_application):
+        layer = self.make_gpkg_layer(tmp_path, "roads")
+        layer.setName("Renamed")
+        assert get_rana_layer_name(layer) == "roads"
+
+    def test_memory_layer_returns_none(self, qgis_application):
+        layer = QgsVectorLayer("Point", "x", "memory")
+        assert get_rana_layer_name(layer) is None
+
+    def test_same_file_layer_opened_twice_is_a_duplicate(
+        self, tmp_path, qgis_application
+    ):
+        roads = self.make_gpkg_layer(tmp_path, "roads")
+        copy = QgsVectorLayer(roads.source(), "roads copy", "ogr")
+        memory = QgsVectorLayer("Point", "x", "memory")
+        other_memory = QgsVectorLayer("Point", "y", "memory")
+
+        assert find_duplicate_rana_layer_names([roads, copy, memory, other_memory]) == [
+            "roads"
+        ]
+
+    def test_distinct_layers_have_no_duplicates(self, tmp_path, qgis_application):
+        roads = self.make_gpkg_layer(tmp_path, "roads")
+        assert find_duplicate_rana_layer_names([roads]) == []
 
 
 def make_test_qml(min_val: float, max_val: float, num_stops: int) -> str:

@@ -738,7 +738,7 @@ def open_rana_file_wms(
 
 def open_vector_layer_from_file(
     local_file_path: str,
-    layer_in_file: str,
+    rana_layer_name: str,
     display_name: str,
     group: QgsLayerTreeGroup,
     order_key: tuple[int, str],
@@ -752,8 +752,12 @@ def open_vector_layer_from_file(
     The caller can configure the returned layer after this function returns.
     This is deliberately after styling, since loading a style replaces custom
     properties. An empty group is removed when the layer cannot be opened.
+
+    ``rana_layer_name`` is the layer name inside the file (the descriptor's
+    ``meta.layers[].name``, not its id). ``get_rana_layer_name()`` reads it
+    back from the URI when uploading styles.
     """
-    layer_uri = f"{local_file_path}|layername={layer_in_file}"
+    layer_uri = f"{local_file_path}|layername={rana_layer_name}"
     layer = QgsVectorLayer(layer_uri, display_name, "ogr")
     if not layer.isValid():
         if not group.children() and isinstance(
@@ -762,7 +766,9 @@ def open_vector_layer_from_file(
             parent.removeChildNode(group)
         return None
     if qml_path is None:
-        qml_path = Path(local_file_path).parent / get_qml_name_for_layer(layer_in_file)
+        qml_path = Path(local_file_path).parent / get_qml_name_for_layer(
+            rana_layer_name
+        )
     if qml_path.exists():
         strip_rana_properties_from_qml(qml_path)
         layer.loadNamedStyle(str(qml_path))
@@ -802,22 +808,25 @@ def open_rana_publication_vector_layer(
     layer_segment: PathSegment,
     publication_version: int | str,
     ref: RanaPublicationLayerRef,
+    rana_layer_name: str | None,
     qml_path: Path,
 ) -> Optional[QgsVectorLayer]:
     """Open a publication vector layer read-only into its publication group.
 
     The layer's style, if one was downloaded to ``qml_path``, is applied before the
-    metadata is written so the style cannot overwrite it. Returns None, without
-    creating any group, when the reference has no layer name to open.
+    metadata is written so the style cannot overwrite it. ``rana_layer_name`` is
+    the descriptor's layer name, while ``ref.layer_in_file`` remains the
+    descriptor layer id. Returns None, without creating any group, when the
+    resolved name is missing.
     """
-    if not ref.layer_in_file:
+    if not rana_layer_name:
         return None
     group = find_or_create_publication_groups(
         parents, ref.project_id, ref.publication_id, publication_version
     )
     layer = open_vector_layer_from_file(
         local_file_path,
-        ref.layer_in_file,
+        rana_layer_name,
         display_name,
         group,
         publication_order_key(layer_segment),

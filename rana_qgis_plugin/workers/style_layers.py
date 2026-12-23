@@ -1,4 +1,4 @@
-"""Supply the layers a style build needs, either live or restored from a snapshot.
+"""Supply the layers a style build needs, restored from a snapshot.
 
 A style build needs real ``QgsMapLayer`` objects with renderers attached: QML
 export, the Lizard colormap conversion and the Mapbox conversion all read the
@@ -6,10 +6,9 @@ layer's renderer directly. Resolving those layers from ``QgsProject`` at build
 time only works while the layers are still in the project, which is not the
 case once a project is cleared or a layer tree node is removed.
 
-These sources decouple the builders from that assumption. The menu-driven save
-hands over the live layers it already has; the close prompt captures a cheap
-QML snapshot while the layers are still alive and restores equivalent layers
-during style preparation on the main thread.
+The source decouples builders from that assumption. A cheap QML snapshot is
+taken while the layers are still alive and restores equivalent layers during
+style preparation on the main thread.
 """
 
 from __future__ import annotations
@@ -22,7 +21,10 @@ from typing import Protocol
 
 from qgis.core import QgsMapLayer, QgsRasterLayer, QgsVectorLayer
 
-from rana_qgis_plugin.utils.qgis import strip_rana_properties_from_qml
+from rana_qgis_plugin.utils.qgis import (
+    get_rana_layer_name,
+    strip_rana_properties_from_qml,
+)
 
 
 @dataclass(frozen=True)
@@ -45,20 +47,6 @@ class LayerSource(Protocol):
     def discard(self) -> None:
         """Release any resources held on behalf of a build that never ran."""
         ...
-
-
-class LiveLayerSource:
-    """Hands over layers that are still owned by the project."""
-
-    def __init__(self, layers: list[QgsMapLayer]):
-        self._layers = list(layers)
-
-    @property
-    def layers(self) -> list[QgsMapLayer]:
-        return self._layers
-
-    def discard(self) -> None:
-        """Nothing to release: the project owns these layers."""
 
 
 class SnapshotLayerSource:
@@ -110,12 +98,15 @@ def build_layer(snapshot: LayerStyleSnapshot) -> QgsMapLayer | None:
     _, loaded = layer.loadNamedStyle(str(snapshot.qml_path))
     if not loaded:
         return None
-    layer.setName(snapshot.name)
+    if isinstance(layer, QgsVectorLayer):
+        layer.setName(get_rana_layer_name(layer) or snapshot.name)
+    else:
+        layer.setName(snapshot.name)
     return layer
 
 
 def capture_layer_styles(layers: list[QgsMapLayer]) -> SnapshotLayerSource:
-    """Snapshot the current style of live layers into a temporary directory.
+    """Snapshot the current style of layers into a temporary directory.
 
     Called from signal handlers while the layers are still alive, so this stays
     limited to serializing each renderer to a small QML file. The caller owns

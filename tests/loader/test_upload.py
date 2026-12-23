@@ -1,9 +1,17 @@
 import time
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from qgis.core import QgsApplication, QgsProject, QgsRasterLayer, QgsVectorLayer
+from qgis.core import (
+    QgsApplication,
+    QgsCoordinateTransformContext,
+    QgsProject,
+    QgsRasterLayer,
+    QgsVectorFileWriter,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtCore import QCoreApplication
 
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
@@ -32,6 +40,7 @@ from rana_qgis_plugin.utils.data_models import (
     PublicationSyncContext,
     StyleUploadItem,
 )
+from rana_qgis_plugin.workers.style_layers import capture_layer_styles
 from rana_qgis_plugin.workers.styling import StyleUploadTask
 from rana_qgis_plugin.workers.upload import UploadJob, UploadPreparationResult
 from tests.layer_management.sync_prompt_helpers import FakeLayerSource
@@ -660,6 +669,37 @@ def test_upload_styles_returns_none_when_style_target_fails(task_manager):
 
     assert task_manager.tasks == []
     assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+
+
+def test_upload_styles_refuses_a_file_layer_that_is_in_the_project_twice(
+    task_manager, tmp_path
+):
+    gpkg = tmp_path / "file.gpkg"
+    writer_layer = QgsVectorLayer("Point?crs=EPSG:4326", "pipes", "memory")
+    options = QgsVectorFileWriter.SaveVectorOptions()
+    options.driverName = "GPKG"
+    options.layerName = "pipes"
+    QgsVectorFileWriter.writeAsVectorFormatV3(
+        writer_layer, str(gpkg), QgsCoordinateTransformContext(), options
+    )
+    layers = [
+        QgsVectorLayer(f"{gpkg}|layername=pipes", name, "ogr")
+        for name in ("pipes", "pipes copy")
+    ]
+    layer_source = capture_layer_styles(layers)
+    item = replace(make_style_item(), layer_source=layer_source)
+    loader, communication = make_loader()
+    loader.verify_style_target = lambda item, layers: True
+
+    assert loader.upload_styles([item]) is None
+
+    assert task_manager.tasks == []
+    communication.bar_warn.assert_called_once_with(
+        "Layer 'pipes' of file file.gpkg is in the project more than once. "
+        "Remove the extra copy before syncing its style."
+    )
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    assert not layer_source.qml_dir.exists()
 
 
 def make_publication_style_item(

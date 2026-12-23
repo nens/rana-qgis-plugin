@@ -210,11 +210,9 @@ class SyncRecorder:
         self.data_groups = []
         self.captured_style_items: list[FakeStyleItem] = []
         self.dispatched_style_items: list = []
-        self.capture_for_close: list[bool] = []
         self.data_messages: list[str | None] = []
 
-    def capture_style_items(self, groups, for_close: bool = False):
-        self.capture_for_close.append(for_close)
+    def capture_style_items(self, groups):
         items = [FakeStyleItem(file_id_for_group(group)) for group in groups]
         self.captured_style_items.extend(items)
         return items
