@@ -207,7 +207,9 @@ before a project or layer is closed. See
 
 The layer-tree menu provider adds actions for Rana-linked groups:
 
-- **Sync style to Rana** uploads style files for the linked layer or file;
+- **Sync style to Rana** uploads style files for the linked layer or file; a
+  file's style always covers all its layers in the project, also those outside
+  the file's group;
 - **Sync styles to Rana** is used when a group contains multiple files; and
 - **Sync data to Rana** is available at file level only.
 
@@ -219,7 +221,8 @@ several of them). The file actions are unchanged and a mixed selection shows
 both, each for its own kind.
 
 Choosing a sync action opens a confirmation dialog listing the affected
-files and layers; publication layers are listed in a separate **Publication
+files and layers, including a file's layers outside its group for a style
+sync; publication layers are listed in a separate **Publication
 styles** section. The user can deselect individual files or layers, and only
 the checked ones are synchronized. See [`dirty_tracking.md`](dirty_tracking.md).
 

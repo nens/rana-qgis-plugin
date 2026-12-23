@@ -66,6 +66,16 @@ SYNC_NOW = "Sync changes now"
 CONTINUE_WITHOUT_SYNCING = "Continue without syncing"
 
 
+def file_style_changes(style_groups: list[QgsLayerTreeGroup]) -> SyncChanges:
+    """Return the style changes of every layer of the files in ``style_groups``.
+
+    A file style covers every layer of the file, also those outside its group.
+    """
+    return SyncChanges.from_layers(
+        LayerTreeMenuProvider.collect_file_layers(style_groups), {SyncKind.STYLE}
+    )
+
+
 def collect_dirty_file_groups(
     root: QgsLayerTreeGroup,
     layer_ids: set[str] | None = None,
@@ -156,9 +166,8 @@ class SyncPromptAction:
         all_layers = LayerTreeMenuProvider.collect_all_layers(
             style_groups + data_groups
         ) + list(publication_layers or [])
-        changes = SyncChanges.from_layers(
-            all_layers,
-            set(SyncKind),
+        changes = SyncChanges.from_layers(all_layers, set(SyncKind)).merge(
+            file_style_changes(style_groups)
         )
         self.prompt_and_dispatch(style_items, data_items, changes)
 
@@ -471,7 +480,7 @@ class LayerRemovalSyncPrompt:
                 LayerTreeMenuProvider.collect_all_layers(style_groups + data_groups)
                 + publication_layers,
                 set(SyncKind),
-            )
+            ).merge(file_style_changes(style_groups))
         )
         # Capture above while the tree/layers are still alive; defer only the
         # prompt and dispatch so notifications from this removal cascade batch.

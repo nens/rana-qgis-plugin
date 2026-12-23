@@ -190,6 +190,27 @@ def is_rana_publication_linked(layer: QgsMapLayer) -> bool:
     return RanaPublicationLayerRef.from_layer(layer) is not None
 
 
+def find_rana_file_layers(project_id: str, file_id: str) -> list[QgsMapLayer]:
+    """Return every project layer linked to a Rana file, in layer tree order.
+
+    A file's style covers all its layers, also those moved out of the file's
+    group or opened in a second group.
+    """
+    project = QgsProject.instance()
+    root = project.layerTreeRoot() if project is not None else None
+    if root is None:
+        return []
+    layers: list[QgsMapLayer] = []
+    for node in root.findLayers():
+        layer = node.layer()
+        if layer is None:
+            continue
+        ref = RanaFileLayerRef.from_layer(layer)
+        if ref is not None and (ref.project_id, ref.file_id) == (project_id, file_id):
+            layers.append(layer)
+    return layers
+
+
 def publication_order_key(segment: PathSegment) -> tuple[int, str]:
     """Return the sibling order key for a publication map, folder or layer segment."""
     index, sep, name = segment.key.partition(":")
