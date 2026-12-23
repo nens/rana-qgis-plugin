@@ -25,10 +25,7 @@ from qgis.PyQt.QtWidgets import QMenu, QPushButton, QTreeView
 from rana_qgis_plugin.data_items.file_items import RanaFileDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
-from rana_qgis_plugin.layer_management.close_sync_prompt import (
-    CONTINUE_WITHOUT_SYNCING,
-    SYNC_NOW,
-)
+from rana_qgis_plugin.layer_management.close_sync_prompt import SYNC_NOW
 from rana_qgis_plugin.layer_management.file_fingerprint import raster_source_path
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     is_data_dirty,
@@ -850,15 +847,10 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
     # Re-open the still-existing remote files for the project-clear prompt
     # test. Layer removal only removes the local project layer.
     #
-    # The raster is still dirty from the touch above, so re-opening the folder
-    # replaces its tree node and LayerRemovalSyncPrompt fires a deferred
-    # "Unsynced changes" prompt. It is dispatched from a timer inside the
-    # nested event loop of open_sync_folder, so a handler must already be armed
-    # or the modal blocks that loop forever.
-    def skip_reopen_sync(qtbot, modal):
-        click_dialog_button(qtbot, modal, CONTINUE_WITHOUT_SYNCING)
-
-    QTimer.singleShot(500, make_modal_handler(qtbot, SyncDialog, skip_reopen_sync))
+    # The raster is still dirty from the touch above, but its version on Rana
+    # is unchanged, so re-opening the folder keeps the existing layer. Nothing
+    # is removed and no sync prompt appears.
+    kept_raster_id = raster_layer.id()
     (
         project,
         root,
@@ -868,6 +860,7 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
         vector_layer,
         raster_layer,
     ) = open_sync_folder(plugin, qtbot, rana_project, folder_name)
+    assert raster_layer.id() == kept_raster_id
 
     # Dirty both a vector and a raster file so the real project-clear dialog
     # is verified to batch heterogeneous dirty groups into one prompt.
