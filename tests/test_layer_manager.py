@@ -50,6 +50,36 @@ def test_project_name_round_trips_through_layer_property():
     assert lm.RanaFileLayerRef.from_layer(layer) == ref
 
 
+def test_file_ref_round_trips_through_layer_property():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    ref = lm.RanaFileLayerRef("project", "file.gpkg", file_ref="ref-123")
+
+    lm.set_rana_refs(layer, ref)
+
+    assert layer.customProperty("rana/file_ref") == "ref-123"
+    assert lm.RanaFileLayerRef.from_layer(layer) == ref
+
+
+def test_layer_without_file_ref_is_still_rana_linked():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+
+    ref = lm.RanaFileLayerRef.from_layer(layer)
+
+    assert ref is not None and ref.file_ref is None
+    assert lm.is_rana_file_linked(layer)
+
+
+def test_clear_rana_file_ref_removes_file_ref():
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
+    lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg", file_ref="ref"))
+
+    lm.clear_rana_file_ref(layer)
+
+    assert layer.customProperty("rana/file_ref") is None
+    assert not lm.is_rana_file_linked(layer)
+
+
 def test_publication_ref_round_trips_and_is_not_a_file_ref():
     layer = QgsVectorLayer("Point?crs=EPSG:4326", "test", "memory")
     ref = lm.RanaPublicationLayerRef(
@@ -64,6 +94,37 @@ def test_publication_ref_round_trips_and_is_not_a_file_ref():
 
     assert lm.RanaPublicationLayerRef.from_layer(layer) == ref
     assert lm.RanaFileLayerRef.from_layer(layer) is None
+
+
+def test_collect_open_file_layers_matches_only_requested_file(qgis_application):
+    project = QgsProject()
+    root = project.layerTreeRoot()
+    matching = [
+        QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
+        for name in ("first", "second")
+    ]
+    other_file = QgsVectorLayer("Point?crs=EPSG:4326", "other", "memory")
+    other_project = QgsVectorLayer("Point?crs=EPSG:4326", "other-project", "memory")
+    publication = QgsVectorLayer("Point?crs=EPSG:4326", "publication", "memory")
+    unlinked = QgsVectorLayer("Point?crs=EPSG:4326", "unlinked", "memory")
+    for layer in matching:
+        lm.set_rana_refs(layer, lm.RanaFileLayerRef("project", "file.gpkg"))
+    lm.set_rana_refs(other_file, lm.RanaFileLayerRef("project", "other.gpkg"))
+    lm.set_rana_refs(other_project, lm.RanaFileLayerRef("other", "file.gpkg"))
+    lm.set_rana_refs(
+        publication,
+        lm.RanaPublicationLayerRef("project", "pub", "file.gpkg", "publication"),
+    )
+    for layer in (*matching, other_file, other_project, publication, unlinked):
+        project.addMapLayer(layer, False)
+        group = root.addGroup(layer.name())
+        assert group is not None
+        group.addLayer(layer)
+
+    assert set(lm.collect_open_file_layers(root, "project", "file.gpkg")) == set(
+        matching
+    )
+    assert lm.collect_open_file_layers(root, "project", "missing.gpkg") == []
 
 
 @pytest.mark.parametrize(
@@ -1012,6 +1073,34 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert layer.customProperty("rana/layer_in_file") == "points"
     assert layer.customProperty("rana/project_name") == "Flood study"
     assert lm.get_order_key(layer) == (2, "points")
+
+
+def test_reopening_publication_vector_layer_replaces_existing_layer(tmp_path):
+    project = QgsProject.instance()
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    ref = lm.RanaPublicationLayerRef(
+        project_id="proj-1",
+        publication_id="pub-1",
+        file_id="f",
+        node_path="node",
+        layer_in_file="points",
+    )
+    args = (
+        str(gpkg),
+        "Pub points",
+        publication_path("Publication", MAP_SEGMENT, PathSegment("0:folder", "folder")),
+        PathSegment("2:points", "points"),
+        3,
+        ref,
+        tmp_path / "no-style.qml",
+    )
+
+    first = lm.open_rana_publication_vector_layer(*args)
+    first_id = first.id()
+    second = lm.open_rana_publication_vector_layer(*args)
+
+    assert second is not first
+    assert first_id not in project.mapLayers()
 
 
 def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_path):

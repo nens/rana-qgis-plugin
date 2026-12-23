@@ -367,6 +367,53 @@ def test_successful_raster_data_sync_captures_new_baseline(tmp_path, qgis_applic
     QgsProject.instance().clear()
 
 
+def test_data_file_completed_updates_refs_for_matching_layers_only(qgis_application):
+    project = QgsProject.instance()
+    project.clear()
+    loader, _ = make_loader()
+    matching = []
+    for name in ("roads", "roads table"):
+        layer = QgsVectorLayer("Point?crs=EPSG:4326", name, "memory")
+        set_rana_refs(
+            layer,
+            RanaFileLayerRef(
+                "project", "roads.gpkg", "old-descriptor", file_ref="old-ref"
+            ),
+        )
+        project.addMapLayer(layer)
+        matching.append(layer)
+    other = QgsVectorLayer("Point?crs=EPSG:4326", "other", "memory")
+    set_rana_refs(other, RanaFileLayerRef("project", "other.gpkg", "other-desc"))
+    project.addMapLayer(other)
+
+    job = UploadJob("project", Path("roads.gpkg"), "url", {})
+    job.sync_key = ("project", "roads.gpkg")
+    job.file_ref = "new-ref"
+    task = MagicMock()
+    task.updated_descriptors = {"roads.gpkg": "new-descriptor"}
+    loader.handle_data_file_completed(job, task, {})
+
+    for layer in matching:
+        ref = RanaFileLayerRef.from_layer(layer)
+        assert ref is not None
+        assert ref.file_ref == "new-ref"
+        assert ref.descriptor_id == "new-descriptor"
+    other_ref = RanaFileLayerRef.from_layer(other)
+    assert other_ref is not None
+    assert other_ref.file_ref is None
+    assert other_ref.descriptor_id == "other-desc"
+
+    unchanged_job = UploadJob("project", Path("roads.gpkg"), "url", {})
+    unchanged_job.sync_key = ("project", "roads.gpkg")
+    task.updated_descriptors = {"roads.gpkg": "latest-descriptor"}
+    loader.handle_data_file_completed(unchanged_job, task, {})
+    for layer in matching:
+        ref = RanaFileLayerRef.from_layer(layer)
+        assert ref is not None
+        assert ref.file_ref == "new-ref"
+        assert ref.descriptor_id == "latest-descriptor"
+
+
 @pytest.mark.parametrize(
     "failures,cancelled",
     [(["upload failed"], False), ([], True)],

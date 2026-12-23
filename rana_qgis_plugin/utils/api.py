@@ -386,6 +386,17 @@ def get_tenant_project_file_history_page(project_id: str, params: dict) -> dict:
     return simple_fetch(url, params.copy())
 
 
+def get_latest_file_ref(project_id: str, file_path: str) -> Optional[str]:
+    """Return the newest history reference for a project file, if available."""
+    page = get_tenant_project_file_history_page(
+        project_id, {"limit": 1, "path": file_path}
+    )
+    items = page.get("items", [])
+    if not items:
+        return None
+    return items[0].get("ref")
+
+
 def get_tenant_file_url(project_id: str, params: dict) -> Optional[str]:
     authcfg_id = get_authcfg_id()
     tenant = get_tenant_id()

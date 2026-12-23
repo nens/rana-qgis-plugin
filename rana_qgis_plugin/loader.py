@@ -2,9 +2,10 @@
 
 import traceback
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from qgis.core import (
     QgsApplication,
@@ -55,6 +56,7 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
     RanaPublicationLayerRef,
     clear_rana_file_ref,
+    collect_open_file_layers,
     find_publication_root_groups,
     find_schematisation_group,
     get_vector_layer_names,
@@ -70,8 +72,14 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     publication_layer_path_and_ref,
     set_opened_publication_version,
 )
+from rana_qgis_plugin.layer_management.layer_sync_state import (
+    LayerSyncState,
+    has_unsynced_style,
+    layer_sync_state,
+)
 from rana_qgis_plugin.layer_management.raster_dirty_evaluator import (
     capture_raster_baseline,
+    evaluate_raster_data_dirty,
     finish_raster_upload,
 )
 from rana_qgis_plugin.layer_management.sync_lock import (
@@ -109,7 +117,9 @@ from rana_qgis_plugin.utils.api import (
     delete_tenant_project_directory,
     delete_tenant_project_file,
     get_default_result,
+    get_latest_file_ref,
     get_process_id_for_tag,
+    get_project_file_details,
     get_publication_version_details,
     get_tenant_file_descriptor,
     get_tenant_project_file,
@@ -1824,8 +1834,13 @@ class Loader(QObject):
                 ref = RanaFileLayerRef.from_layer(layer)
                 if ref is not None:
                     descriptor_id = task.updated_descriptors.get(ref.file_id)
+                    updated_ref = ref
                     if descriptor_id:
-                        layer.setCustomProperty("rana/descriptor_id", descriptor_id)
+                        updated_ref = replace(updated_ref, descriptor_id=descriptor_id)
+                    if job.file_ref is not None:
+                        updated_ref = replace(updated_ref, file_ref=job.file_ref)
+                    if updated_ref != ref:
+                        updated_ref.apply_to(layer)
         finally:
             if lock is not None:
                 lock.release()
@@ -2540,6 +2555,10 @@ class Loader(QObject):
                 f"Skipped {skipped_locked} file(s) that are currently being uploaded."
             )
         resolved = available
+        confirmed = self.confirm_changed_files(resolved)
+        if confirmed is None:
+            return None
+        resolved = confirmed
 
         # Phase 2: dispatch by type
         for request in resolved:
@@ -2553,6 +2572,143 @@ class Loader(QObject):
                 self.download_and_open_file(request)
             elif isinstance(request, OpenVectorFileRequest):
                 self.download_and_open_vector_file(request)
+
+    @staticmethod
+    def unsynced_layer_names(layers: list[QgsMapLayer]) -> list[str]:
+        """Names of the layers with unsynced data or style changes."""
+        names = []
+        for layer in layers:
+            if isinstance(layer, QgsRasterLayer):
+                evaluate_raster_data_dirty(layer)
+            if (
+                has_unsynced_style(layer)
+                or layer_sync_state(layer) is LayerSyncState.DIRTY
+            ):
+                names.append(layer.name())
+        return names
+
+    def classify_reopen_request(
+        self, request, root
+    ) -> tuple[Any, list[str], list[QgsMapLayer] | None]:
+        """Return (pinned request, names of unsynced layers, changed layers).
+
+        Changed layers are None when the request needs no confirmation.
+        """
+        layers = collect_open_file_layers(
+            root, request.project["id"], request.file_item["id"]
+        )
+        if not layers:
+            return request, [], None
+        request = self._pin_project_file_request(request)
+        ref = request.file_item.get("ref")
+        if not ref:
+            return request, [], None
+        open_refs = {
+            cast(RanaFileLayerRef, RanaFileLayerRef.from_layer(layer)).file_ref
+            for layer in layers
+        }
+        if open_refs != {ref}:
+            dirty = self.unsynced_layer_names(layers)
+            return request, dirty, None if dirty else layers
+        if isinstance(request, OpenVectorFileRequest):
+            requested = {child.name for child in request.children}
+            layers = [layer for layer in layers if layer.name() in requested]
+        return request, self.unsynced_layer_names(layers), None
+
+    def confirm_changed_files(self, requests: list) -> list | None:
+        """Block or confirm project-file requests whose open layers may be outdated.
+
+        Files are pinned to their latest ref here. A layer with unsynced changes
+        is never silently kept and never replaced: its file's request is dropped
+        with one warning (sync or discard first). For a changed file (open layers
+        carry another or no ref) any unsynced open layer blocks it. For a file at
+        the same version only the layers the request would reopen count: all open
+        layers for a whole-file request, the requested ones for a vector request.
+        Changed files without unsynced layers are confirmed in one question: No
+        returns None (abort everything), Yes adds the open layers to the
+        requests. Requests without open layers or without a looked-up ref are
+        left alone.
+        """
+        qgis_project = QgsProject.instance()
+        assert qgis_project is not None
+        root = qgis_project.layerTreeRoot()
+        assert root is not None
+        blocked: dict[str, list[str]] = {}
+        changed: dict[int, list[QgsMapLayer]] = {}
+        kept: list = []
+        for request in requests:
+            if isinstance(request, (OpenFileRequest, OpenVectorFileRequest)):
+                request, dirty, layers = self.classify_reopen_request(request, root)
+                if dirty:
+                    blocked[request.file_item["id"]] = dirty
+                    continue
+                if layers:
+                    changed[len(kept)] = layers
+            kept.append(request)
+        if blocked:
+            details = "; ".join(
+                f"{file_id} ({', '.join(names)})" for file_id, names in blocked.items()
+            )
+            self.communication.bar_warn(
+                f"Skipped {len(blocked)} file(s) with unsynced changes: {details}. "
+                "Sync or discard these changes first."
+            )
+        if not changed:
+            return kept
+        layers_by_file = {
+            kept[index].file_item["id"]: [layer.name() for layer in layers]
+            for index, layers in changed.items()
+        }
+        confirmation_text_lines = [
+            "These files may have a different version on Rana. Reloading replaces "
+            "the open layers with the Rana version. Any changes that were not "
+            "uploaded to Rana will be lost.",
+            "",
+        ]
+        for file_name, layer_names in layers_by_file.items():
+            confirmation_text_lines.append(file_name)
+            confirmation_text_lines.extend(
+                f"    {layer_name}" for layer_name in layer_names
+            )
+        confirmation_text = "\n".join(confirmation_text_lines)
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            "Reload changed files",
+            confirmation_text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return None
+        for index, layers in changed.items():
+            request = kept[index]
+            if isinstance(request, OpenVectorFileRequest):
+                kept[index] = self.get_vector_request_with_open_layers(request, layers)
+        return kept
+
+    @staticmethod
+    def get_vector_request_with_open_layers(
+        request: OpenVectorFileRequest, layers: list[QgsMapLayer]
+    ) -> OpenVectorFileRequest:
+        """Add the already open layers of the file to the requested children.
+
+        Tables are named after their layer id. Layers opened as a whole file
+        have no layer id, so their name stands in for it.
+        """
+        children = list(request.children)
+        names = {child.name for child in children}
+        for layer in layers:
+            if layer.name() in names:
+                continue
+            layer_id = (
+                cast(RanaFileLayerRef, RanaFileLayerRef.from_layer(layer)).layer_id
+                or layer.name()
+            )
+            if isinstance(layer, QgsVectorLayer) and not layer.isSpatial():
+                children.append(VectorTableRef(layer.name(), layer_id))
+            else:
+                children.append(VectorLayerRef(layer.name(), layer_id))
+        return replace(request, children=tuple(children))
 
     def _resolve_folder(
         self, project: dict, folder_path: str
@@ -2590,6 +2746,7 @@ class Loader(QObject):
         return result
 
     def download_and_open_file(self, request: OpenFileRequest) -> None:
+        request = self._pin_project_file_request(request)
         project = request.project
         file_item = request.file_item
         context = FileDownloadContext(
@@ -2601,6 +2758,8 @@ class Loader(QObject):
         self.download_and_open(request, self.open_file, context)
 
     def download_and_open_vector_file(self, request: OpenVectorFileRequest) -> None:
+        request = self._pin_project_file_request(request)
+
         def open_children(local_path, project, file_item):
             for child in request.children:
                 if isinstance(child, VectorLayerRef):
@@ -2622,6 +2781,50 @@ class Loader(QObject):
         )
         self.download_and_open(request, open_children, context)
 
+    def _pin_project_file_request(
+        self, request: OpenFileRequest | OpenVectorFileRequest
+    ):
+        file_item = request.file_item
+        if file_item.get("ref"):
+            return request
+        try:
+            ref = get_latest_file_ref(request.project["id"], file_item["id"])
+            if not ref:
+                return request
+            details = get_project_file_details(
+                request.project["id"], file_item["id"], ref
+            )
+            if not details:
+                return request
+        except (NetworkUnavailableError, RanaFetchError):
+            return request
+        updated_file_item = {**file_item, **details, "ref": ref}
+        return replace(request, file_item=updated_file_item)
+
+    @staticmethod
+    def can_open_local_copy(project: dict, file_item: dict, local_path: Path) -> bool:
+        """Return whether the local copy is the pinned version of an open file.
+
+        True only if the file has open layers, all of them are stamped with the
+        pinned ``file_item["ref"]``, and the local file exists.
+        """
+        ref = file_item.get("ref")
+        if not ref or not local_path.exists():
+            return False
+        qgis_project = QgsProject.instance()
+        if qgis_project is None:
+            return False
+        file_refs = []
+        for layer in qgis_project.mapLayers().values():
+            layer_ref = RanaFileLayerRef.from_layer(layer)
+            if (
+                layer_ref is not None
+                and layer_ref.project_id == project["id"]
+                and layer_ref.file_id == file_item["id"]
+            ):
+                file_refs.append(layer_ref.file_ref)
+        return bool(file_refs) and all(file_ref == ref for file_ref in file_refs)
+
     def download_and_open(
         self,
         request,
@@ -2636,6 +2839,11 @@ class Loader(QObject):
         """
         project = request.project
         file_item = request.file_item
+        if lock_key is None and self.can_open_local_copy(
+            project, file_item, context.local_file_path
+        ):
+            callback(str(context.local_file_path), project, file_item)
+            return
         try:
             downloader = RanaFileDownloader(
                 project, file_item, context, ref=file_item.get("ref")
@@ -3444,6 +3652,7 @@ class Loader(QObject):
             file_id=file_item["id"],
             descriptor_id=file_item.get("descriptor_id"),
             project_name=project["name"],
+            file_ref=file_item.get("ref"),
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
 
@@ -3451,8 +3660,12 @@ class Loader(QObject):
             layer_names = get_vector_layer_names(local_file_path)
             open_rana_vector_layers(local_file_path, layer_names, parents, ref)
         else:
+            project_instance = QgsProject.instance()
+            assert project_instance is not None
+            open_ids = set(project_instance.mapLayers())
             layer = open_rana_file_raster(local_file_path, parents, ref)
-            if layer is not None:
+            # A kept same-version layer may hold edits, so its baseline stays.
+            if layer is not None and layer.id() not in open_ids:
                 capture_raster_baseline(layer)
 
         self._store_server_timestamp(project["name"], file_item)
@@ -3471,6 +3684,7 @@ class Loader(QObject):
             descriptor_id=file_item.get("descriptor_id"),
             layer_id=layer_id,
             project_name=project["name"],
+            file_ref=file_item.get("ref"),
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
         open_rana_file_vector_layer(local_file_path, layer_name, parents, ref)
@@ -3491,6 +3705,7 @@ class Loader(QObject):
             descriptor_id=file_item.get("descriptor_id"),
             layer_id=table_id,
             project_name=project["name"],
+            file_ref=file_item.get("ref"),
         )
         parents = [project["name"], "files"] + file_item["id"].split("/")
         open_rana_file_vector_layer(local_file_path, table_name, parents, ref)

@@ -30,6 +30,7 @@ class UploadJob:
     upload_url: str
     payload: dict
     last_modified_key: str | None = field(default=None, init=False, compare=False)
+    file_ref: str | None = field(default=None, init=False, compare=False)
     sync_key: SyncKey | None = field(default=None, init=False, compare=False)
     start_fingerprint: str | None = field(default=None, init=False, compare=False)
 
@@ -258,6 +259,7 @@ class FileUploadTask(QgsTask):
                 upload_result = finish_file_upload(job.project_id, job.payload)
                 if not upload_result:
                     raise RuntimeError("Failed to complete file upload")
+                job.file_ref = upload_result.get("ref")
                 new_descriptor_id = upload_result.get("descriptor_id")
                 file_id = upload_result.get("id")
                 if new_descriptor_id and file_id:

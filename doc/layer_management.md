@@ -26,6 +26,15 @@ The functions receive the local file path, Rana reference, and display-path
 segments. They create QGIS layers, add them to the current project, and attach
 dirty-state tracking to each linked file layer.
 
+When a file is opened at the version its layers already have, the file openers
+return the already-open layer instead of creating a new one
+(`find_open_same_version_layer()`). A match needs the same project, file, layer
+name, type and a non-empty `file_ref`; the layer id is not compared, so a
+single-layer open and a whole-file open find each other. Nothing is removed, so
+no removal sync prompt appears. `collect_open_file_layers()` lists the open
+layers of a file for this and for the re-open check. See
+[re-opening files with open layers](download_workers.md#re-opening-files-with-open-layers).
+
 ## Publication layers
 
 Publication layers are opened through `Loader.open_publication_layers()`, which
@@ -163,8 +172,12 @@ holds:
 - project name (`rana/project_name`, optional: absent on layers linked
   before it was stored);
 - Rana file path;
-- file descriptor ID; and
-- vector layer ID, where applicable.
+- file descriptor ID;
+- vector layer ID, where applicable; and
+- opened version (`rana/file_ref`, optional). It is set when the layer is
+  opened and updated after a successful data upload of the file. Layers opened
+  before it was stored have none, so their file counts as changed once on the
+  next re-open.
 
 A publication reference (`RanaPublicationLayerRef`) holds the project ID,
 publication ID, Rana file path, a node path (the keys of the map, folders

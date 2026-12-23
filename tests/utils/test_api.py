@@ -61,3 +61,24 @@ def test_conflict_error_detail_is_always_a_dict(content):
         api.upload_publication_version("p", {"version": 7})
 
     assert error.value.detail == {}
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ({"items": [{"ref": "newest"}, {"ref": "older"}]}, "newest"),
+        ({"items": []}, None),
+    ],
+)
+def test_latest_file_ref_uses_the_newest_history_item(response, expected):
+    with (
+        patch.object(api, "get_tenant_id", return_value="tenant"),
+        patch.object(api, "api_url", return_value="https://api"),
+        patch.object(api, "simple_fetch", return_value=response) as fetch,
+    ):
+        assert api.get_latest_file_ref("project", "folder/file.tif") == expected
+
+    fetch.assert_called_once_with(
+        "https://api/tenants/tenant/projects/project/files/history",
+        {"limit": 1, "path": "folder/file.tif"},
+    )

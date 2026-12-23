@@ -121,6 +121,8 @@ class RanaFileLayerRef(RanaLayerRef):
     layer_id: Optional[str] = None
     # Optional: layers linked before the name was stored have none.
     project_name: Optional[str] = None
+    # Optional: the file ref the local copy was last synced to.
+    file_ref: Optional[str] = None
 
     KIND: ClassVar[str] = "file"
     PROPERTY_KEYS: ClassVar[dict[str, str]] = {
@@ -129,6 +131,7 @@ class RanaFileLayerRef(RanaLayerRef):
         "descriptor_id": "rana/descriptor_id",
         "layer_id": "rana/layer_id",
         "project_name": "rana/project_name",
+        "file_ref": "rana/file_ref",
     }
     REQUIRED_FIELDS: ClassVar[tuple[str, ...]] = ("project_id", "file_id")
 
@@ -329,6 +332,21 @@ def find_or_create_rana_file_group(
             key = (0, name.lower())
         group = find_or_create_group(group, PathSegment.from_name(name), identity, key)
     return group
+
+
+def collect_open_file_layers(
+    root: QgsLayerTreeGroup, project_id: str, file_id: str
+) -> list[QgsMapLayer]:
+    """Return open layers for one Rana project file."""
+    layers = []
+    for node in root.findLayers():
+        layer = node.layer()
+        if layer is None:
+            continue
+        ref = RanaFileLayerRef.from_layer(layer)
+        if ref is not None and ref.project_id == project_id and ref.file_id == file_id:
+            layers.append(layer)
+    return layers
 
 
 def find_or_create_publication_groups(
@@ -585,6 +603,40 @@ def open_raster_layer_from_file(
     return layer
 
 
+LayerT = TypeVar("LayerT", bound=QgsMapLayer)
+
+
+def find_open_same_version_layer(
+    group: QgsLayerTreeGroup,
+    ref: RanaFileLayerRef,
+    name: str,
+    layer_type: type[LayerT],
+) -> Optional[LayerT]:
+    """Return the layer in *group* that is *ref* at the same file version.
+
+    Matches project, file and a non-empty ``file_ref``, plus the layer name and
+    type. The stored layer id is ignored on purpose: opening a single layer
+    stores one while opening the whole file stores none, and both routes must
+    find each other. Returns the first match, or None when there is none.
+    """
+    if not ref.file_ref:
+        return None
+    candidates = []
+    for child in group.children():
+        existing = child.layer() if isinstance(child, QgsLayerTreeLayer) else None
+        if not isinstance(existing, layer_type) or existing.name() != name:
+            continue
+        existing_ref = RanaFileLayerRef.from_layer(existing)
+        if (
+            existing_ref is not None
+            and existing_ref.project_id == ref.project_id
+            and existing_ref.file_id == ref.file_id
+            and existing_ref.file_ref == ref.file_ref
+        ):
+            candidates.append(existing)
+    return candidates[0] if candidates else None
+
+
 def open_rana_file_raster(
     local_file_path: str,
     parents: list[str],
@@ -593,6 +645,9 @@ def open_rana_file_raster(
     """Open a Rana raster file into the layer panel."""
     display_name = Path(local_file_path).name
     group = find_or_create_rana_file_group(parents, ref.project_id)
+    kept = find_open_same_version_layer(group, ref, display_name, QgsRasterLayer)
+    if kept is not None:
+        return kept
     layer = open_raster_layer_from_file(local_file_path, display_name, group)
     if layer is None:
         return None
@@ -724,6 +779,9 @@ def open_rana_file_vector_layer(
     """Open a single vector layer into the layer panel."""
 
     group = find_or_create_rana_file_group(parents, ref.project_id)
+    kept = find_open_same_version_layer(group, ref, layer_name, QgsVectorLayer)
+    if kept is not None:
+        return kept
     layer = open_vector_layer_from_file(
         local_file_path,
         layer_name,
