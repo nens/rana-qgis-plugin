@@ -57,7 +57,9 @@ comparing the uploaded file against a stored baseline:
   and nanosecond mtime (not its contents) into a short digest.
 - `capture_raster_baseline()` (`raster_dirty_evaluator.py`) stores that
   digest as `rana/data_fingerprint` and marks the layer `clean`, right after
-  a layer is opened or a data upload succeeds.
+  a layer is opened or a data upload succeeds. It is skipped when a raster
+  layer is kept on a same-version re-open (`Loader.open_file`), so its dirty
+  state survives.
 - `evaluate_raster_data_dirty()` recomputes the current fingerprint and
   compares it to the baseline, setting `clean`/`dirty`/`unknown` accordingly.
 
@@ -161,16 +163,16 @@ A failed or canceled task leaves the dirty state untouched.
 
 ## Consumers
 
-Three things read `layer_sync_state()`/`has_unsynced_style()`, and they
+Four things read `layer_sync_state()`/`has_unsynced_style()`, and they
 deliberately don't all react the same way:
 
 ### Consequences of each state
 
-| Data state | "Sync data to Rana" action | Layer-tree badge | Close/removal prompt |
-| ---------- | --------------------------- | ----------------- | ---------------------- |
-| `clean`    | disabled                    | not shown          | not raised             |
-| `dirty`    | enabled                     | shown              | raised                 |
-| `unknown`  | enabled                     | **not shown**      | **not raised**         |
+| Data state | "Sync data to Rana" action | Layer-tree badge | Close/removal prompt | Re-open |
+| ---------- | --------------------------- | ----------------- | ---------------------- | ------- |
+| `clean`    | disabled                    | not shown          | not raised             | not blocked |
+| `dirty`    | enabled                     | shown              | raised                 | blocked |
+| `unknown`  | enabled                     | **not shown**      | **not raised**         | not blocked |
 
 (Style dirtiness is a separate boolean and is always treated the same way
 everywhere: dirty style enables "Sync style to Rana", shows the badge, and
@@ -189,6 +191,15 @@ trade-off ever needs revisiting (e.g. because `unknown` turns out to be more
 common than expected in practice), start from `should_badge()` and
 `collect_dirty_file_groups()`, both of which currently check for `DIRTY`
 only.
+
+### Re-open check (`Loader.unsynced_layer_names`)
+
+When a project file with open layers is opened again, `Loader.unsynced_layer_names()`
+decides whether the file is blocked. A layer counts when its data state is
+`dirty` or it has unsynced style; `clean` and `unknown` do not block. For a
+changed version all open layers of the file are checked. At the same version
+only the requested layers are checked, since those are the ones that would be
+replaced. See [re-opening files with open layers](download_workers.md#re-opening-files-with-open-layers).
 
 ### `layer_tree_menu.py`
 

@@ -101,7 +101,8 @@ After `run()` returns, the caller's completion handler receives the outcome:
 - **Cancelled** → `isCanceled()` was true
 
 Per-file results are handled as they arrive. `file_completed` updates the
-layers' sync state and releases that file's lock; `file_failed` logs the error
+layers' sync state, stores the `ref` returned by `finish_file_upload` on the
+file's layers as `rana/file_ref`, and releases that file's lock; `file_failed` logs the error
 and releases the lock. The task's `taskCompleted` and `taskTerminated`
 signals release any locks still held.
 

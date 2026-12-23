@@ -164,6 +164,30 @@ The resulting layers are grouped according to their Rana path. See
 [`layer_management.md`](layer_management.md) for the layer-tree side of this
 flow.
 
+### Re-opening files with open layers
+
+Before a project file is downloaded, `Loader.open_items()` checks whether its
+layers are already open (`Loader.confirm_changed_files()`):
+
+- The latest version is looked up (`get_latest_file_ref()`, the newest history
+  entry, plus the file details). If the lookup fails, the file opens as before.
+  The ref found pins the request, so the download is of exactly that version.
+- **Same version:** the file opens from the local copy, without a download.
+  Already-open layers are kept (`find_open_same_version_layer()`), so the
+  layer-removal sync prompt does not fire.
+- **Changed version,** or open layers without a stored version
+  (`Loader.classify_reopen_request()`):
+  - if any open layer of the file has unsynced changes, the file is skipped
+    with one message-bar warning;
+  - otherwise one Yes/No question per request lists the files and their open
+    layers. Yes reloads all open layers of the file at the new version. No
+    aborts the whole request.
+- **Same version, requested layer with unsynced changes:** the file is skipped
+  with the same warning. For a vector request, only the requested layer names
+  count, so a changed `foo` does not block `bar`. For a whole-file request, all
+  open layers of the file count.
+
+
 ## Opening publication layers
 
 Publication layers are opened with `Loader.open_publication_layers()`, for a
