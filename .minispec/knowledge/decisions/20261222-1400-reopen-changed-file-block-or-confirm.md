@@ -47,10 +47,19 @@ in one bar warning and show at most one confirm dialog listing every file to be
 reloaded and its affected layers. Cancel aborts the whole request, like the
 existing "download N files?" question.
 
+Same version: the file opens from the local copy and an already-open layer is
+kept. If a layer the request would (re)open is already open and has unsynced
+changes, the file is blocked too, with the same warning: a layer with unsynced
+changes is never silently kept and never replaced. Only the requested layers
+count here (a dirty `foo` does not block opening `bar`); for a whole-file
+request all open layers of the file count.
+
 ## Consequences
 - No sync or removal is started by opening; no async orchestration.
 - Opening foo can reload bar, but only after the user confirms a dialog that
   names bar. All open layers of a file stay at one version.
+- The user has no simple way to discard changes besides closing the layer
+  without syncing; revisit with UX.
 - Users must sync or discard by hand before opening a newer version of a file
   they edited.
 - Layers opened before this feature have no stamp and count as changed once.

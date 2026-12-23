@@ -49,6 +49,11 @@ files is deliberately minimal; UX will revisit it.
 - Tests: dirty lookup per file (incl. other layers of the file), block,
   confirm Yes/No, request expansion, batch with mixed outcomes.
 
+- Same version with a requested, already-open layer that has unsynced changes
+  (vector: the requested layers; whole file: all open layers): block with the
+  same warning, so nothing is silently kept or replaced. A dirty `foo` does not
+  block opening `bar`.
+
 ## Out of scope
 Upload conflict handling, `legacy/`, publications (separate ticket),
 syncing from the open flow, per-layer choices.
@@ -71,8 +76,8 @@ syncing from the open flow, per-layer choices.
   cycle would let the opener capture the baseline for new layers only.
 
 ## Manual testing
-- Open a layer, edit it, open it again: no prompt, edits kept.
-- Open `bar` while `foo` of the same file is edited (same version): bar opens, foo keeps its edits.
+- Open a layer, edit and save it, open it again: blocked with a warning, edits kept, no prompt.
+- Open `bar` while `foo` of the same file is edited (same version): bar opens (read from the local file), foo keeps its edits.
 - Change the file on the server, then open a layer of it:
   - with an edited open layer: blocked, warning names it;
   - without edits: confirm dialog lists the open layers; Yes refreshes all, No does nothing.

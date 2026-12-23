@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from qgis.core import (
     QgsApplication,
@@ -2573,13 +2573,59 @@ class Loader(QObject):
             elif isinstance(request, OpenVectorFileRequest):
                 self.download_and_open_vector_file(request)
 
+    @staticmethod
+    def unsynced_layer_names(layers: list[QgsMapLayer]) -> list[str]:
+        """Names of the layers with unsynced data or style changes."""
+        names = []
+        for layer in layers:
+            if isinstance(layer, QgsRasterLayer):
+                evaluate_raster_data_dirty(layer)
+            if (
+                has_unsynced_style(layer)
+                or layer_sync_state(layer) is LayerSyncState.DIRTY
+            ):
+                names.append(layer.name())
+        return names
+
+    def classify_reopen_request(
+        self, request, root
+    ) -> tuple[Any, list[str], list[QgsMapLayer] | None]:
+        """Return (pinned request, names of unsynced layers, changed layers).
+
+        Changed layers are None when the request needs no confirmation.
+        """
+        layers = collect_open_file_layers(
+            root, request.project["id"], request.file_item["id"]
+        )
+        if not layers:
+            return request, [], None
+        request = self._pin_project_file_request(request)
+        ref = request.file_item.get("ref")
+        if not ref:
+            return request, [], None
+        open_refs = {
+            cast(RanaFileLayerRef, RanaFileLayerRef.from_layer(layer)).file_ref
+            for layer in layers
+        }
+        if open_refs != {ref}:
+            dirty = self.unsynced_layer_names(layers)
+            return request, dirty, None if dirty else layers
+        if isinstance(request, OpenVectorFileRequest):
+            requested = {child.name for child in request.children}
+            layers = [layer for layer in layers if layer.name() in requested]
+        return request, self.unsynced_layer_names(layers), None
+
     def confirm_changed_files(self, requests: list) -> list | None:
         """Block or confirm project-file requests whose open layers may be outdated.
 
-        Files are pinned to their latest ref here, so a file is changed when its
-        open layers carry another (or no) ref. Changed files with unsynced layers
-        are dropped with one warning. The rest are confirmed in one question:
-        No returns None (abort everything), Yes adds the open layers to the
+        Files are pinned to their latest ref here. A layer with unsynced changes
+        is never silently kept and never replaced: its file's request is dropped
+        with one warning (sync or discard first). For a changed file (open layers
+        carry another or no ref) any unsynced open layer blocks it. For a file at
+        the same version only the layers the request would reopen count: all open
+        layers for a whole-file request, the requested ones for a vector request.
+        Changed files without unsynced layers are confirmed in one question: No
+        returns None (abort everything), Yes adds the open layers to the
         requests. Requests without open layers or without a looked-up ref are
         left alone.
         """
@@ -2592,32 +2638,12 @@ class Loader(QObject):
         kept: list = []
         for request in requests:
             if isinstance(request, (OpenFileRequest, OpenVectorFileRequest)):
-                layers = collect_open_file_layers(
-                    root, request.project["id"], request.file_item["id"]
-                )
+                request, dirty, layers = self.classify_reopen_request(request, root)
+                if dirty:
+                    blocked[request.file_item["id"]] = dirty
+                    continue
                 if layers:
-                    request = self._pin_project_file_request(request)
-                    ref = request.file_item.get("ref")
-                    if ref and any(
-                        cast(
-                            RanaFileLayerRef, RanaFileLayerRef.from_layer(layer)
-                        ).file_ref
-                        != ref
-                        for layer in layers
-                    ):
-                        dirty = []
-                        for layer in layers:
-                            if isinstance(layer, QgsRasterLayer):
-                                evaluate_raster_data_dirty(layer)
-                            if (
-                                has_unsynced_style(layer)
-                                or layer_sync_state(layer) is LayerSyncState.DIRTY
-                            ):
-                                dirty.append(layer.name())
-                        if dirty:
-                            blocked[request.file_item["id"]] = dirty
-                            continue
-                        changed[len(kept)] = layers
+                    changed[len(kept)] = layers
             kept.append(request)
         if blocked:
             details = "; ".join(

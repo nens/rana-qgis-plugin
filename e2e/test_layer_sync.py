@@ -1,5 +1,7 @@
 """End-to-end tests for opening and synchronizing Rana layers."""
 
+import shutil
+import sqlite3
 import threading
 import time
 import uuid
@@ -20,7 +22,7 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QEventLoop, QModelIndex, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtTest import QTest
-from qgis.PyQt.QtWidgets import QMenu, QPushButton, QTreeView
+from qgis.PyQt.QtWidgets import QApplication, QMenu, QMessageBox, QPushButton, QTreeView
 
 from rana_qgis_plugin.data_items.file_items import RanaFileDataItem
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
@@ -44,13 +46,18 @@ from rana_qgis_plugin.utils.api import (
     FileDescriptorStatus,
     create_tenant_project_directory,
     delete_tenant_project_file,
+    get_latest_file_ref,
     get_tenant_file_descriptor,
     get_tenant_project_file,
     get_tenant_project_file_history_page,
     get_tenant_project_files,
 )
 from rana_qgis_plugin.workers import upload as upload_worker
-from rana_qgis_plugin.workers.upload import FileUploadTask, prepare_new_file_upload
+from rana_qgis_plugin.workers.upload import (
+    FileUploadTask,
+    prepare_existing_file_upload,
+    prepare_new_file_upload,
+)
 
 from .test_utils import click_context_menu_action, make_modal_handler
 
@@ -499,6 +506,27 @@ def click_dialog_button(qtbot, dialog, button_text):
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
 
 
+def answer_message_boxes(qtbot, button):
+    """Click `button` on any QMessageBox that appears; return (timer, shown).
+
+    Unlike make_modal_handler this is stopped explicitly (timer.stop()), so it
+    cannot outlive the step it guards and steal a later dialog.
+    """
+    shown = []
+    timer = QTimer()
+    timer.setInterval(200)
+
+    def poll():
+        modal = QApplication.activeModalWidget()
+        if isinstance(modal, QMessageBox):
+            shown.append(modal.text())
+            qtbot.mouseClick(modal.button(button), Qt.MouseButton.LeftButton)
+
+    timer.timeout.connect(poll)
+    timer.start()
+    return timer, shown
+
+
 def sync_dialog_text(dialog):
     """Return the text of every row in a sync dialog's tree."""
     texts = []
@@ -513,18 +541,28 @@ def sync_dialog_text(dialog):
     return "\n".join(texts)
 
 
-def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monkeypatch):
+def test_sync_lifecycle(
+    plugin, qtbot, qgis_application, layer_sync_setup, monkeypatch, tmp_path
+):
     """Verify data/style upload and local rename/delete reference handling."""
     rana_project, folder_name = layer_sync_setup
     (
         project,
-        _root,
+        root,
         _folder_group,
         vector_group,
         raster_group,
         vector_layer,
         raster_layer,
     ) = open_sync_folder(plugin, qtbot, rana_project, folder_name)
+
+    # Opening stamps each layer with the latest version of its file.
+    for layer in (vector_layer, raster_layer):
+        layer_ref = RanaFileLayerRef.from_layer(layer)
+        assert layer_ref is not None and layer_ref.file_ref
+        assert layer_ref.file_ref == get_latest_file_ref(
+            layer_ref.project_id, layer_ref.file_id
+        )
 
     # Select the vector file group in the layer tree view and verify
     # that Rana sync actions appear in the context menu
@@ -609,6 +647,83 @@ def test_sync_lifecycle(plugin, qtbot, qgis_application, layer_sync_setup, monke
         ref.project_id, {"path": ref.file_id, "limit": 1}
     )
     assert history["items"][0]["message"] == commit_message
+    # The upload stamps the layer with the ref of the newest history entry.
+    assert (
+        RanaFileLayerRef.from_layer(vector_layer).file_ref
+        == (history["items"][0]["ref"])
+    )
+
+    # --- Re-open after a change made elsewhere (another QGIS instance) ---
+
+    # Upload a new version outside the layer, so the layer keeps its old ref.
+    old_file_ref = RanaFileLayerRef.from_layer(vector_layer).file_ref
+    remote_copy = tmp_path / VECTOR_FIXTURE.name
+    shutil.copy(VECTOR_FIXTURE, remote_copy)
+    connection = sqlite3.connect(remote_copy)
+    with connection:
+        connection.execute("UPDATE gpkg_contents SET description = 'remote change'")
+    connection.close()
+    remote_file = get_tenant_project_file(ref.project_id, {"path": ref.file_id})
+    assert remote_file is not None
+    # The descriptor of the data upload above is still being processed (its
+    # meta is null until then), and an upload needs it to be ready.
+    wait_for_descriptor_ready(remote_file["descriptor_id"])
+    prepared = prepare_existing_file_upload(
+        rana_project, remote_file, remote_copy, overwrite=True
+    )
+    assert prepared.job is not None, prepared.error
+    remote_task = FileUploadTask([prepared.job])
+    task_manager = QgsApplication.taskManager()
+    assert task_manager is not None
+    task_manager.addTask(remote_task)
+    wait_for_qgis_tasks(qtbot)
+    assert not remote_task.failed_files, remote_task.failed_files
+    new_file_ref = get_latest_file_ref(ref.project_id, ref.file_id)
+    assert new_file_ref and new_file_ref != old_file_ref
+    wait_for_openable_files(ref.project_id, folder_name, {VECTOR_FIXTURE.name})
+    remote_file = get_tenant_project_file(ref.project_id, {"path": ref.file_id})
+    assert remote_file is not None
+    wait_for_descriptor_ready(remote_file["descriptor_id"])
+
+    # Unsynced layer + changed version: re-opening is blocked, nothing prompts.
+    vector_layer.setCustomProperty("rana/data_sync_state", "dirty")
+    timer, shown = answer_message_boxes(qtbot, QMessageBox.StandardButton.No)
+    try:
+        open_sync_folder(plugin, qtbot, rana_project, folder_name)
+    finally:
+        timer.stop()
+    assert not shown, shown
+    assert project.mapLayer(vector_layer.id()) is vector_layer
+    assert RanaFileLayerRef.from_layer(vector_layer).file_ref == old_file_ref
+
+    # Clean layer + changed version: confirm, then the layer is reloaded.
+    vector_layer.setCustomProperty("rana/data_sync_state", "clean")
+    timer, shown = answer_message_boxes(qtbot, QMessageBox.StandardButton.Yes)
+    try:
+        open_sync_folder(plugin, qtbot, rana_project, folder_name)
+        wait_for_qgis_tasks(qtbot)
+    finally:
+        timer.stop()
+    assert len(shown) == 1, shown
+
+    def reloaded_layer():
+        for tree_layer in root.findLayers():
+            layer = tree_layer.layer()
+            layer_ref = RanaFileLayerRef.from_layer(layer) if layer else None
+            if (
+                isinstance(layer, QgsVectorLayer)
+                and layer_ref is not None
+                and layer_ref.file_id == ref.file_id
+                and layer_ref.file_ref == new_file_ref
+            ):
+                return tree_layer
+        return None
+
+    qtbot.waitUntil(lambda: reloaded_layer() is not None, timeout=60000)
+    tree_layer = reloaded_layer()
+    vector_layer = tree_layer.layer()
+    vector_group = tree_layer.parent()
+    assert vector_layer.id() in project.mapLayers()
 
     # --- Style sync: change style, save style to Rana ---
 
@@ -847,9 +962,10 @@ def test_dirty_tracking_and_guards(plugin, qtbot, qgis_application, layer_sync_s
     # Re-open the still-existing remote files for the project-clear prompt
     # test. Layer removal only removes the local project layer.
     #
-    # The raster is still dirty from the touch above, but its version on Rana
-    # is unchanged, so re-opening the folder keeps the existing layer. Nothing
-    # is removed and no sync prompt appears.
+    # The raster is still dirty from the touch above. Re-opening the folder
+    # blocks the raster file with a bar warning (no dialog) and keeps the
+    # existing layer: a layer with unsynced changes is never replaced. The
+    # vector was removed earlier, so it opens normally.
     kept_raster_id = raster_layer.id()
     (
         project,

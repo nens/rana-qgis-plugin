@@ -1,10 +1,12 @@
 from unittest.mock import patch
 
 import pytest
-from qgis.core import QgsProject, QgsVectorLayer
+from osgeo import gdal
+from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
 from qgis.PyQt.QtWidgets import QMessageBox
 
 from rana_qgis_plugin.layer_management.layer_dirty_flags import (
+    DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
 )
 from rana_qgis_plugin.layer_management.layer_manager import RanaFileLayerRef
@@ -124,8 +126,8 @@ def test_no_aborts_the_whole_request(qgis_project):
     assert dispatched(open_file, open_vector) == []
 
 
-def test_same_version_is_not_asked_or_blocked(qgis_project):
-    add_layer(qgis_project, "a.gpkg", "roads", "v2", dirty=True)
+def test_same_version_clean_is_not_asked_or_blocked(qgis_project):
+    add_layer(qgis_project, "a.gpkg", "roads", "v2")
 
     communication, box, open_file, open_vector = open_batch([file_request("a.gpkg")])
 
@@ -169,3 +171,61 @@ def test_mixed_batch_blocks_confirms_and_leaves_unchanged(qgis_project):
     communication.bar_warn.assert_called_once()
     ids = [r.file_item["id"] for r in dispatched(open_file, open_vector)]
     assert ids == ["changed.gpkg", "same.gpkg"]
+
+
+@pytest.mark.parametrize(
+    "request_factory",
+    [
+        lambda: file_request("a.gpkg"),
+        lambda: vector_request("a.gpkg", VectorLayerRef("roads", "roads")),
+    ],
+    ids=["whole_file", "vector_layer"],
+)
+def test_same_version_dirty_requested_layer_is_blocked(qgis_project, request_factory):
+    add_layer(qgis_project, "a.gpkg", "roads", "v2", dirty=True)
+
+    communication, box, open_file, open_vector = open_batch([request_factory()])
+
+    assert dispatched(open_file, open_vector) == []
+    box.assert_not_called()
+    communication.bar_warn.assert_called_once()
+    message = communication.bar_warn.call_args.args[0]
+    assert "a.gpkg" in message and "roads" in message
+
+
+def test_same_version_dirty_other_layer_does_not_block_vector_request(qgis_project):
+    add_layer(qgis_project, "a.gpkg", "foo", "v2", dirty=True)
+    add_layer(qgis_project, "a.gpkg", "bar", "v2")
+    request = vector_request("a.gpkg", VectorLayerRef("bar", "bar"))
+
+    communication, box, open_file, open_vector = open_batch([request])
+
+    box.assert_not_called()
+    communication.bar_warn.assert_not_called()
+    (dispatched_request,) = dispatched(open_file, open_vector)
+    assert dispatched_request.children == request.children
+
+
+def test_same_version_dirty_raster_whole_file_is_blocked(qgis_project, tmp_path):
+    raster_path = tmp_path / "dem.tif"
+    dataset = gdal.GetDriverByName("GTiff").Create(
+        str(raster_path), 2, 2, 1, gdal.GDT_Byte
+    )
+    dataset = None
+    layer = QgsRasterLayer(str(raster_path), "dem")
+    RanaFileLayerRef(
+        project_id="project", file_id="r.tif", layer_id="dem", file_ref="v2"
+    ).apply_to(layer)
+    layer.setCustomProperty(DATA_FINGERPRINT_PROPERTY, "stale-baseline")
+    qgis_project.addMapLayer(layer)
+
+    with patch(
+        "rana_qgis_plugin.layer_management.file_fingerprint.rana_cache_dir",
+        return_value=str(tmp_path),
+    ):
+        communication, box, open_file, open_vector = open_batch([file_request("r.tif")])
+
+    assert dispatched(open_file, open_vector) == []
+    box.assert_not_called()
+    communication.bar_warn.assert_called_once()
+    assert "dem" in communication.bar_warn.call_args.args[0]
