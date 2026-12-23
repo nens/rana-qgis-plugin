@@ -614,8 +614,10 @@ def find_open_same_version_layer(
 ) -> Optional[LayerT]:
     """Return the layer in *group* that is *ref* at the same file version.
 
-    Matches project, file, layer id and a non-empty ``file_ref``, plus the
-    layer name. Returns the first match, or None when there is none.
+    Matches project, file and a non-empty ``file_ref``, plus the layer name and
+    type. The stored layer id is ignored on purpose: opening a single layer
+    stores one while opening the whole file stores none, and both routes must
+    find each other. Returns the first match, or None when there is none.
     """
     if not ref.file_ref:
         return None
@@ -629,7 +631,6 @@ def find_open_same_version_layer(
             existing_ref is not None
             and existing_ref.project_id == ref.project_id
             and existing_ref.file_id == ref.file_id
-            and existing_ref.layer_id == ref.layer_id
             and existing_ref.file_ref == ref.file_ref
         ):
             candidates.append(existing)

@@ -386,6 +386,48 @@ def test_same_version_reopen_keeps_layer_and_edits(tmp_path: Path, qgis_applicat
     project.clear()
 
 
+@pytest.mark.parametrize("first_by_layer", [True, False])
+def test_same_version_reopen_across_open_layer_and_open_file_keeps_layer(
+    tmp_path: Path, qgis_application, first_by_layer
+):
+    project = QgsProject.instance()
+    project.clear()
+    gpkg_path = tmp_path / "roads.gpkg"
+    create_test_vector(gpkg_path)
+    loader = Loader(None)
+    proj = {"id": "p", "name": "P"}
+    file_item = {"id": "roads.gpkg", "data_type": "vector", "ref": "ref-1"}
+
+    def open_by_layer():
+        loader.open_layer(
+            str(gpkg_path), proj, file_item, "points", layer_id="points-id"
+        )
+
+    def open_by_file():
+        loader.open_file(str(gpkg_path), proj, file_item)
+
+    first, second = (
+        (open_by_layer, open_by_file)
+        if first_by_layer
+        else (open_by_file, open_by_layer)
+    )
+    first()
+    layers = list(project.mapLayers().values())
+    assert len(layers) == 1
+    layer = layers[0]
+    layer.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
+    removed = []
+    project.layersWillBeRemoved.connect(removed.extend)
+
+    second()
+
+    project.layersWillBeRemoved.disconnect(removed.extend)
+    assert removed == []
+    assert list(project.mapLayers().values()) == [layer]
+    assert layer.customProperty(DATA_SYNC_STATE_PROPERTY) == LayerSyncState.DIRTY.value
+    project.clear()
+
+
 @pytest.mark.parametrize("existing_ref, new_ref", [("ref-1", "ref-2"), (None, "ref-1")])
 def test_other_version_or_unstamped_reopen_replaces_layer(
     tmp_path: Path, qgis_application, existing_ref, new_ref
