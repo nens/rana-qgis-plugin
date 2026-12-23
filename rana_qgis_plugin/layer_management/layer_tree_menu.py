@@ -47,8 +47,8 @@ from rana_qgis_plugin.utils.data_models import (
     StyleUploadItem,
     UploadableLayerItem,
 )
+from rana_qgis_plugin.utils.generic import busy_cursor
 from rana_qgis_plugin.workers.style_layers import (
-    LiveLayerSource,
     capture_layer_styles,
 )
 from rana_qgis_plugin.workers.styling import (
@@ -65,54 +65,53 @@ _GROUP_LOADING_KEY = "rana/loading"
 
 
 def capture_publication_style_items(
-    layers: list[QgsMapLayer], for_close: bool = False
+    layers: list[QgsMapLayer],
 ) -> list[StyleUploadItem]:
     """Extract publication style upload inputs for the dirty publication layers.
 
     One item is returned per layer with unsynced style changes. Layers without
     an opened publication version are skipped, since there is no version to
-    upload to. ``for_close`` snapshots the style instead of keeping the live
-    layer, as in ``capture_style_items``.
+    upload to.
     """
     items: list[StyleUploadItem] = []
-    for layer in layers:
-        if not has_unsynced_style(layer):
-            continue
-        ref = RanaPublicationLayerRef.from_layer(layer)
-        version = opened_publication_version(layer)
-        if ref is None or version is None:
-            continue
-        if not isinstance(layer, (QgsRasterLayer, QgsVectorLayer)):
-            continue
-        data_type = (
-            DataType.raster if isinstance(layer, QgsRasterLayer) else DataType.vector
-        )
-        layer_source = (
-            capture_layer_styles([layer]) if for_close else LiveLayerSource([layer])
-        )
-        item = make_publication_style_upload_item(
-            ref.publication_id,
-            str(version),
-            data_type,
-            layer.source().split("|", 1)[0],
-            f"publication {ref.publication_id} {ref.node_path}",
-            ref.file_id,
-            layer_source,
-            layer_in_file=ref.layer_in_file,
-        )
-        items.append(
-            replace(
-                item,
-                project_id=ref.project_id,
-                descriptor_id=ref.descriptor_id,
-                file_id=ref.file_id,
-                publication=PublicationStyleTarget(
-                    publication_id=ref.publication_id,
-                    opened_version=version,
-                    node_path=ref.node_path,
-                ),
+    with busy_cursor():
+        for layer in layers:
+            if not has_unsynced_style(layer):
+                continue
+            ref = RanaPublicationLayerRef.from_layer(layer)
+            version = opened_publication_version(layer)
+            if ref is None or version is None:
+                continue
+            if not isinstance(layer, (QgsRasterLayer, QgsVectorLayer)):
+                continue
+            data_type = (
+                DataType.raster
+                if isinstance(layer, QgsRasterLayer)
+                else DataType.vector
             )
-        )
+            layer_source = capture_layer_styles([layer])
+            item = make_publication_style_upload_item(
+                ref.publication_id,
+                str(version),
+                data_type,
+                layer.source().split("|", 1)[0],
+                f"publication {ref.publication_id} {ref.node_path}",
+                ref.file_id,
+                layer_source,
+            )
+            items.append(
+                replace(
+                    item,
+                    project_id=ref.project_id,
+                    descriptor_id=ref.descriptor_id,
+                    file_id=ref.file_id,
+                    publication=PublicationStyleTarget(
+                        publication_id=ref.publication_id,
+                        opened_version=version,
+                        node_path=ref.node_path,
+                    ),
+                )
+            )
     return items
 
 
@@ -319,45 +318,37 @@ class LayerTreeMenuProvider:
         return [sync_style, sync_data]
 
     def capture_style_items(
-        self, groups: list[QgsLayerTreeGroup], for_close: bool = False
+        self, groups: list[QgsLayerTreeGroup]
     ) -> list[StyleUploadItem]:
-        """Extract file-level style upload inputs from still-live groups.
-
-        ``for_close`` snapshots each group's styles to disk instead of keeping
-        references to the live layers. Use it when the layers are about to be
-        removed from the project, since the upload task runs after that.
-        """
+        """Extract file-level style upload inputs from groups."""
         items: list[StyleUploadItem] = []
         seen: set[tuple[str, str]] = set()
-        for group, ref, layer in self.iterate_file_groups(groups):
-            if ref is None or not ref.descriptor_id:
-                continue
-            key = sync_key(ref.project_id, ref.file_id)
-            if key in seen:
-                continue
-            data_type = (
-                DataType.raster
-                if isinstance(layer, QgsRasterLayer)
-                else DataType.vector
-            )
-            group_layers = self.collect_all_layers([group])
-            layer_source = (
-                capture_layer_styles(group_layers)
-                if for_close
-                else LiveLayerSource(group_layers)
-            )
-            items.append(
-                make_file_style_upload_item(
-                    ref.descriptor_id,
-                    data_type,
-                    layer.source().split("|", 1)[0],
-                    f"file {ref.file_id}",
-                    layer_source,
-                    project_id=ref.project_id,
-                    file_id=ref.file_id,
+        with busy_cursor():
+            for group, ref, layer in self.iterate_file_groups(groups):
+                if ref is None or not ref.descriptor_id:
+                    continue
+                key = sync_key(ref.project_id, ref.file_id)
+                if key in seen:
+                    continue
+                data_type = (
+                    DataType.raster
+                    if isinstance(layer, QgsRasterLayer)
+                    else DataType.vector
                 )
-            )
-            seen.add(key)
+                group_layers = self.collect_all_layers([group])
+                layer_source = capture_layer_styles(group_layers)
+                items.append(
+                    make_file_style_upload_item(
+                        ref.descriptor_id,
+                        data_type,
+                        layer.source().split("|", 1)[0],
+                        f"file {ref.file_id}",
+                        layer_source,
+                        project_id=ref.project_id,
+                        file_id=ref.file_id,
+                    )
+                )
+                seen.add(key)
         return items
 
     def dispatch_style_items(

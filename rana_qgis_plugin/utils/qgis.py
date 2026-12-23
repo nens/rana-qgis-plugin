@@ -1,4 +1,5 @@
 import os
+from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -6,7 +7,9 @@ from xml.etree import ElementTree as ET
 
 from qgis.core import (
     Qgis,
+    QgsMapLayer,
     QgsProject,
+    QgsProviderRegistry,
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
@@ -186,6 +189,32 @@ def strip_rana_properties_from_qml(file_path: Path) -> None:
         file_path.write_text(ET.tostring(root, encoding="unicode"))
     except (IOError, OSError):
         pass
+
+
+def get_rana_layer_name(layer: QgsMapLayer) -> str | None:
+    """Return the Rana layer name of an OGR vector layer, or None.
+
+    This is the layer name inside the file (the descriptor's ``meta.layers[].name``,
+    i.e. the gpkg layer name), read back from the layer source URI. It is
+    independent of the display name ``layer.name()``, which the user may change.
+
+    Invariant: Rana vector layers are always opened with ``|layername=<Rana layer
+    name>`` via ``open_vector_layer_from_file``, so the URI carries the Rana name.
+    """
+    if layer.providerType() != "ogr":
+        return None
+    uri_parts = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())  # type: ignore[union-attr]
+    return uri_parts.get("layerName") or None
+
+
+def find_duplicate_rana_layer_names(layers: list[QgsMapLayer]) -> list[str]:
+    """Return the sorted Rana layer names that more than one layer refers to.
+
+    One file style holds a single style per Rana layer name, so layers sharing
+    a name (the same file layer opened twice) cannot all be uploaded.
+    """
+    counts = Counter(get_rana_layer_name(layer) for layer in layers)
+    return sorted(name for name, count in counts.items() if name and count > 1)
 
 
 def get_qml_name_for_layer(layer_name: str) -> str:

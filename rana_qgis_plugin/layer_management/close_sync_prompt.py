@@ -144,14 +144,12 @@ class SyncPromptAction:
         cleared, by which point they are gone.
         """
         style_items = (
-            self.layer_tree_menu.capture_style_items(style_groups, for_close=True)
+            self.layer_tree_menu.capture_style_items(style_groups)
             if style_groups
             else []
         )
         if publication_layers:
-            style_items.extend(
-                capture_publication_style_items(publication_layers, for_close=True)
-            )
+            style_items.extend(capture_publication_style_items(publication_layers))
         data_items = (
             self.layer_tree_menu.capture_data_items(data_groups) if data_groups else []
         )
@@ -458,11 +456,11 @@ class LayerRemovalSyncPrompt:
             return
         if style_groups:
             self._pending_style_items.extend(
-                self.layer_tree_menu.capture_style_items(style_groups, for_close=True)
+                self.layer_tree_menu.capture_style_items(style_groups)
             )
         if publication_layers:
             self._pending_style_items.extend(
-                capture_publication_style_items(publication_layers, for_close=True)
+                capture_publication_style_items(publication_layers)
             )
         if data_groups:
             self._pending_data_items.extend(

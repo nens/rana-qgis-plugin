@@ -25,7 +25,10 @@ from rana_qgis_plugin.utils.generic import (
     image_to_bytes,
 )
 from rana_qgis_plugin.utils.lizard import import_from_geostyler
-from rana_qgis_plugin.utils.qgis import strip_rana_properties_from_qml
+from rana_qgis_plugin.utils.qgis import (
+    get_qml_name_for_layer,
+    strip_rana_properties_from_qml,
+)
 from rana_qgis_plugin.workers.style_layers import LayerSource
 
 
@@ -138,11 +141,20 @@ class RasterStyleBuilder(StyleBuilder):
 
 
 class VectorStyleBuilder(StyleBuilder):
+    """Collects style files for all layers in a vector file.
+
+    The layers come from a snapshot, so ``layer.name()`` is the Rana layer name
+    and keys both the QML entries and the style.json layers.
+    """
+
+    def validate_layers(self) -> bool:
+        return len(self.layers) > 0
+
     def prepare(self) -> PreparedStyle:
         style = PreparedStyle()
         with tempfile.TemporaryDirectory() as scratch_dir:
             for layer in self.layers:
-                style.qml_files[f"{layer.name()}.qml"] = self.qml_bytes(
+                style.qml_files[get_qml_name_for_layer(layer.name())] = self.qml_bytes(
                     layer, Path(scratch_dir)
                 )
         self._add_qgis_styling(style)
@@ -171,38 +183,6 @@ class VectorStyleBuilder(StyleBuilder):
             style.png_files.append(("sprite@2x", image_to_bytes(sprite_sheet["img2x"])))
 
 
-class VectorStyleBuilderAllLayers(VectorStyleBuilder):
-    """Collects style files for all layers in a vector file."""
-
-    def validate_layers(self) -> bool:
-        return len(self.layers) > 0
-
-
-class VectorStyleBuilderSingleLayer(VectorStyleBuilder):
-    """Collects style files for a single layer in a vector file."""
-
-    def __init__(
-        self,
-        local_file_path: str,
-        file_ref_str: str,
-        layer_source: LayerSource,
-        layer_in_file: str,
-    ):
-        super().__init__(local_file_path, file_ref_str, layer_source)
-        self.layer_in_file = layer_in_file
-
-    @property
-    def layers(self) -> list[QgsMapLayer]:
-        layer = next(
-            (layer for layer in super().layers if layer.name() == self.layer_in_file),
-            None,
-        )
-        return [layer] if layer else []
-
-    def validate_layers(self) -> bool:
-        return len(self.layers) == 1
-
-
 def make_builder(item: StyleUploadItem) -> StyleBuilder:
     """Build the appropriate StyleBuilder based on data_type."""
     if item.layer_source is None:
@@ -212,14 +192,7 @@ def make_builder(item: StyleUploadItem) -> StyleBuilder:
             item.local_file_path, item.file_ref_str, item.layer_source
         )
     elif item.data_type == DataType.vector:
-        if item.layer_in_file:
-            return VectorStyleBuilderSingleLayer(
-                item.local_file_path,
-                item.file_ref_str,
-                item.layer_source,
-                item.layer_in_file,
-            )
-        return VectorStyleBuilderAllLayers(
+        return VectorStyleBuilder(
             item.local_file_path, item.file_ref_str, item.layer_source
         )
     else:
@@ -334,7 +307,6 @@ def make_publication_style_upload_item(
     file_ref_str: str,
     file_path: str,
     layer_source: LayerSource,
-    layer_in_file: str | None = None,
 ) -> StyleUploadItem:
 
     def upload_func(files: list) -> object:
@@ -350,7 +322,6 @@ def make_publication_style_upload_item(
         local_file_path=local_file_path,
         file_ref_str=file_ref_str,
         upload_func=upload_func,
-        layer_in_file=layer_in_file,
         layer_source=layer_source,
     )
 
@@ -361,7 +332,6 @@ def make_file_style_upload_item(
     local_file_path: str,
     file_ref_str: str,
     layer_source: LayerSource,
-    layer_in_file: str | None = None,
     project_id: str | None = None,
     file_id: str | None = None,
 ) -> StyleUploadItem:
@@ -375,7 +345,6 @@ def make_file_style_upload_item(
         local_file_path=local_file_path,
         file_ref_str=file_ref_str,
         upload_func=upload_func,
-        layer_in_file=layer_in_file,
         project_id=project_id,
         descriptor_id=descriptor_id,
         file_id=file_id,

@@ -1045,14 +1045,14 @@ def test_open_rana_schematisation_without_database_warns_and_loads_nothing():
 
 
 def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
-    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "points")
+    gpkg = _create_test_gpkg(tmp_path, "pub.gpkg", "pipes")
     ref = lm.RanaPublicationLayerRef(
         project_id="proj-1",
         publication_id="pub-1",
         file_id="file-1",
         node_path="node",
         descriptor_id="desc-1",
-        layer_in_file="points",
+        layer_in_file="id-1",
         project_name="Flood study",
     )
 
@@ -1063,6 +1063,7 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
         PathSegment("2:points", "points"),
         3,
         ref,
+        "pipes",
         tmp_path / "no-style.qml",
     )
 
@@ -1070,7 +1071,8 @@ def test_open_publication_vector_layer_is_read_only_with_metadata(tmp_path):
     assert layer.name() == "Pub points"
     assert layer.readOnly()
     assert layer.customProperty("rana/publication_id") == "pub-1"
-    assert layer.customProperty("rana/layer_in_file") == "points"
+    assert layer.customProperty("rana/layer_in_file") == "id-1"
+    assert "layername=pipes" in layer.source()
     assert layer.customProperty("rana/project_name") == "Flood study"
     assert lm.get_order_key(layer) == (2, "points")
 
@@ -1092,6 +1094,7 @@ def test_reopening_publication_vector_layer_replaces_existing_layer(tmp_path):
         PathSegment("2:points", "points"),
         3,
         ref,
+        "points",
         tmp_path / "no-style.qml",
     )
 
@@ -1110,6 +1113,7 @@ def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_p
         publication_id="pub-1",
         file_id="file-1",
         node_path="node",
+        layer_in_file="id-1",
     )
 
     layer = lm.open_rana_publication_vector_layer(
@@ -1119,6 +1123,7 @@ def test_open_publication_vector_layer_without_layer_name_creates_no_group(tmp_p
         PathSegment("0:points", "points"),
         3,
         ref,
+        None,
         tmp_path / "no-style.qml",
     )
 
@@ -1194,6 +1199,7 @@ def test_open_publication_vector_layer_stamps_layer_and_group_version(tmp_path):
         PathSegment("0:points", "points"),
         4,
         ref,
+        "points",
         tmp_path / "no-style.qml",
     )
 
@@ -1422,6 +1428,7 @@ def test_out_of_order_arrival_produces_browser_tree_order(tmp_path):
         PathSegment("0:pub", "pub"),
         1,
         pub_ref,
+        "pub",
         tmp_path / "no-style.qml",
     )
     lm.open_rana_file_vector_layer(

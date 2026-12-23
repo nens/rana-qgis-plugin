@@ -61,7 +61,6 @@ class StyleUploadItem:
     local_file_path: str
     file_ref_str: str
     upload_func: Callable[[list], object]
-    layer_in_file: str | None = None
     project_id: str | None = None
     descriptor_id: str | None = None
     file_id: str | None = None

@@ -34,6 +34,7 @@ from rana_qgis_plugin.utils.local_paths import (
     get_safe_local_path,
 )
 from rana_qgis_plugin.utils.qgis import (
+    get_qml_name_for_layer,
     get_qml_path_for_raster,
     rescale_qml_file,
     strip_rana_properties_from_qml,
@@ -78,6 +79,12 @@ class AbstractDownloadContext:
     @property
     def local_file_path(self) -> Path:
         raise NotImplementedError
+
+    def prepare(self) -> None:
+        """Fetch what the context needs once the file is downloaded.
+
+        Runs on the worker thread before ``get_style_files``; nothing by default.
+        """
 
     def get_style_files(self) -> list[StyleFile]:
         """Return the style files to write for this download, none by default.
@@ -151,19 +158,25 @@ class FileDownloadContext(AbstractDownloadContext):
         return list(style_files.values())
 
 
-def select_vector_qml(zip_bytes: bytes | None, layer_in_file: str) -> bytes | None:
+def select_vector_qml(zip_bytes: bytes | None, qml_names: list[str]) -> bytes | None:
     """Return the QML of a vector layer from a style zip, matched by name.
 
-    Only '<layer_in_file>.qml' qualifies, wherever it sits in the zip. A file
-    style zip holds the styles of several layers, so another layer's QML must
-    never be used as a fallback.
+    Only the entries named in ``qml_names`` qualify, wherever they sit in the
+    zip; an earlier name wins over a later one. A file style zip holds the
+    styles of several layers, so another layer's QML must never be used as a
+    fallback.
     """
     if zip_bytes is None or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
         return None
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zip_file:
-        for info in zip_file.infolist():
-            if not info.is_dir() and Path(info.filename).name == f"{layer_in_file}.qml":
-                return zip_file.read(info)
+        entries = {
+            Path(info.filename).name: info
+            for info in zip_file.infolist()
+            if not info.is_dir()
+        }
+        for qml_name in qml_names:
+            if qml_name in entries:
+                return zip_file.read(entries[qml_name])
     return None
 
 
@@ -212,6 +225,7 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
         self.file_data = layers[0]
         self.publication_name = publication_name
         self.style_zips: dict[Optional[str], Optional[bytes]] = {}
+        self.rana_layer_names: Optional[dict[str, str]] = None
 
     @property
     def publication_folder(self) -> str:
@@ -241,12 +255,45 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
             )
         )
 
+    def prepare(self) -> None:
+        """Resolve the Rana layer names of a vector file for ``get_rana_layer_name``."""
+        if self.file_data.data_type == DataType.vector:
+            self.rana_layer_names = self.fetch_rana_layer_names()
+
+    def fetch_rana_layer_names(self) -> dict[str, str]:
+        """Map each ``layer_in_file`` id to the Rana layer name of the file.
+
+        The Rana layer name is the descriptor's ``meta.layers[].name`` (the
+        layer name inside the file). This fetches the descriptor, so it
+        belongs on the worker thread. Ids missing from the descriptor, or a
+        descriptor without ``meta``, give an empty mapping.
+        """
+        descriptor = get_tenant_file_descriptor(self.file_data.file["descriptor_id"])
+        meta_layers = ((descriptor or {}).get("meta") or {}).get("layers") or []
+        return {
+            meta_layer["id"]: meta_layer["name"]
+            for meta_layer in meta_layers
+            if meta_layer.get("id") is not None and meta_layer.get("name")
+        }
+
+    def get_rana_layer_name(self, layer: RanaPublicationFileData) -> str | None:
+        """Return the Rana layer name resolved for a vector layer, if any.
+
+        Only reads what ``prepare`` resolved on the worker thread, so it is
+        safe on the main thread. None when the layer is not a vector layer,
+        was not resolved yet, or is not in the file descriptor.
+        """
+        if self.rana_layer_names is None or layer.layer_in_file is None:
+            return None
+        return self.rana_layer_names.get(layer.layer_in_file)
+
     def get_style_files(self) -> list[StyleFile]:
         """Return the QML of every layer that has a style.
 
         A layer takes the QML of its publication style, falling back to the
         file's own style when there is no publication style or it holds no QML
-        for the layer. Each zip is fetched once.
+        for the layer. Each zip is fetched once. Vector layers are matched on
+        the Rana layer names resolved by ``prepare``.
         """
         if self.file_data.data_type not in (DataType.raster, DataType.vector):
             return []
@@ -268,17 +315,27 @@ class PublicationFileDownloadContext(AbstractDownloadContext):
                     break
         return style_files
 
-    @staticmethod
     def select_qml(
-        layer: RanaPublicationFileData, zip_bytes: Optional[bytes]
+        self, layer: RanaPublicationFileData, zip_bytes: Optional[bytes]
     ) -> tuple[str, bytes] | None:
-        """Pick the layer's QML from a style zip as (entry name, content)."""
+        """Pick the layer's QML from a style zip as (entry name, content).
+
+        A vector layer takes the QML named after its escaped Rana layer name,
+        falling back to ``<layer_in_file>.qml`` as uploaded before styles were
+        named after the Rana layer name. A layer without a Rana layer name has
+        no style.
+        """
         if layer.data_type == DataType.raster:
             return select_raster_qml(zip_bytes, layer.file["id"])
-        if layer.layer_in_file is None:
+        rana_layer_name = self.get_rana_layer_name(layer)
+        if rana_layer_name is None or layer.layer_in_file is None:
             return None
-        content = select_vector_qml(zip_bytes, layer.layer_in_file)
-        return None if content is None else (f"{layer.layer_in_file}.qml", content)
+        qml_names = [
+            get_qml_name_for_layer(rana_layer_name),
+            f"{layer.layer_in_file}.qml",
+        ]
+        content = select_vector_qml(zip_bytes, qml_names)
+        return None if content is None else (qml_names[0], content)
 
     def get_style_zip_for(self, style_id: Optional[str]) -> Optional[bytes]:
         """Fetch the publication style, or the file style when there is none.
@@ -448,6 +505,7 @@ class RanaFileDownloader(RanaDownloader):
 
     def postprocess(self):
         """Write the style files the download context asks for, cleaned up."""
+        self.download_context.prepare()
         style_files = self.download_context.get_style_files()
         for style_file in style_files:
             style_file.path.parent.mkdir(parents=True, exist_ok=True)

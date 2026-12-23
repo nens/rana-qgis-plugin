@@ -23,6 +23,7 @@ classDiagram
         <<abstract>>
         +local_dir: Path
         +local_file_path: Path
+        +prepare()
         +get_style_files()
     }
     class FileDownloadContext
@@ -69,7 +70,9 @@ the Rana project/file information and can retrieve the file's QML styling.
 
 Contexts implement the destination and the style files to write
 (`get_style_files()`, which returns `StyleFile`s: target path, content and
-whether to rescale; none by default):
+whether to rescale; none by default). `prepare()` fetches what the context
+needs once the file is downloaded; it runs on the worker thread before
+`get_style_files()` and does nothing by default:
 
 - `TempDownloadContext` manages transient files in a temporary directory.
 - `FileDownloadContext` stores tenant files using the Rana cache and returns the
@@ -98,8 +101,8 @@ Downloaders implement resource-specific download and post-processing:
 
 `RanaFileDownloader` downloads a Rana tenant file and performs the applicable
 post-processing, including QML extraction for supported vector and raster
-files. It writes the style files returned by the context's
-`get_style_files()` (none by default), strips Rana properties from QMLs and
+files. It calls the context's `prepare()`, then writes the style files returned
+by its `get_style_files()` (none by default), strips Rana properties from QMLs and
 rescales the files the context marks for it. The downloader does not know where a
 style goes or where it comes from: the context decides. Other downloader
 implementations support scenario and schematisation flows.
@@ -140,6 +143,7 @@ sequenceDiagram
     Task->>Downloader: download_file()
     Downloader->>API: fetch file
     API-->>Downloader: file data
+    Downloader->>Context: prepare()
     Downloader->>Context: get_style_files()
     Context->>API: fetch style zip(s)
     API-->>Context: style data
@@ -221,10 +225,20 @@ with two subfolders:
 Styles belong to the publication layer (`style_id`), not to the file, so one
 download can need several styles. `PublicationFileDownloadContext.get_style_files()`
 returns one QML per layer that has a style: the layer's publication style, else
-the file's own style (a vector layer by name, a raster as `physical_quantity.qml`
-or `<file stem>.qml`). Each zip is fetched once. The open step passes the layer's
-style path explicitly to the layer opener; a layer without a style file opens
-unstyled. The download holds a lock on the local path, which is the shared
+the file's own style (a raster as `physical_quantity.qml` or `<file stem>.qml`).
+Each zip is fetched once. The open step passes the layer's style path explicitly
+to the layer opener; a layer without a style file opens unstyled.
+
+A vector layer's `layer_in_file` is the layer id in the file descriptor, not its
+name. Before the style files are collected, `prepare()` fetches the descriptor
+once per vector file (on the worker thread, through `fetch_rana_layer_names()`)
+and stores each id's `meta.layers[].name`, the Rana layer name.
+`get_style_files()` only reads those stored names, and `get_rana_layer_name()`
+hands a layer's name to the open step. The QML is looked up under the escaped
+Rana layer name, falling back to `<layer_in_file>.qml` for styles uploaded
+before styles were named after the Rana layer name. A layer whose id is not in
+the descriptor, or whose descriptor cannot be read, has no Rana layer name: it
+is not opened and the message bar shows a warning. The download holds a lock on the local path, which is the shared
 `files/` path (see [Sync locking](sync_locking.md#download)).
 
 ## Signals

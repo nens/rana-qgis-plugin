@@ -2,9 +2,9 @@
 type: decision
 id: 20261218-0830-missing-layer-id-no-fallback
 date: 2026-12-18
-status: accepted
+status: superseded
 supersedes: null
-superseded_by: null
+superseded_by: 20261223-1540-fail-unresolvable-publication-layer
 impacts:
   - rana_qgis_plugin/workers/styling.py
   - rana_qgis_plugin/loader.py

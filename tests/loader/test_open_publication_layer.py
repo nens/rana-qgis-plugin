@@ -64,6 +64,7 @@ def test_open_publication_layers_opens_vector(tmp_path: Path, qgis_application):
 
     def fake_download_and_open(self, request, callback, context, lock_key=None):
         captured["context"] = context
+        context.prepare()
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_test_vector(local_path)
@@ -75,6 +76,10 @@ def test_open_publication_layers_opens_vector(tmp_path: Path, qgis_application):
             return_value=str(tmp_path / "cache"),
         ),
         patch.object(Loader, "download_and_open", fake_download_and_open),
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            return_value={"meta": {"layers": [{"id": "points", "name": "points"}]}},
+        ),
     ):
         loader.open_publication_layers(
             [open_request(file_data, PublicationOpenKind.VECTOR_LAYER)]
@@ -100,6 +105,78 @@ def test_open_publication_layers_opens_vector(tmp_path: Path, qgis_application):
     project.clear()
 
 
+def test_open_publication_vector_uses_descriptor_layer_name(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, _ = make_loader()
+    file_data = make_file_data()
+    file_data.layer_in_file = "id-1"
+
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
+        context.prepare()
+        local_path = context.local_file_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        create_gpkg(local_path, "pipes")
+        callback(str(local_path), request.project, request.file_item)
+
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path / "cache"),
+        ),
+        patch.object(Loader, "download_and_open", fake_download_and_open),
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            return_value={"meta": {"layers": [{"id": "id-1", "name": "pipes"}]}},
+        ),
+    ):
+        loader.open_publication_layers(
+            [open_request(file_data, PublicationOpenKind.VECTOR_LAYER)]
+        )
+
+    layer = next(iter(project.mapLayers().values()))
+    assert "layername=pipes" in layer.source()
+    assert layer.customProperty("rana/layer_in_file") == "id-1"
+    project.clear()
+
+
+def test_open_publication_vector_with_unknown_descriptor_layer_warns(
+    tmp_path: Path, qgis_application
+):
+    project = QgsProject.instance()
+    project.clear()
+    loader, communication = make_loader()
+
+    def fake_download_and_open(self, request, callback, context, lock_key=None):
+        context.prepare()
+        local_path = context.local_file_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        create_gpkg(local_path, "pipes")
+        callback(str(local_path), request.project, request.file_item)
+
+    with (
+        patch(
+            "rana_qgis_plugin.utils.local_paths.rana_cache_dir",
+            return_value=str(tmp_path / "cache"),
+        ),
+        patch.object(Loader, "download_and_open", fake_download_and_open),
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            return_value={"meta": {"layers": [{"id": "other", "name": "pipes"}]}},
+        ),
+    ):
+        loader.open_publication_layers([make_layer_request("id-1")])
+
+    assert project.mapLayers() == {}
+    assert project.layerTreeRoot().findGroup("Project") is None
+    communication.bar_warn.assert_called_once_with(
+        "Layer id-1 not found in file roads/roads.gpkg."
+    )
+    project.clear()
+
+
 def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
     tmp_path: Path, qgis_application
 ):
@@ -111,6 +188,7 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
 
     def fake_download_and_open(self, request, callback, context, lock_key=None):
         contexts.append(context)
+        context.prepare()
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_test_vector(local_path)
@@ -122,6 +200,10 @@ def test_open_publication_layers_in_same_named_sibling_folders_stay_separate(
             return_value=str(tmp_path / "cache"),
         ),
         patch.object(Loader, "download_and_open", fake_download_and_open),
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            return_value={"meta": {"layers": [{"id": "points", "name": "points"}]}},
+        ),
     ):
         for index in (0, 1):
             file_data = make_file_data()
@@ -488,6 +570,7 @@ def fake_downloads(tmp_path: Path, *layer_names: str, style_colors: tuple = ()):
 
     def fake_download_and_open(self, request, callback, context, lock_key=None):
         downloads.append((context, lock_key))
+        context.prepare()
         local_path = context.local_file_path
         local_path.parent.mkdir(parents=True, exist_ok=True)
         create_gpkg(local_path, *layer_names)
@@ -501,6 +584,18 @@ def fake_downloads(tmp_path: Path, *layer_names: str, style_colors: tuple = ()):
             return_value=str(tmp_path / "cache"),
         ),
         patch.object(Loader, "download_and_open", fake_download_and_open),
+        patch(
+            "rana_qgis_plugin.workers.download.get_tenant_file_descriptor",
+            side_effect=lambda descriptor_id: {
+                "meta": {
+                    "layers": [
+                        {"id": layer_name, "name": layer_name}
+                        for layer_name in layer_names
+                    ]
+                    + [{"id": "missing", "name": "missing"}]
+                }
+            },
+        ),
     ):
         yield downloads
 

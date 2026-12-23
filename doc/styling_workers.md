@@ -26,35 +26,52 @@ classDiagram
     }
     class RasterStyleBuilder
     class VectorStyleBuilder
-    class VectorStyleBuilderAllLayers
-    class VectorStyleBuilderSingleLayer
 
     StyleBuilder <|-- RasterStyleBuilder
     StyleBuilder <|-- VectorStyleBuilder
-    VectorStyleBuilder <|-- VectorStyleBuilderAllLayers
-    VectorStyleBuilder <|-- VectorStyleBuilderSingleLayer
 ```
 
 The builder is selected from the file data type:
 
 - `RasterStyleBuilder` handles one raster layer;
-- `VectorStyleBuilderAllLayers` handles all layers in a vector file;
-- `VectorStyleBuilderSingleLayer` handles one named layer in a vector file;
+- `VectorStyleBuilder` handles all layers it is given: every layer of a file, or
+  the single layer of a publication item.
 
 Builders generate and validate styles without owning API orchestration:
 
 - `RasterStyleBuilder` validates one raster layer and generates QML and
   colormap data.
-- `VectorStyleBuilderAllLayers` generates styles for all layers in a vector
-  file.
-- `VectorStyleBuilderSingleLayer` selects and styles one named vector layer.
-
-The vector builders share layer discovery and QML generation behavior. Builders
-use temporary directories and clean them after generation.
+- `VectorStyleBuilder` generates a QML file per layer and the style.json for all
+  of them.
 
 Builders use a temporary directory for generated files and clean it up after
 each item. A builder must find the expected QGIS layer(s) before an upload can
 start.
+
+## Layer snapshots and names
+
+A builder never reads the project's layers. Every style capture
+(`capture_layer_styles()` in `workers/style_layers.py`) writes each layer's QML
+to a temporary directory at the moment the user clicks Sync, and the builder
+rebuilds equivalent layers from those files during preparation. This holds for
+the sync menu, the close prompt and the removal prompt alike, so the uploaded
+style is the style at capture time, also when the layers are gone by the time
+the upload runs. The capture runs under a busy cursor.
+
+Vector styles are named after the **Rana layer name**: the layer name inside the
+file, which is `meta.layers[].name` in the file descriptor and what the web
+client uses to find a layer's style. It is not the layer's display name in the
+layer panel, which the user can change. `get_rana_layer_name()`
+(`utils/qgis.py`) reads it back from the `|layername=` part of the layer source,
+which holds because Rana vector layers are always opened with it (see
+[`layer_management.md`](layer_management.md)). The rebuilt vector layers are
+named with it, so `layer.name()` in the builder is the Rana layer name, for
+both the QML entries in `qml.zip` and the layers in style.json. Rebuilt rasters
+keep the display name.
+
+QML entries are named `get_qml_name_for_layer(<Rana layer name>)`, the
+URL-escaped name plus `.qml`, so names with special characters stay valid file
+names. Opening a layer looks the same name up.
 
 ## `StyleUploadTask`
 
@@ -118,9 +135,9 @@ dirty publication layer that has an opened version. Besides the usual fields,
 the item carries a `PublicationStyleTarget` (`publication_id`, the opened
 version and the node path of the layer), which is what separates it from a file
 item. `style_item_key()` keys it by publication and node path, so the dialog
-selection and `select_items()` work as for files. The layers' styles are read
-live, or from a snapshot when the layer is about to be removed (see
-[`dirty_tracking.md`](dirty_tracking.md)).
+selection and `select_items()` work as for files. The layers' styles are
+snapshotted like those of files (see
+[Layer snapshots and names](#layer-snapshots-and-names)).
 
 **Flow.** `Loader.sync_publication_styles()` groups the items per
 `(project_id, publication_id)` and runs the following for each publication on

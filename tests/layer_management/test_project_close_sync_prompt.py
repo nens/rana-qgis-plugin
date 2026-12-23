@@ -139,7 +139,7 @@ def test_project_clear_snapshots_styles_before_prompting(qgis_application):
             project.clear()
             # The upload task runs after the project is gone, so the close path
             # must never hand over live layer references.
-            assert sync.capture_for_close == [True]
+            assert sync.captured_style_items
         finally:
             prompt.disconnect()
 
