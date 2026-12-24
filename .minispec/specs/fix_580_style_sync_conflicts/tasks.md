@@ -1,6 +1,6 @@
 ---
 feature: fix_580_style_sync_conflicts
-status: planned
+status: completed
 created: 2026-12-24
 chunk_size: adaptive
 total_tasks: 3
@@ -75,6 +75,6 @@ for layers that did not change. No new layer metadata.
   running sync (see design "Out of scope").
 
 ## Progress
-- [ ] Task 1: Style-change watching on the task
-- [ ] Task 2: File style path
-- [ ] Task 3: Publication style path
+- [x] Task 1: Style-change watching on the task
+- [x] Task 2: File style path
+- [x] Task 3: Publication style path
