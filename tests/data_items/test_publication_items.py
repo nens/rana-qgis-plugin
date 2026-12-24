@@ -19,15 +19,14 @@ from rana_qgis_plugin.data_items.publication_items import (
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.icons import publications_icon
+from rana_qgis_plugin.layer_management.layer_dirty_flags import STYLE_DIRTY_PROPERTY
 from rana_qgis_plugin.layer_management.layer_manager import (
-    DATA_SYNC_STATE_PROPERTY,
     GROUP_PROJECT_ID_KEY,
     GROUP_PUBLICATION_ID_KEY,
     RanaPublicationLayerRef,
     set_rana_refs,
     stamp_publication_version,
 )
-from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
 from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError
@@ -888,7 +887,7 @@ def test_equal_keeps_open_outdated_item_and_updates_marker(qgis_application):
         QgsProject.instance().removeMapLayer(layer.id())
 
 
-def test_open_up_to_date_publication_disables_refresh(qgis_application):
+def test_open_up_to_date_publication_keeps_refresh_enabled(qgis_application):
     layer = QgsVectorLayer("Point", "Opened", "memory")
     set_rana_refs(
         layer,
@@ -901,7 +900,7 @@ def test_open_up_to_date_publication_disables_refresh(qgis_application):
     try:
         item = make_publication_item(latest_version=3)
         assert item.is_outdated() is False
-        assert not next(
+        assert next(
             action
             for action in item.actions(None)
             if action.text() == RanaAction.REFRESH.value
@@ -1176,7 +1175,7 @@ def test_create_publication_action_opens_create_url(qgis_application):
 
 def test_publications_refresh_action_calls_refresh(qgis_application):
     item = make_publications_item()
-    publication = make_publication_item(parent=item)
+    publication = make_publication_item()
     item.addChildItem(publication)
     action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
 
@@ -1357,10 +1356,11 @@ def test_refresh_continue_removes_groups_and_layers(qgis_application):
     loader = MagicMock(communication=communication)
     item = make_refresh_item(loader)
     layer, group = add_refresh_publication_layer()
+    layer_id = layer.id()
 
     confirm_and_refresh_stale_publications([item])
 
-    assert layer.id() not in QgsProject.instance().mapLayers()
+    assert layer_id not in QgsProject.instance().mapLayers()
     assert group not in QgsProject.instance().layerTreeRoot().findGroups()
     communication.custom_ask.assert_called_once()
 
@@ -1372,7 +1372,7 @@ def test_refresh_unsynced_layer_blocks_without_dialog(qgis_application):
     loader.unsynced_layer_names = Loader.unsynced_layer_names
     item = make_refresh_item(loader)
     layer, _group = add_refresh_publication_layer()
-    layer.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
+    layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
 
     confirm_and_refresh_stale_publications([item])
 
@@ -1407,11 +1407,13 @@ def test_refresh_batch_close_all_applies_only_after_decisions(qgis_application):
     second_layer, second_group = add_refresh_publication_layer(
         project_data=second_project, publication_data=second_publication
     )
+    first_layer_id = first_layer.id()
+    second_layer_id = second_layer.id()
 
     confirm_and_refresh_stale_publications([first, second])
 
-    assert first_layer.id() not in QgsProject.instance().mapLayers()
-    assert second_layer.id() not in QgsProject.instance().mapLayers()
+    assert first_layer_id not in QgsProject.instance().mapLayers()
+    assert second_layer_id not in QgsProject.instance().mapLayers()
     assert first_group not in QgsProject.instance().layerTreeRoot().findGroups()
     assert second_group not in QgsProject.instance().layerTreeRoot().findGroups()
     communication.custom_ask.assert_called_once()
@@ -1459,8 +1461,8 @@ def test_refresh_batch_warns_once_for_all_blocked_publications(qgis_application)
     second_layer, _ = add_refresh_publication_layer(
         project_data=second_project, publication_data=second_publication
     )
-    first_layer.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
-    second_layer.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
+    first_layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    second_layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
 
     confirm_and_refresh_stale_publications([first, second])
 
