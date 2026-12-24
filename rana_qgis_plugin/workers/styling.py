@@ -265,6 +265,7 @@ class StyleUploadTask(QgsTask):
         self.items = items
         self.failed_items: list[tuple[str, str]] = []
         self.rana_sync_keys: list[tuple[str, str]] = []
+        self.style_watched_ids: set[str] = set()
         self.style_changed_ids: set[str] = set()
         self.results: dict[int, str] = {}
         self.publication_sync: PublicationSyncContext | None = None

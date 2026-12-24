@@ -1,6 +1,6 @@
 ---
 feature: fix_580_style_sync_conflicts
-status: planned
+status: completed
 created: 2026-12-24
 decisions: []
 ---
@@ -72,7 +72,10 @@ keys.
 ### Clearing
 - `handle_sync_completed` (style branch) and `post_publication_version`:
   skip `clear_dirty(layer, STYLE_DIRTY_PROPERTY)` for layers whose id is in
-  `task.style_changed_ids`. Data and raster-baseline branches are unchanged.
+  `task.style_changed_ids`, and for layers that were not watched
+  (`task.style_watched_ids`). The completion lookup can return layers opened
+  mid-sync; their edits were never observed, so they stay dirty. Data and
+  raster-baseline branches are unchanged.
 - Failure/termination paths: unchanged (flag never cleared).
 
 ### Components touched

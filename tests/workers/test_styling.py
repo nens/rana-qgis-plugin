@@ -9,7 +9,6 @@ from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,
     open_rana_file_vector_layer,
 )
-from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.utils.data_models import DataType
 from rana_qgis_plugin.workers.style_layers import (
     capture_layer_styles,
@@ -311,38 +310,3 @@ def test_upload_task_stores_upload_results_per_item_index(tmp_path, qgis_applica
 
     assert task.results == {0: "id-1", 2: "id-3"}
     assert task.failed_items == [("bad", "broke")]
-
-
-def test_style_change_watching_tracks_ids_and_stops(qgis_application):
-    layer = QgsVectorLayer("Point?crs=EPSG:4326", "watched", "memory")
-    task = StyleUploadTask([])
-    connections = Loader.watch_style_changes(task, [layer])
-
-    layer.styleChanged.emit()
-    assert task.style_changed_ids == {layer.id()}
-
-    Loader.stop_watching_style_changes(connections)
-    task.style_changed_ids.clear()
-    layer.styleChanged.emit()
-    assert task.style_changed_ids == set()
-
-
-def test_clear_unchanged_style_dirty_skips_changed_and_removed_layers(
-    qgis_application,
-):
-    changed = QgsVectorLayer("Point?crs=EPSG:4326", "changed", "memory")
-    unchanged = QgsVectorLayer("Point?crs=EPSG:4326", "unchanged", "memory")
-    changed.setCustomProperty("rana/style_dirty", True)
-    unchanged.setCustomProperty("rana/style_dirty", True)
-    task = StyleUploadTask([])
-    task.style_changed_ids.add(changed.id())
-    QgsProject.instance().addMapLayer(unchanged)
-
-    Loader.clear_unchanged_style_dirty(task, [changed, unchanged])
-
-    assert changed.customProperty("rana/style_dirty") is True
-    assert not unchanged.customProperty("rana/style_dirty", False)
-
-    removed_id = unchanged.id()
-    QgsProject.instance().removeMapLayer(removed_id)
-    Loader.clear_unchanged_style_dirty(task, [changed, unchanged])

@@ -2463,6 +2463,7 @@ class Loader(QObject):
         for layer in layers:
             handler = lambda layer_id=layer.id(): task.style_changed_ids.add(layer_id)
             layer.styleChanged.connect(handler)
+            task.style_watched_ids.add(layer.id())
             connections.append((layer, handler))
         return connections
 
@@ -2476,9 +2477,15 @@ class Loader(QObject):
 
     @staticmethod
     def clear_unchanged_style_dirty(task: StyleUploadTask, layers: list) -> None:
+        # Only layers watched for the whole sync are known to be unchanged; a
+        # layer opened mid-sync may hold edits that were never observed.
         for layer in layers:
             try:
-                if layer.id() not in task.style_changed_ids:
+                layer_id = layer.id()
+                if (
+                    layer_id in task.style_watched_ids
+                    and layer_id not in task.style_changed_ids
+                ):
                     clear_dirty(layer, STYLE_DIRTY_PROPERTY)
             except RuntimeError:
                 # The layer may have been removed from the project during sync.
