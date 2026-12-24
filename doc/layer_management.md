@@ -123,10 +123,25 @@ mirroring the Browser. The project and `publications` groups are shared by all
 publications of a project; the groups below carry `rana/project_id` and
 `rana/publication_id`. Maps and folders use the key
 `<index>:<name>`, the same segments as the Browser items, so same-named
-sibling maps or folders stay separate groups. The publication group carries
-`rana/publication_version`, the version of the most recent open; the groups
-below it carry none. Re-opening a layer replaces it and places it by its order
-key (see [Layer order](#layer-order)).
+sibling maps or folders stay separate groups. Publication layers carry their
+opened version individually in `rana/publication_version`; this per-layer
+stamp is the source of truth when detecting which publication versions are
+open. Group version properties are not used for that lookup. Layers are
+matched by their publication reference, so a layer remains associated with
+its publication even if it is moved out of the publication group.
+
+When a publication with opened layers has a newer server version, focus regain
+keeps the existing Browser item and layer panel unchanged and marks the item
+with an update badge. Refresh is always available and classifies the current
+state when triggered. A refresh with unsynced layer styles is blocked with a
+warning; an outdated refresh asks for confirmation before removing the
+publication's layers and groups. Batch refresh supports skip, close,
+close-for-all, skip-for-all, and cancel choices. Unopened publications retain
+the normal automatic refresh behavior.
+
+After a confirmed refresh, layers are not reopened automatically; the user can
+open the desired version again from the Browser. Publication layers are placed
+by their order key (see [Layer order](#layer-order)).
 
 Vector files use the OGR provider and a `path|layername=...` data-source URI,
 where the layer name is always the Rana layer name (the file descriptor's
