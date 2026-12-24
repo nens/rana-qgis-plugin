@@ -215,7 +215,8 @@ Do not assert that internal methods were called.
   manually from the Browser.
 
 ## Progress
-- [ ] Task 1: Open publication layers + versions helper
+- [x] Task 1: Open publication layers + versions helper
+  - Evidence: targeted test suite passed (112 passed), approved by user. Not re-run in this environment (local Python lacks QGIS; `docker compose run --rm qgis pytest tests/test_layer_manager.py` terminated without a summary).
 - [ ] Task 2: Badged icon helper
 - [ ] Task 3: Keep open items, update marker in `equal()`, gate Refresh
 - [ ] Task 4: Single-publication refresh (classify, block, confirm, close)

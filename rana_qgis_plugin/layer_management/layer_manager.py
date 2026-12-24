@@ -506,6 +506,39 @@ def find_publication_root_groups(
     return roots
 
 
+def find_publication_layers(project_id: str, publication_id: str) -> list[QgsMapLayer]:
+    """Return every project layer linked to a publication.
+
+    Layers are matched on their publication reference, wherever they sit in
+    the layer tree, so layers moved out of the publication group are included.
+    """
+    project = QgsProject.instance()
+    assert project is not None
+    layers: list[QgsMapLayer] = []
+    for layer in project.mapLayers().values():
+        ref = RanaPublicationLayerRef.from_layer(layer)
+        if (
+            ref is not None
+            and ref.project_id == project_id
+            and ref.publication_id == publication_id
+        ):
+            layers.append(layer)
+    return layers
+
+
+def opened_publication_versions(project_id: str, publication_id: str) -> set[int]:
+    """Return the distinct versions stamped on a publication's open layers.
+
+    Unstamped layers are skipped. An empty set means nothing stamped is open.
+    """
+    versions = set()
+    for layer in find_publication_layers(project_id, publication_id):
+        version = opened_publication_version(layer)
+        if version is not None:
+            versions.add(version)
+    return versions
+
+
 def set_opened_publication_version(
     project_id: str, publication_id: str, version: int
 ) -> None:
@@ -516,16 +549,8 @@ def set_opened_publication_version(
     they sit in the layer tree or on display names. Does nothing when the
     publication is not open.
     """
-    project = QgsProject.instance()
-    assert project is not None
-    for layer in project.mapLayers().values():
-        ref = RanaPublicationLayerRef.from_layer(layer)
-        if (
-            ref is not None
-            and ref.project_id == project_id
-            and ref.publication_id == publication_id
-        ):
-            stamp_publication_version(layer, version)
+    for layer in find_publication_layers(project_id, publication_id):
+        stamp_publication_version(layer, version)
     for group in find_publication_root_groups(project_id, publication_id):
         group.setCustomProperty(PUBLICATION_VERSION_KEY, version)
 
