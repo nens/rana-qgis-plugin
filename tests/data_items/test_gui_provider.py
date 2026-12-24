@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from qgis.core import QgsProject
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
 from rana_qgis_plugin.data_items.file_items import (
@@ -296,6 +297,55 @@ def make_publication_folder_mock(loader=None):
     item.loader = loader
     item.actions.return_value = [QAction(RanaAction.OPEN_IN_QGIS.value)]
     return item
+
+
+def make_publication_mock(loader=None, publication_id="publication-id"):
+    item = Mock(spec=RanaPublicationDataItem)
+    item.loader = loader
+    item.project = {"id": "project-id"}
+    item.publication = {"id": publication_id}
+    item.actions.return_value = [
+        QAction(RanaAction.OPEN_IN_QGIS.value),
+        QAction(RanaAction.REFRESH.value),
+    ]
+    return item
+
+
+def test_multi_select_menu_refreshes_publications_as_a_batch(qgis_application):
+    QgsProject.instance().clear()
+    menu = QMenu()
+    first = make_publication_mock(publication_id="first")
+    second = make_publication_mock(publication_id="second")
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value,
+        RanaAction.REFRESH.value,
+    ]
+    menu.actions()[1].trigger()
+
+    for publication in (first, second):
+        publication.depopulate.assert_called_once()
+        publication.refresh.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "other_factory",
+    [make_publication_folder_mock, make_publication_layer_mock],
+)
+def test_multi_select_menu_does_not_refresh_non_publication_items(
+    other_factory, qgis_application
+):
+    menu = QMenu()
+    publication = make_publication_mock()
+    other = other_factory()
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(publication, menu, [publication, other], MagicMock())
+
+    assert RanaAction.REFRESH.value not in [action.text() for action in menu.actions()]
 
 
 def test_multi_select_menu_open_for_publication_folders_opens_selection(

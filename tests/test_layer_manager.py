@@ -1245,6 +1245,63 @@ def test_set_version_for_unopened_publication_is_noop():
     assert lm.opened_publication_version(layer) == 2
 
 
+def test_find_publication_layers_includes_layer_moved_out_of_group():
+    in_group = stamped_publication_layer("map-1/folder/a")
+    moved = stamped_publication_layer("map-1/folder/b")
+    open_publication_group()
+    publication = QgsProject.instance().layerTreeRoot().findGroup("Publication")
+    lm.add_layer_to_group(in_group, publication, (0, "a"))
+    elsewhere = QgsProject.instance().layerTreeRoot().addGroup("Elsewhere")
+    lm.add_layer_to_group(moved, elsewhere, (0, "b"))
+    found = lm.find_publication_layers("proj-1", "pub-1")
+    assert {layer.id() for layer in found} == {in_group.id(), moved.id()}
+
+
+def test_find_publication_layers_is_empty_when_nothing_open():
+    stamped_publication_layer("map-1/folder/a", version=2)
+    assert lm.find_publication_layers("proj-1", "other") == []
+
+
+def test_find_publication_layers_ignores_other_publications_and_projects():
+    wanted = stamped_publication_layer("map-1/folder/a")
+    other_publication = publication_layer("map-1/folder/b", "pub-2")
+    other_project = publication_layer("map-1/folder/c")
+    lm.RanaPublicationLayerRef(
+        project_id="proj-2",
+        publication_id="pub-1",
+        file_id="file-c",
+        node_path="map-1/folder/c",
+    ).apply_to(other_project)
+    found = lm.find_publication_layers("proj-1", "pub-1")
+    assert [layer.id() for layer in found] == [wanted.id()]
+    assert other_publication.id() not in {layer.id() for layer in found}
+
+
+def test_opened_versions_returns_all_distinct_versions():
+    stamped_publication_layer("map-1/folder/a", version=2)
+    stamped_publication_layer("map-1/folder/b", version=3)
+    stamped_publication_layer("map-1/folder/c", version=3)
+    assert lm.opened_publication_versions("proj-1", "pub-1") == {2, 3}
+
+
+def test_opened_versions_skips_unstamped_layers():
+    stamped_publication_layer("map-1/folder/a", version=5)
+    publication_layer("map-1/folder/b")
+    assert lm.opened_publication_versions("proj-1", "pub-1") == {5}
+
+
+def test_opened_versions_is_empty_when_nothing_open():
+    stamped_publication_layer("map-1/folder/a", version=2)
+    assert lm.opened_publication_versions("proj-1", "other") == set()
+
+
+def test_opened_versions_ignores_other_publications():
+    stamped_publication_layer("map-1/folder/a", version=2)
+    other = publication_layer("map-1/folder/b", "pub-2")
+    lm.stamp_publication_version(other, 9)
+    assert lm.opened_publication_versions("proj-1", "pub-1") == {2}
+
+
 def test_publication_order_key_falls_back_to_name_for_plain_key():
     assert lm.publication_order_key(PathSegment("Folder", "Folder B")) == (
         0,
@@ -1466,3 +1523,31 @@ def test_user_added_layer_stays_put_while_rana_layers_open_around_it(tmp_path):
 
     assert layer_names(group) == ["alpha", "user", "bravo", "delta", "zulu"]
     assert group.children()[1] is group.findLayer(user.id())
+
+
+def test_find_opened_publication_layers_skips_unstamped_layers():
+    stamped = stamped_publication_layer("map-1/folder/a")
+    publication_layer("map-1/folder/b")
+    found = lm.find_opened_publication_layers("proj-1", "pub-1")
+    assert [layer.id() for layer in found] == [stamped.id()]
+
+
+def test_remove_publication_groups_removes_emptied_rana_ancestors():
+    root = QgsProject.instance().layerTreeRoot()
+    unrelated = root.addGroup("Mine")
+    open_publication_group()
+
+    lm.remove_publication_groups("proj-1", "pub-1")
+
+    assert root.children() == [unrelated]
+
+
+def test_remove_publication_groups_keeps_ancestors_shared_with_other_publication():
+    open_publication_group()
+    other = open_publication_group("pub-2")
+
+    lm.remove_publication_groups("proj-1", "pub-1")
+
+    assert lm.find_publication_root_groups("proj-1", "pub-1") == []
+    assert lm.find_publication_root_groups("proj-1", "pub-2") != []
+    assert other.parent() is not None

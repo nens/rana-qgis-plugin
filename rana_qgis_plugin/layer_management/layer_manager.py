@@ -506,6 +506,77 @@ def find_publication_root_groups(
     return roots
 
 
+def find_publication_layers(project_id: str, publication_id: str) -> list[QgsMapLayer]:
+    """Return every project layer linked to a publication.
+
+    Layers are matched on their publication reference, wherever they sit in
+    the layer tree, so layers moved out of the publication group are included.
+    """
+    project = QgsProject.instance()
+    assert project is not None
+    layers: list[QgsMapLayer] = []
+    for layer in project.mapLayers().values():
+        ref = RanaPublicationLayerRef.from_layer(layer)
+        if (
+            ref is not None
+            and ref.project_id == project_id
+            and ref.publication_id == publication_id
+        ):
+            layers.append(layer)
+    return layers
+
+
+def find_opened_publication_layers(
+    project_id: str, publication_id: str
+) -> list[QgsMapLayer]:
+    """Return the publication's layers that carry a version stamp.
+
+    This is the single definition of "the publication is open": unstamped
+    layers are not counted.
+    """
+    return [
+        layer
+        for layer in find_publication_layers(project_id, publication_id)
+        if opened_publication_version(layer) is not None
+    ]
+
+
+def opened_publication_versions(project_id: str, publication_id: str) -> set[int]:
+    """Return the distinct versions stamped on a publication's open layers.
+
+    An empty set means the publication is not open.
+    """
+    return {
+        cast(int, opened_publication_version(layer))
+        for layer in find_opened_publication_layers(project_id, publication_id)
+    }
+
+
+def remove_publication_groups(project_id: str, publication_id: str) -> None:
+    """Remove a publication's root groups and any Rana groups left empty.
+
+    Empty ancestors are removed up to the first group that still has
+    children or does not belong to Rana (no ``project_id`` metadata).
+    """
+    for group in find_publication_root_groups(project_id, publication_id):
+        parent = group.parent()
+        if not isinstance(parent, QgsLayerTreeGroup):
+            continue
+        parent.removeChildNode(group)
+        remove_empty_rana_groups(parent)
+
+
+def remove_empty_rana_groups(group: QgsLayerTreeGroup) -> None:
+    """Remove *group* and its ancestors while they are empty Rana groups."""
+    while (
+        not group.children()
+        and group.customProperty(GROUP_PROJECT_ID_KEY) is not None
+        and isinstance(parent := group.parent(), QgsLayerTreeGroup)
+    ):
+        parent.removeChildNode(group)
+        group = parent
+
+
 def set_opened_publication_version(
     project_id: str, publication_id: str, version: int
 ) -> None:
@@ -516,16 +587,8 @@ def set_opened_publication_version(
     they sit in the layer tree or on display names. Does nothing when the
     publication is not open.
     """
-    project = QgsProject.instance()
-    assert project is not None
-    for layer in project.mapLayers().values():
-        ref = RanaPublicationLayerRef.from_layer(layer)
-        if (
-            ref is not None
-            and ref.project_id == project_id
-            and ref.publication_id == publication_id
-        ):
-            stamp_publication_version(layer, version)
+    for layer in find_publication_layers(project_id, publication_id):
+        stamp_publication_version(layer, version)
     for group in find_publication_root_groups(project_id, publication_id):
         group.setCustomProperty(PUBLICATION_VERSION_KEY, version)
 

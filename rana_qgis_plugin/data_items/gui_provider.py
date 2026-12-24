@@ -20,6 +20,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     RanaPublicationDataItem,
     RanaPublicationFolderDataItem,
     RanaPublicationLayerDataItem,
+    confirm_and_refresh_stale_publications,
     open_publication_items_when_populated,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
@@ -139,6 +140,10 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
             menu.clear()
             return
 
+        all_publications_selected = all(
+            isinstance(selected_item, RanaPublicationDataItem)
+            for selected_item in selected
+        )
         # Layers whose file is missing can't be opened; ignore them rather than
         # letting their empty action set blank the menu for the whole selection.
         selected = [
@@ -163,8 +168,11 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
         per_item_action_texts = [
             {action.text() for action in actions} for _, actions in actions_by_item
         ]
+        whitelist = MULTI_SELECT_ACTIONS
+        if all_publications_selected:
+            whitelist = [*MULTI_SELECT_ACTIONS, RanaAction.REFRESH]
         allowed_actions = merge_multi_select_actions(
-            primary_item_actions, per_item_action_texts
+            primary_item_actions, per_item_action_texts, whitelist
         )
 
         menu.clear()
@@ -181,6 +189,19 @@ class RanaDataItemGuiProvider(QgsDataItemGuiProvider):
                 batch_action.setIcon(RanaAction.OPEN_WMS.icon)
                 batch_action.triggered.connect(
                     lambda: RanaDataItemGuiProvider.open_selected_wms(selected)
+                )
+                menu.addAction(batch_action)
+            elif action.text() == RanaAction.REFRESH.value:
+                batch_action = QAction(RanaAction.REFRESH.value, menu)
+                batch_action.setIcon(RanaAction.REFRESH.icon)
+                batch_action.setEnabled(action.isEnabled())
+                publications = [
+                    item
+                    for item in selected
+                    if isinstance(item, RanaPublicationDataItem)
+                ]
+                batch_action.triggered.connect(
+                    lambda: confirm_and_refresh_stale_publications(publications)
                 )
                 menu.addAction(batch_action)
             else:

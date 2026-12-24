@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
-from qgis.core import Qgis, QgsDataItem, QgsErrorItem
+from qgis.core import (
+    Qgis,
+    QgsDataItem,
+    QgsErrorItem,
+    QgsProject,
+)
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction
@@ -13,7 +18,17 @@ from qgis.PyQt.QtWidgets import QAction
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.communication import resolve_parent
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
-from rana_qgis_plugin.icons import dir_icon, publications_icon
+from rana_qgis_plugin.icons import (
+    dir_icon,
+    publications_icon,
+    publications_update_icon,
+)
+from rana_qgis_plugin.layer_management.layer_manager import (
+    find_opened_publication_layers,
+    opened_publication_version,
+    opened_publication_versions,
+    remove_publication_groups,
+)
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
@@ -35,6 +50,136 @@ from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDial
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
+
+
+def refresh_publication_scope(scope_item: QgsDataItem) -> None:
+    """Refresh a root or "Publications" item, asking before closing open layers.
+
+    Open, outdated publications below the scope are handled first, so their
+    dialogs never overlap the Browser merging the refreshed children. The
+    scope is then always refreshed, also when the user cancels: cancelling
+    only keeps the open layers. Unopened publications are left to the scope
+    refresh, which rebuilds only the stale ones via ``equal()``.
+    """
+    confirm_and_refresh_stale_publications(
+        collect_publication_items(scope_item.children()), scoped=True
+    )
+    scope_item.refresh()
+
+
+def confirm_and_refresh_stale_publications(
+    publications: Sequence[RanaPublicationDataItem], scoped: bool = False
+) -> None:
+    """Refresh publications, protecting open layers from silent removal.
+
+    ``scoped`` means the publications were collected below a refreshed root or
+    "Publications" item rather than selected by the user: unopened ones are
+    then left to that scope refresh and no "already up to date" message is
+    shown.
+    """
+    unopened: list[RanaPublicationDataItem] = []
+    up_to_date: list[RanaPublicationDataItem] = []
+    blocked: list[tuple[RanaPublicationDataItem, list[str]]] = []
+    outdated: list[tuple[RanaPublicationDataItem, list]] = []
+
+    for publication_item in publications:
+        project_id = publication_item.project["id"]
+        publication_id = publication_item.publication["id"]
+        layers = find_opened_publication_layers(project_id, publication_id)
+        if not layers:
+            unopened.append(publication_item)
+            continue
+
+        latest_version = publication_item.latest_version
+        if latest_version is None or all(
+            opened_publication_version(layer) == latest_version for layer in layers
+        ):
+            up_to_date.append(publication_item)
+            continue
+
+        dirty_names = publication_item.loader.unsynced_layer_names(layers)
+        if dirty_names:
+            blocked.append((publication_item, dirty_names))
+        else:
+            outdated.append((publication_item, layers))
+
+    if blocked:
+        blocked_details = "; ".join(
+            f"{item.name()}: {', '.join(names)}" for item, names in blocked
+        )
+        publications[0].loader.communication.bar_warn(
+            "Cannot refresh publications with unsynced layers: " + blocked_details
+        )
+
+    to_close: list[tuple[RanaPublicationDataItem, list]] = []
+    if outdated:
+        communication = outdated[0][0].loader.communication
+        if len(outdated) == 1:
+            item, layers = outdated[0]
+            choice = communication.custom_ask(
+                resolve_parent(),
+                "Refresh publication",
+                f"Refreshing '{item.name()}' will close its open layers. Continue?",
+                "Cancel",
+                "Continue and close",
+            )
+            if choice == "Continue and close":
+                to_close.append((item, layers))
+        else:
+            close_all = False
+            skip_all = False
+            for item, layers in outdated:
+                if close_all:
+                    to_close.append((item, layers))
+                    continue
+                if skip_all:
+                    continue
+                choice = communication.custom_ask(
+                    resolve_parent(),
+                    "Refresh publications",
+                    f"Refreshing '{item.name()}' will close its open layers.",
+                    "Skip",
+                    "Close",
+                    "Close for all",
+                    "Skip for all",
+                    "Cancel",
+                )
+                if choice == "Cancel":
+                    # Close nothing, including earlier "Close" choices.
+                    to_close.clear()
+                    break
+                if choice == "Close":
+                    to_close.append((item, layers))
+                elif choice == "Close for all":
+                    to_close.append((item, layers))
+                    close_all = True
+                elif choice == "Skip for all":
+                    skip_all = True
+
+    project = QgsProject.instance()
+    assert project is not None
+    for publication_item, layers in to_close:
+        project_id = publication_item.project["id"]
+        publication_id = publication_item.publication["id"]
+        for layer in layers:
+            project.removeMapLayer(layer.id())
+        remove_publication_groups(project_id, publication_id)
+        publication_item.update_icon()
+        publication_item.depopulate()
+        publication_item.refresh()
+
+    if scoped:
+        return
+
+    for publication_item in unopened:
+        publication_item.depopulate()
+        publication_item.refresh()
+
+    if len(publications) == 1 and up_to_date:
+        publication_item = up_to_date[0]
+        publication_item.loader.communication.bar_info(
+            f"Publication '{publication_item.name()}' is already up to date"
+        )
 
 
 def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:
@@ -97,6 +242,24 @@ def collect_publication_layers(
     selection/tree order.
     """
     return [leaf for leaf in collect_publication_leaves(items) if leaf.file is not None]
+
+
+def collect_publication_items(
+    items: Sequence[QgsDataItem],
+) -> list[RanaPublicationDataItem]:
+    """Return loaded publication items below the supplied Browser items."""
+    publications: list[RanaPublicationDataItem] = []
+
+    def visit(item: QgsDataItem) -> None:
+        if isinstance(item, RanaPublicationDataItem):
+            publications.append(item)
+            return
+        for child in item.children():
+            visit(child)
+
+    for item in items:
+        visit(item)
+    return publications
 
 
 def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
@@ -393,6 +556,24 @@ class RanaPublicationsDataItem(QgsDataItem):
                 | Qgis.BrowserItemCapability.RefreshChildrenWhenItemIsRefreshed,
             )
         )
+        # stateChanged(Populated) is emitted on the GUI thread, after QGIS has
+        # moved the children there. A direct connection runs the slot in that
+        # emitting thread, regardless of which thread made this connection.
+        self.stateChanged.connect(  # type: ignore[call-arg]  # stub lacks type arg
+            self.on_state_changed, Qt.ConnectionType.DirectConnection
+        )
+
+    def on_state_changed(self, _item, _old_state) -> None:
+        """Set the publication icons once the children are on the GUI thread.
+
+        ``createChildren()`` runs on a worker thread, where reading the
+        project's layers and painting the badge icon are not safe.
+        """
+        if self.state() != Qgis.BrowserItemState.Populated:
+            return
+        for child in self.children():
+            if isinstance(child, RanaPublicationDataItem):
+                child.update_icon()
 
     def createChildren(self) -> list:
         """Fetch and build the project's publication items."""
@@ -437,7 +618,7 @@ class RanaPublicationsDataItem(QgsDataItem):
                     lambda: QDesktopServices.openUrl(QUrl(self.create_url()))
                 )
             else:
-                q_action.triggered.connect(lambda: self.refresh())
+                q_action.triggered.connect(lambda: refresh_publication_scope(self))
             actions.append(q_action)
         return actions
 
@@ -528,6 +709,8 @@ class RanaPublicationDataItem(QgsDataItem):
             if style_id is not None:
                 leaf.layer.setdefault("properties", {})["style_id"] = style_id
         self.built_version = version
+        self.latest_version = version
+        self.update_icon()
 
     def equal(self, other: QgsDataItem | None) -> bool:
         """Keep a publication unless its built content is stale.
@@ -554,10 +737,15 @@ class RanaPublicationDataItem(QgsDataItem):
         if other.publication.get("name") != self.publication.get("name"):
             other.setName(self.publication["name"])
         other.publication = self.publication
+        if self.latest_version is not None:
+            other.latest_version = self.latest_version
+        other.update_icon()
         return True
 
     def is_stale_against(self, fresh: RanaPublicationDataItem) -> bool:
         """Return whether this built item is out of date versus ``fresh``."""
+        if opened_publication_versions(self.project["id"], self.publication["id"]):
+            return False
         if self.state() != Qgis.BrowserItemState.Populated:
             return False
         if self.built_version is None:
@@ -568,6 +756,25 @@ class RanaPublicationDataItem(QgsDataItem):
             # Unknown: don't wipe a working tree over a transient fetch error.
             return False
         return fresh.latest_version != self.built_version
+
+    def is_outdated(self) -> bool | None:
+        """Return whether an opened publication has a newer known version."""
+        versions = opened_publication_versions(
+            self.project["id"], self.publication["id"]
+        )
+        if not versions or self.latest_version is None:
+            return None
+        return any(version != self.latest_version for version in versions)
+
+    def update_icon(self) -> None:
+        """Update the publication icon to reflect opened version freshness."""
+        icon = (
+            publications_update_icon()
+            if self.is_outdated() is True
+            else publications_icon
+        )
+        self.setIcon(icon)
+        self.updateIcon()
 
     def createChildren(self) -> list:
         """Fetch the latest version and build its map subtrees."""
@@ -644,7 +851,9 @@ class RanaPublicationDataItem(QgsDataItem):
                     or has_openable_descendant(self)
                 )
             elif action is RanaAction.REFRESH:
-                q_action.triggered.connect(lambda: self.full_refresh())
+                q_action.triggered.connect(
+                    lambda: confirm_and_refresh_stale_publications([self])
+                )
             elif action is RanaAction.PUBLICATION_INFO:
                 q_action.triggered.connect(
                     lambda checked=False: self.show_publication_info()
@@ -684,8 +893,3 @@ class RanaPublicationDataItem(QgsDataItem):
             f"{base_url()}/{tenant}/projects/{slug}"
             f"?tab=3&publication={self.publication['id']}"
         )
-
-    def full_refresh(self) -> None:
-        """Rebuild the publication's subtree from scratch."""
-        self.depopulate()
-        self.refresh()
