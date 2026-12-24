@@ -217,7 +217,8 @@ Do not assert that internal methods were called.
 ## Progress
 - [x] Task 1: Open publication layers + versions helper
   - Evidence: targeted test suite passed (112 passed), approved by user. Not re-run in this environment (local Python lacks QGIS; `docker compose run --rm qgis pytest tests/test_layer_manager.py` terminated without a summary).
-- [ ] Task 2: Badged icon helper
+- [x] Task 2: Badged icon helper
+  - Evidence: docker targeted tests passed (4 passed) for `tests/test_icons.py`. Covers pixel-level badge placement in the bottom-right corner, transparent base handling, and caching of `publications_update_icon()`. The module-level cache assignment uses an explicit `global` declaration, with an inline comment explaining why.
 - [ ] Task 3: Keep open items, update marker in `equal()`, gate Refresh
 - [ ] Task 4: Single-publication refresh (classify, block, confirm, close)
 - [ ] Task 5: Batch classify/decide/apply
