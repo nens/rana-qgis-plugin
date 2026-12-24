@@ -57,56 +57,107 @@ def confirm_and_refresh_stale_publications(
     publications: Sequence[RanaPublicationDataItem],
 ) -> None:
     """Refresh publications, protecting open layers from silent removal."""
-    if len(publications) != 1:
-        raise NotImplementedError("Batch publication refresh is Task 5")
+    unopened: list[RanaPublicationDataItem] = []
+    up_to_date: list[RanaPublicationDataItem] = []
+    blocked: list[tuple[RanaPublicationDataItem, list[str]]] = []
+    outdated: list[tuple[RanaPublicationDataItem, list]] = []
 
-    publication_item = publications[0]
-    project_id = publication_item.project["id"]
-    publication_id = publication_item.publication["id"]
-    layers = find_publication_layers(project_id, publication_id)
+    for publication_item in publications:
+        project_id = publication_item.project["id"]
+        publication_id = publication_item.publication["id"]
+        layers = find_publication_layers(project_id, publication_id)
+        if not layers:
+            unopened.append(publication_item)
+            continue
 
-    if not layers:
-        publication_item.depopulate()
-        publication_item.refresh()
-        return
+        dirty_names = publication_item.loader.unsynced_layer_names(layers)
+        if dirty_names:
+            blocked.append((publication_item, dirty_names))
+            continue
 
-    dirty_names = publication_item.loader.unsynced_layer_names(layers)
-    if dirty_names:
-        publication_item.loader.communication.bar_warn(
-            "Cannot refresh publication with unsynced layers: " + ", ".join(dirty_names)
+        latest_version = publication_item.latest_version
+        if latest_version is None or all(
+            opened_publication_version(layer) == latest_version for layer in layers
+        ):
+            up_to_date.append(publication_item)
+        else:
+            outdated.append((publication_item, layers))
+
+    if blocked:
+        blocked_details = "; ".join(
+            f"{item.name()}: {', '.join(names)}" for item, names in blocked
         )
-        return
-
-    latest_version = publication_item.latest_version
-    if latest_version is None or all(
-        opened_publication_version(layer) == latest_version for layer in layers
-    ):
-        publication_item.loader.communication.bar_info(
-            f"Publication '{publication_item.name()}' is already up to date"
+        publications[0].loader.communication.bar_warn(
+            "Cannot refresh publications with unsynced layers: " + blocked_details
         )
-        return
 
-    choice = publication_item.loader.communication.custom_ask(
-        resolve_parent(),
-        "Refresh publication",
-        f"Refreshing '{publication_item.name()}' will close its open layers. Continue?",
-        "Cancel",
-        "Continue and close",
-    )
-    if choice != "Continue and close":
-        return
+    to_close: list[tuple[RanaPublicationDataItem, list]] = []
+    if outdated:
+        communication = outdated[0][0].loader.communication
+        if len(outdated) == 1:
+            item, layers = outdated[0]
+            choice = communication.custom_ask(
+                resolve_parent(),
+                "Refresh publication",
+                f"Refreshing '{item.name()}' will close its open layers. Continue?",
+                "Cancel",
+                "Continue and close",
+            )
+            if choice != "Continue and close":
+                return
+            to_close.append((item, layers))
+        else:
+            close_all = False
+            skip_all = False
+            for item, layers in outdated:
+                if close_all:
+                    to_close.append((item, layers))
+                    continue
+                if skip_all:
+                    continue
+                choice = communication.custom_ask(
+                    resolve_parent(),
+                    "Refresh publications",
+                    f"Refreshing '{item.name()}' will close its open layers.",
+                    "Skip",
+                    "Close & refresh",
+                    "Close & refresh all",
+                    "Skip all",
+                    "Cancel",
+                )
+                if choice == "Cancel":
+                    return
+                if choice == "Close & refresh":
+                    to_close.append((item, layers))
+                elif choice == "Close & refresh all":
+                    to_close.append((item, layers))
+                    close_all = True
+                elif choice == "Skip all":
+                    skip_all = True
 
     project = QgsProject.instance()
     assert project is not None
-    for layer in layers:
-        project.removeMapLayer(layer.id())
-    for group in find_publication_root_groups(project_id, publication_id):
-        parent = group.parent()
-        if isinstance(parent, QgsLayerTreeGroup):
-            parent.removeChildNode(group)
+    for publication_item, layers in to_close:
+        project_id = publication_item.project["id"]
+        publication_id = publication_item.publication["id"]
+        for layer in layers:
+            project.removeMapLayer(layer.id())
+        for group in find_publication_root_groups(project_id, publication_id):
+            parent = group.parent()
+            if isinstance(parent, QgsLayerTreeGroup):
+                parent.removeChildNode(group)
+        publication_item.depopulate()
+        publication_item.refresh()
 
-    publication_item.depopulate()
-    publication_item.refresh()
+    for publication_item in unopened:
+        publication_item.depopulate()
+        publication_item.refresh()
+
+    if len(publications) == 1 and up_to_date:
+        publication_item = up_to_date[0]
+        publication_item.loader.communication.bar_info(
+            f"Publication '{publication_item.name()}' is already up to date"
+        )
 
 
 def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:

@@ -147,6 +147,15 @@ Do not assert that internal methods were called.
   publication closes nothing, including the first already decided. Two dirty
   publications produce one warning naming both and no dialog for them.
 - **Evidence:** Tests with a real layer tree; scripted `custom_ask` answers.
+  Correction: the "already up to date" info bar condition was a dead check
+  (`len(publications) == 0 and len(up_to_date) > 0`); it now fires for exactly
+  one publication that is up to date (`len(publications) == 1 and up_to_date`).
+- **Status:** Complete (user reviewed/approved the batch flow; up-to-date
+  informational reporting adjusted to single-publication mode only).
+  - Python compilation of the changed source/test files and `git diff --check`
+    passed.
+  - Targeted pytest unavailable in this environment due to missing
+    `pyplugin_installer`.
 
 ### Integration
 
@@ -224,6 +233,6 @@ Do not assert that internal methods were called.
 - [x] Task 4: Single-publication refresh (classify, block, confirm, close)
   - Evidence: Python compilation passed for `publication_items.py` and `test_publication_items.py` before the later move/refactor. `git diff --check` passed. Targeted pytest was unavailable in this environment due to missing `pyplugin_installer`, so tests were not run in the final environment. The user reviewed and approved the revised collection-oriented function API. `publication_refresh.py` was removed; changes are in `publication_items.py` and `tests/data_items/test_publication_items.py` only.
   - Manual testing: UI paths for the single-publication Refresh action (up to date, outdated with/without unsynced layers, and unopened) need manual confirmation in QGIS.
-- [ ] Task 5: Batch classify/decide/apply
+- [x] Task 5: Batch classify/decide/apply
 - [ ] Task 6: Wire into the three Refresh actions
 - [ ] Task 7: Manual test pass + edge-case cleanup
