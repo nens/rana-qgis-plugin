@@ -1176,11 +1176,17 @@ def test_create_publication_action_opens_create_url(qgis_application):
 
 def test_publications_refresh_action_calls_refresh(qgis_application):
     item = make_publications_item()
+    publication = make_publication_item(parent=item)
+    item.addChildItem(publication)
     action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
 
-    with patch.object(item, "refresh") as refresh:
+    with (
+        patch.object(publication, "depopulate") as depopulate,
+        patch.object(publication, "refresh") as refresh,
+    ):
         action.trigger()
 
+    depopulate.assert_called_once()
     refresh.assert_called_once()
 
 
@@ -1391,7 +1397,7 @@ def test_refresh_up_to_date_open_publication_is_not_rebuilt(qgis_application):
 def test_refresh_batch_close_all_applies_only_after_decisions(qgis_application):
     QgsProject.instance().clear()
     communication = MagicMock()
-    communication.custom_ask.side_effect = ["Close & refresh all"]
+    communication.custom_ask.side_effect = ["Close for all"]
     loader = MagicMock(communication=communication)
     first = make_refresh_item(loader)
     second_project = {"id": "project-2", "name": "Project 2"}
@@ -1411,9 +1417,9 @@ def test_refresh_batch_close_all_applies_only_after_decisions(qgis_application):
     communication.custom_ask.assert_called_once()
     assert communication.custom_ask.call_args.args[-5:] == (
         "Skip",
-        "Close & refresh",
-        "Close & refresh all",
-        "Skip all",
+        "Close",
+        "Close for all",
+        "Skip for all",
         "Cancel",
     )
 
@@ -1421,7 +1427,7 @@ def test_refresh_batch_close_all_applies_only_after_decisions(qgis_application):
 def test_refresh_batch_cancel_leaves_prior_choices_untouched(qgis_application):
     QgsProject.instance().clear()
     communication = MagicMock()
-    communication.custom_ask.side_effect = ["Close & refresh", "Cancel"]
+    communication.custom_ask.side_effect = ["Close", "Cancel"]
     loader = MagicMock(communication=communication)
     first = make_refresh_item(loader)
     second_project = {"id": "project-2", "name": "Project 2"}

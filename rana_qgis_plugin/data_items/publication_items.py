@@ -120,19 +120,19 @@ def confirm_and_refresh_stale_publications(
                     "Refresh publications",
                     f"Refreshing '{item.name()}' will close its open layers.",
                     "Skip",
-                    "Close & refresh",
-                    "Close & refresh all",
-                    "Skip all",
+                    "Close",
+                    "Close for all",
+                    "Skip for all",
                     "Cancel",
                 )
                 if choice == "Cancel":
                     return
-                if choice == "Close & refresh":
+                if choice == "Close":
                     to_close.append((item, layers))
-                elif choice == "Close & refresh all":
+                elif choice == "Close for all":
                     to_close.append((item, layers))
                     close_all = True
-                elif choice == "Skip all":
+                elif choice == "Skip for all":
                     skip_all = True
 
     project = QgsProject.instance()
@@ -146,6 +146,7 @@ def confirm_and_refresh_stale_publications(
             parent = group.parent()
             if isinstance(parent, QgsLayerTreeGroup):
                 parent.removeChildNode(group)
+        publication_item.update_icon()
         publication_item.depopulate()
         publication_item.refresh()
 
@@ -220,6 +221,24 @@ def collect_publication_layers(
     selection/tree order.
     """
     return [leaf for leaf in collect_publication_leaves(items) if leaf.file is not None]
+
+
+def collect_publication_items(
+    items: Sequence[QgsDataItem],
+) -> list[RanaPublicationDataItem]:
+    """Return loaded publication items below the supplied Browser items."""
+    publications: list[RanaPublicationDataItem] = []
+
+    def visit(item: QgsDataItem) -> None:
+        if isinstance(item, RanaPublicationDataItem):
+            publications.append(item)
+            return
+        for child in item.children():
+            visit(child)
+
+    for item in items:
+        visit(item)
+    return publications
 
 
 def open_publication_items(loader: Loader, items: Sequence[QgsDataItem]) -> None:
@@ -560,7 +579,11 @@ class RanaPublicationsDataItem(QgsDataItem):
                     lambda: QDesktopServices.openUrl(QUrl(self.create_url()))
                 )
             else:
-                q_action.triggered.connect(lambda: self.refresh())
+                q_action.triggered.connect(
+                    lambda: confirm_and_refresh_stale_publications(
+                        collect_publication_items(self.children())
+                    )
+                )
             actions.append(q_action)
         return actions
 
@@ -652,6 +675,8 @@ class RanaPublicationDataItem(QgsDataItem):
             if style_id is not None:
                 leaf.layer.setdefault("properties", {})["style_id"] = style_id
         self.built_version = version
+        self.latest_version = version
+        self.update_icon()
 
     def equal(self, other: QgsDataItem | None) -> bool:
         """Keep a publication unless its built content is stale.
@@ -715,6 +740,7 @@ class RanaPublicationDataItem(QgsDataItem):
             else publications_icon
         )
         self.setIcon(icon)
+        self.updateIcon()
 
     def createChildren(self) -> list:
         """Fetch the latest version and build its map subtrees."""
@@ -794,7 +820,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 q_action.triggered.connect(
                     lambda: confirm_and_refresh_stale_publications([self])
                 )
-                q_action.setEnabled(self.is_outdated() is not False)
+                q_action.setEnabled(True)
             elif action is RanaAction.PUBLICATION_INFO:
                 q_action.triggered.connect(
                     lambda checked=False: self.show_publication_info()
@@ -834,8 +860,3 @@ class RanaPublicationDataItem(QgsDataItem):
             f"{base_url()}/{tenant}/projects/{slug}"
             f"?tab=3&publication={self.publication['id']}"
         )
-
-    def full_refresh(self) -> None:
-        """Rebuild the publication's subtree from scratch."""
-        self.depopulate()
-        self.refresh()

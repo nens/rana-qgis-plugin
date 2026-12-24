@@ -298,6 +298,53 @@ def make_publication_folder_mock(loader=None):
     return item
 
 
+def make_publication_mock(loader=None):
+    item = Mock(spec=RanaPublicationDataItem)
+    item.loader = loader
+    item.actions.return_value = [
+        QAction(RanaAction.OPEN_IN_QGIS.value),
+        QAction(RanaAction.REFRESH.value),
+    ]
+    return item
+
+
+def test_multi_select_menu_refreshes_publications_as_a_batch(qgis_application):
+    menu = QMenu()
+    first = make_publication_mock()
+    second = make_publication_mock()
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(first, menu, [first, second], MagicMock())
+
+    assert [action.text() for action in menu.actions()] == [
+        RanaAction.OPEN_IN_QGIS.value,
+        RanaAction.REFRESH.value,
+    ]
+    with patch(
+        "rana_qgis_plugin.data_items.gui_provider.confirm_and_refresh_stale_publications"
+    ) as refresh:
+        menu.actions()[1].trigger()
+
+    refresh.assert_called_once_with([first, second])
+
+
+@pytest.mark.parametrize(
+    "other_factory",
+    [make_publication_folder_mock, make_publication_layer_mock],
+)
+def test_multi_select_menu_does_not_refresh_non_publication_items(
+    other_factory, qgis_application
+):
+    menu = QMenu()
+    publication = make_publication_mock()
+    other = other_factory()
+
+    provider = RanaDataItemGuiProvider()
+    provider.populateContextMenu(publication, menu, [publication, other], MagicMock())
+
+    assert RanaAction.REFRESH.value not in [action.text() for action in menu.actions()]
+
+
 def test_multi_select_menu_open_for_publication_folders_opens_selection(
     qgis_application,
 ):

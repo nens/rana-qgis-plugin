@@ -234,5 +234,7 @@ Do not assert that internal methods were called.
   - Evidence: Python compilation passed for `publication_items.py` and `test_publication_items.py` before the later move/refactor. `git diff --check` passed. Targeted pytest was unavailable in this environment due to missing `pyplugin_installer`, so tests were not run in the final environment. The user reviewed and approved the revised collection-oriented function API. `publication_refresh.py` was removed; changes are in `publication_items.py` and `tests/data_items/test_publication_items.py` only.
   - Manual testing: UI paths for the single-publication Refresh action (up to date, outdated with/without unsynced layers, and unopened) need manual confirmation in QGIS.
 - [x] Task 5: Batch classify/decide/apply
-- [ ] Task 6: Wire into the three Refresh actions
+- [x] Task 6: Wire into the three Refresh actions
+  - Evidence: Python compilation passed for all five touched files; `git diff --check` passed; pre-commit (ruff check, ruff format, mypy) passed. Targeted pytest was unavailable in this environment due to missing `pyplugin_installer`, so tests were not run. Approved extensions included: immediate icon repaint via `updateIcon()` plus icon updates after refresh and sync; multi-select Refresh for publication selections (`confirm_and_refresh_stale_publications` over selected publications); Refresh enabled unconditionally on single publications. The user manually verified batch actions and badge repaint.
+  - Known gap: the root "Refresh" action on `RanaRootDataItem` has no automated test that triggers the real `QAction` and asserts on the layer tree; it is covered by manual testing only.
 - [ ] Task 7: Manual test pass + edge-case cleanup

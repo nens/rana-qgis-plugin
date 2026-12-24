@@ -43,6 +43,10 @@ from rana_qgis_plugin.constant import (
     RANA_TENANT_ENTRY,
 )
 from rana_qgis_plugin.data_items.project_item import RanaProjectDataItem
+from rana_qgis_plugin.data_items.publication_items import (
+    collect_publication_items,
+    confirm_and_refresh_stale_publications,
+)
 from rana_qgis_plugin.icons import refresh_icon
 from rana_qgis_plugin.network_manager import (
     NetworkTimeoutError,
@@ -193,7 +197,11 @@ class RanaRootDataItem(QgsDataItem):
         if is_authenticated():
             refresh_action = QAction("Refresh", parent)
             refresh_action.setIcon(refresh_icon)
-            refresh_action.triggered.connect(self.refresh)
+            refresh_action.triggered.connect(
+                lambda: confirm_and_refresh_stale_publications(
+                    collect_publication_items(self.children())
+                )
+            )
 
             select_projects_action = QAction("Select projects", parent)
             select_projects_action.triggered.connect(self.open_projects_selection)
