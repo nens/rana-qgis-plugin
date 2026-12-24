@@ -1523,3 +1523,31 @@ def test_user_added_layer_stays_put_while_rana_layers_open_around_it(tmp_path):
 
     assert layer_names(group) == ["alpha", "user", "bravo", "delta", "zulu"]
     assert group.children()[1] is group.findLayer(user.id())
+
+
+def test_find_opened_publication_layers_skips_unstamped_layers():
+    stamped = stamped_publication_layer("map-1/folder/a")
+    publication_layer("map-1/folder/b")
+    found = lm.find_opened_publication_layers("proj-1", "pub-1")
+    assert [layer.id() for layer in found] == [stamped.id()]
+
+
+def test_remove_publication_groups_removes_emptied_rana_ancestors():
+    root = QgsProject.instance().layerTreeRoot()
+    unrelated = root.addGroup("Mine")
+    open_publication_group()
+
+    lm.remove_publication_groups("proj-1", "pub-1")
+
+    assert root.children() == [unrelated]
+
+
+def test_remove_publication_groups_keeps_ancestors_shared_with_other_publication():
+    open_publication_group()
+    other = open_publication_group("pub-2")
+
+    lm.remove_publication_groups("proj-1", "pub-1")
+
+    assert lm.find_publication_root_groups("proj-1", "pub-1") == []
+    assert lm.find_publication_root_groups("proj-1", "pub-2") != []
+    assert other.parent() is not None

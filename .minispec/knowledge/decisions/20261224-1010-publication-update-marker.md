@@ -42,8 +42,8 @@ auto-refresh. `publications_icon` is a plain `QIcon(svg)`
   built lazily on first use (cached function, not a module-level constant):
   painting a `QPixmap` at import time requires a running `QGuiApplication`.
 - `RanaPublicationDataItem` sets the badged icon when outdated (per the
-  trigger above) and `publications_icon` otherwise, re-evaluated in `__init__`
-  and in `equal()`.
+  trigger above) and `publications_icon` otherwise, re-evaluated in `equal()`
+  and when the "Publications" collection becomes populated (see Updates).
 - `latest_version` means "newest version known on the server"; `built_version`
   means "version the children were built from". On focus-regain, `equal()` keeps
   the existing item and discards the fresh one that carries the newly fetched
@@ -58,3 +58,11 @@ auto-refresh. `publications_icon` is a plain `QIcon(svg)`
   the active icon theme.
 - The badge is purely visual; it does not change `equal()`'s keep/replace
   result or capabilities, only `setIcon()` and the kept item's `latest_version`.
+
+## Updates
+
+- 2026-12-24: the icon is no longer evaluated in `__init__`. Publication items
+  are built in `RanaPublicationsDataItem.createChildren()` on a worker thread,
+  where reading the project's layers and painting the badge `QPixmap` are not
+  safe. The collection updates its children's icons on the GUI thread when its
+  state becomes `Populated` (direct connection on `stateChanged`).

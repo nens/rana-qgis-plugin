@@ -209,7 +209,18 @@ Do not assert that internal methods were called.
 - Open layers from three publications, all with new versions; right-click the
   "Publications" folder → Refresh: Skip / Close & refresh all / Cancel behave
   as described; dirty publications are listed in one warning.
-- Open publication that is up to date: Refresh is disabled.
+- Open publication that is up to date: Refresh is enabled and reports
+  "already up to date"; with an unsynced style edit it still reports up to
+  date, without the unsynced warning.
+- Root and "Publications" → Refresh: the lists update (new/deleted
+  publications, projects), expanded up-to-date unopened publications are not
+  collapsed, and Cancel in the dialog still refreshes the item.
+- Batch Refresh: Skip, Close, Close for all, Skip for all and Cancel; Cancel
+  closes nothing, including earlier "Close" choices.
+- Closing the last open publication of a project removes the emptied project
+  and `publications` groups; a second open publication keeps them.
+- No "QPixmap … outside the GUI thread" warning in the log when the badge
+  appears.
 - A publication with no opened layers: focus-regain and manual Refresh both
   behave exactly as before (silent rebuild, no prompts).
 
@@ -240,3 +251,12 @@ Do not assert that internal methods were called.
 - [x] Task 7: Manual test pass + edge-case cleanup
   - Evidence: user manually verified the batch Refresh actions (Skip / Close & refresh all / Cancel on the Publications folder) and badge repaint. No edge-case cleanup was needed beyond the Task 6 extensions. Manual paths not explicitly verified by the user: focus-regain with a collapsed/never-expanded item, single-publication Refresh Cancel and Continue-and-close (including a layer moved out of its group), style-edit warning, up-to-date Refresh disabled, and unopened publication behavior. Full `pytest` run not performed in this environment (local Python lacks QGIS; `pyplugin_installer` missing), so no automated test evidence is claimed for this task.
   - Documentation: `doc/layer_management.md` updated to describe per-layer `rana/publication_version`, the badge and Refresh behavior, batch choices, and that layers are not reopened automatically after a refresh close.
+- [x] Review fixes (commit `d2c47bcc`, after reviewing the branch against `native_datasource`)
+  - Root and "Publications" Refresh use `refresh_publication_scope()`: the helper runs first with `scoped=True`, then the item itself is always refreshed. Cancel only means "close nothing". Unopened publications are left to the scope refresh (`equal()`), so up-to-date ones are no longer collapsed.
+  - Publication icons are no longer set in `__init__` (worker thread); `RanaPublicationsDataItem` updates them on the GUI thread once `Populated`.
+  - "Open" means layers with a version stamp everywhere (`find_opened_publication_layers()`).
+  - Closing a publication also removes emptied Rana ancestor groups (`remove_publication_groups()`).
+  - The version is checked before unsynced changes, so only outdated publications can be blocked.
+  - Decisions 1010, 1040, 1050 and 1100, `design.md` and `doc/layer_management.md` updated. Decision 1050 now records that Refresh is always enabled.
+  - Left as is by user decision: "already up to date" when `latest_version` is unknown (network errors only), badge size, badge not re-evaluated on manual layer add/remove.
+  - Evidence: full suite in docker green (`docker compose run --rm qgis pytest tests`: 1152 passed, 2 skipped); pre-commit (ruff check, ruff format, mypy) passed. A final review pass found no medium-or-higher issues. The user manually tested the updated paths above in QGIS, which closes the manual-testing gaps noted under Tasks 4, 6 and 7.

@@ -132,12 +132,19 @@ its publication even if it is moved out of the publication group.
 
 When a publication with opened layers has a newer server version, focus regain
 keeps the existing Browser item and layer panel unchanged and marks the item
-with an update badge. Refresh is always available and classifies the current
-state when triggered. A refresh with unsynced layer styles is blocked with a
-warning; an outdated refresh asks for confirmation before removing the
-publication's layers and groups. Batch refresh supports skip, close,
-close-for-all, skip-for-all, and cancel choices. Unopened publications retain
-the normal automatic refresh behavior.
+with an update badge. A publication counts as open when it has layers with a
+version stamp; unstamped layers are ignored. Refresh is always available and
+classifies the current state when triggered. Refreshing an outdated
+publication with unsynced layer changes is blocked with a warning; otherwise an
+outdated refresh asks for confirmation
+before removing the publication's layers and groups, and any Rana groups left
+empty above them. Batch refresh supports skip, close, close-for-all,
+skip-for-all, and cancel choices; cancel closes nothing but the rest of the
+refresh still runs. Refreshing the Rana root or a "Publications" item asks
+these questions first and then refreshes the item itself, rebuilding only
+unopened publications that are out of date. The badge is re-evaluated on
+these refreshes, on focus regain and after a sync, not when layers are added
+or removed by hand.
 
 After a confirmed refresh, layers are not reopened automatically; the user can
 open the desired version again from the Browser. Publication layers are placed

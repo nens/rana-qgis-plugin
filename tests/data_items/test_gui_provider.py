@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from qgis.core import QgsProject
 from qgis.PyQt.QtWidgets import QAction, QMenu
 
 from rana_qgis_plugin.data_items.file_items import (
@@ -298,9 +299,11 @@ def make_publication_folder_mock(loader=None):
     return item
 
 
-def make_publication_mock(loader=None):
+def make_publication_mock(loader=None, publication_id="publication-id"):
     item = Mock(spec=RanaPublicationDataItem)
     item.loader = loader
+    item.project = {"id": "project-id"}
+    item.publication = {"id": publication_id}
     item.actions.return_value = [
         QAction(RanaAction.OPEN_IN_QGIS.value),
         QAction(RanaAction.REFRESH.value),
@@ -309,9 +312,10 @@ def make_publication_mock(loader=None):
 
 
 def test_multi_select_menu_refreshes_publications_as_a_batch(qgis_application):
+    QgsProject.instance().clear()
     menu = QMenu()
-    first = make_publication_mock()
-    second = make_publication_mock()
+    first = make_publication_mock(publication_id="first")
+    second = make_publication_mock(publication_id="second")
 
     provider = RanaDataItemGuiProvider()
     provider.populateContextMenu(first, menu, [first, second], MagicMock())
@@ -320,12 +324,11 @@ def test_multi_select_menu_refreshes_publications_as_a_batch(qgis_application):
         RanaAction.OPEN_IN_QGIS.value,
         RanaAction.REFRESH.value,
     ]
-    with patch(
-        "rana_qgis_plugin.data_items.gui_provider.confirm_and_refresh_stale_publications"
-    ) as refresh:
-        menu.actions()[1].trigger()
+    menu.actions()[1].trigger()
 
-    refresh.assert_called_once_with([first, second])
+    for publication in (first, second):
+        publication.depopulate.assert_called_once()
+        publication.refresh.assert_called_once()
 
 
 @pytest.mark.parametrize(

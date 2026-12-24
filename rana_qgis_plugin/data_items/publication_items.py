@@ -9,7 +9,6 @@ from qgis.core import (
     Qgis,
     QgsDataItem,
     QgsErrorItem,
-    QgsLayerTreeGroup,
     QgsProject,
 )
 from qgis.PyQt.QtCore import Qt, QUrl
@@ -25,10 +24,10 @@ from rana_qgis_plugin.icons import (
     publications_update_icon,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
-    find_publication_layers,
-    find_publication_root_groups,
+    find_opened_publication_layers,
     opened_publication_version,
     opened_publication_versions,
+    remove_publication_groups,
 )
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
@@ -53,10 +52,31 @@ if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
 
 
+def refresh_publication_scope(scope_item: QgsDataItem) -> None:
+    """Refresh a root or "Publications" item, asking before closing open layers.
+
+    Open, outdated publications below the scope are handled first, so their
+    dialogs never overlap the Browser merging the refreshed children. The
+    scope is then always refreshed, also when the user cancels: cancelling
+    only keeps the open layers. Unopened publications are left to the scope
+    refresh, which rebuilds only the stale ones via ``equal()``.
+    """
+    confirm_and_refresh_stale_publications(
+        collect_publication_items(scope_item.children()), scoped=True
+    )
+    scope_item.refresh()
+
+
 def confirm_and_refresh_stale_publications(
-    publications: Sequence[RanaPublicationDataItem],
+    publications: Sequence[RanaPublicationDataItem], scoped: bool = False
 ) -> None:
-    """Refresh publications, protecting open layers from silent removal."""
+    """Refresh publications, protecting open layers from silent removal.
+
+    ``scoped`` means the publications were collected below a refreshed root or
+    "Publications" item rather than selected by the user: unopened ones are
+    then left to that scope refresh and no "already up to date" message is
+    shown.
+    """
     unopened: list[RanaPublicationDataItem] = []
     up_to_date: list[RanaPublicationDataItem] = []
     blocked: list[tuple[RanaPublicationDataItem, list[str]]] = []
@@ -65,14 +85,9 @@ def confirm_and_refresh_stale_publications(
     for publication_item in publications:
         project_id = publication_item.project["id"]
         publication_id = publication_item.publication["id"]
-        layers = find_publication_layers(project_id, publication_id)
+        layers = find_opened_publication_layers(project_id, publication_id)
         if not layers:
             unopened.append(publication_item)
-            continue
-
-        dirty_names = publication_item.loader.unsynced_layer_names(layers)
-        if dirty_names:
-            blocked.append((publication_item, dirty_names))
             continue
 
         latest_version = publication_item.latest_version
@@ -80,6 +95,11 @@ def confirm_and_refresh_stale_publications(
             opened_publication_version(layer) == latest_version for layer in layers
         ):
             up_to_date.append(publication_item)
+            continue
+
+        dirty_names = publication_item.loader.unsynced_layer_names(layers)
+        if dirty_names:
+            blocked.append((publication_item, dirty_names))
         else:
             outdated.append((publication_item, layers))
 
@@ -103,9 +123,8 @@ def confirm_and_refresh_stale_publications(
                 "Cancel",
                 "Continue and close",
             )
-            if choice != "Continue and close":
-                return
-            to_close.append((item, layers))
+            if choice == "Continue and close":
+                to_close.append((item, layers))
         else:
             close_all = False
             skip_all = False
@@ -126,7 +145,9 @@ def confirm_and_refresh_stale_publications(
                     "Cancel",
                 )
                 if choice == "Cancel":
-                    return
+                    # Close nothing, including earlier "Close" choices.
+                    to_close.clear()
+                    break
                 if choice == "Close":
                     to_close.append((item, layers))
                 elif choice == "Close for all":
@@ -142,13 +163,13 @@ def confirm_and_refresh_stale_publications(
         publication_id = publication_item.publication["id"]
         for layer in layers:
             project.removeMapLayer(layer.id())
-        for group in find_publication_root_groups(project_id, publication_id):
-            parent = group.parent()
-            if isinstance(parent, QgsLayerTreeGroup):
-                parent.removeChildNode(group)
+        remove_publication_groups(project_id, publication_id)
         publication_item.update_icon()
         publication_item.depopulate()
         publication_item.refresh()
+
+    if scoped:
+        return
 
     for publication_item in unopened:
         publication_item.depopulate()
@@ -535,6 +556,24 @@ class RanaPublicationsDataItem(QgsDataItem):
                 | Qgis.BrowserItemCapability.RefreshChildrenWhenItemIsRefreshed,
             )
         )
+        # stateChanged(Populated) is emitted on the GUI thread, after QGIS has
+        # moved the children there. A direct connection runs the slot in that
+        # emitting thread, regardless of which thread made this connection.
+        self.stateChanged.connect(  # type: ignore[call-arg]  # stub lacks type arg
+            self.on_state_changed, Qt.ConnectionType.DirectConnection
+        )
+
+    def on_state_changed(self, _item, _old_state) -> None:
+        """Set the publication icons once the children are on the GUI thread.
+
+        ``createChildren()`` runs on a worker thread, where reading the
+        project's layers and painting the badge icon are not safe.
+        """
+        if self.state() != Qgis.BrowserItemState.Populated:
+            return
+        for child in self.children():
+            if isinstance(child, RanaPublicationDataItem):
+                child.update_icon()
 
     def createChildren(self) -> list:
         """Fetch and build the project's publication items."""
@@ -579,11 +618,7 @@ class RanaPublicationsDataItem(QgsDataItem):
                     lambda: QDesktopServices.openUrl(QUrl(self.create_url()))
                 )
             else:
-                q_action.triggered.connect(
-                    lambda: confirm_and_refresh_stale_publications(
-                        collect_publication_items(self.children())
-                    )
-                )
+                q_action.triggered.connect(lambda: refresh_publication_scope(self))
             actions.append(q_action)
         return actions
 
@@ -630,7 +665,6 @@ class RanaPublicationDataItem(QgsDataItem):
                 | Qgis.BrowserItemCapability.Collapse,
             )
         )
-        self.update_icon()
         self.loader.publication_version_synced.connect(
             self.on_version_synced, Qt.ConnectionType.DirectConnection
         )
@@ -820,7 +854,6 @@ class RanaPublicationDataItem(QgsDataItem):
                 q_action.triggered.connect(
                     lambda: confirm_and_refresh_stale_publications([self])
                 )
-                q_action.setEnabled(True)
             elif action is RanaAction.PUBLICATION_INFO:
                 q_action.triggered.connect(
                     lambda checked=False: self.show_publication_info()

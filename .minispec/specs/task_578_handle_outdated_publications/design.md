@@ -83,27 +83,36 @@ stamped versions differs from a known (non-`None`) `latest_version`.
 New helper in `icons.py` composing `publications_icon` with QGIS's theme
 warning icon (`/mIconWarning.svg`) into a badged `QIcon`. Built lazily on first
 use (cached), not at import, because painting a `QPixmap` needs a running
-`QGuiApplication`. `RanaPublicationDataItem` sets it in `__init__` and
-`equal()` when outdated, `publications_icon` otherwise.
+`QGuiApplication`. `RanaPublicationDataItem` sets it in `equal()` when
+outdated, `publications_icon` otherwise. Items are built on a worker thread, so
+`__init__` does not touch the icon; `RanaPublicationsDataItem` updates its
+children's icons on the GUI thread once it is `Populated`.
 
 ### Manual refresh / `confirm_and_refresh_stale_publications(scope_item)`
 
 Replaces `RanaPublicationDataItem.full_refresh()` and the plain `refresh()`
 calls on the "Publications" collection (`RanaPublicationsDataItem`) and the
 Rana root (`RanaItem`) Refresh actions.
-- **Classify** every loaded publication under `scope_item`: not open, up to
-  date, blocked (open layers with unsynced changes, `20261224-1100`), or
+- Root and "Publications" use `refresh_publication_scope(scope_item)`: the
+  helper below runs first (with `scoped=True`), then `scope_item.refresh()`
+  always runs, also after Cancel. Single and multi-selected publications call
+  the helper directly.
+- **Classify** every loaded publication under `scope_item`: not open (no
+  layer with a version stamp, `find_opened_publication_layers()`), up to
+  date, blocked (outdated, with unsynced changes, `20261224-1100`), or
   outdated. Blocked publications are reported in one bar warning naming their
   unsynced layers.
 - **Decide** for the outdated ones: one outdated publication → Cancel /
   "Continue and close"; several → Skip / Close & refresh / Close & refresh all
   / Skip all / Cancel (`UploadChoice`-style loop via
-  `communication.custom_ask`). Cancel leaves everything untouched.
-- **Apply**: remove the root group(s) and remaining layers of every
-  publication chosen to close, then `depopulate()` + `refresh()` each. No sync
-  prompt can fire, since blocked publications are never closed. Finally,
-  `scope_item.refresh()` runs normally for everything else (skipped when the
-  scope is a single publication that was just rebuilt).
+  `communication.custom_ask`). Cancel closes nothing, including earlier
+  "Close" choices, but does not abort the rest of the refresh.
+- **Apply**: remove the remaining layers and root group(s) of every
+  publication chosen to close, plus Rana groups left empty above them, then
+  `depopulate()` + `refresh()` each. No sync prompt can fire, since blocked
+  publications are never closed. Unopened publications are rebuilt only when
+  selected directly; in a scoped refresh, `scope_item.refresh()` and `equal()`
+  rebuild only the stale ones.
 - A single publication with open layers that are all up to date: no-op with an
   informational message.
 
@@ -112,12 +121,9 @@ the user reopens manually from the Browser afterward.
 
 ### Refresh action enablement
 
-`RanaPublicationDataItem.actions()` disables "Refresh" only when we're
-confident there's nothing new: the publication has open layers, `latest_version`
-is known and every open layer's stamp equals it. Unknown cases leave it
-enabled, matching the existing conservative "don't assume stale" rule. A
-blocked (dirty) outdated publication keeps Refresh enabled; triggering it
-shows the warning.
+"Refresh" is always enabled on a publication; triggering it classifies the
+current state (see `20261224-1050`). An up-to-date open publication shows an
+informational message, a blocked one shows the warning.
 
 ## Data Model
 

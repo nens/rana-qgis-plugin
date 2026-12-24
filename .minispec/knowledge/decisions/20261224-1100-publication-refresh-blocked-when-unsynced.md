@@ -42,3 +42,11 @@ outdated; Refresh stays enabled (it is only disabled when up to date,
 - Consistent with reopening changed files.
 - Refresh can be enabled yet only show a warning for a dirty, outdated
   publication. Acceptable; same as reopening.
+
+## Updates
+
+- 2026-12-24: only an outdated publication can be blocked. The version is
+  checked first; an up-to-date open publication with unsynced changes is
+  reported as up to date and never triggers the warning, since nothing would
+  be closed. This matters because root and "Publications" refresh run the
+  check on every open publication.

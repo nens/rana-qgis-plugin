@@ -71,3 +71,25 @@ Focus-regain keeps calling plain `refresh()` directly, never this helper.
   same two phases trivially (one decision, one removal), so `20261224-1030`'s
   single-publication behavior is this helper's N=1 case rather than a separate
   implementation.
+
+## Updates
+
+- 2026-12-24: the order for root and "Publications" refresh is now: the
+  helper first, then `scope_item.refresh()` always
+  (`refresh_publication_scope()`). Running the dialogs before the scope
+  refresh keeps them from overlapping the Browser merging the refreshed
+  children, which could remove an item the helper still holds (for example a
+  publication deleted on the server).
+- Cancel no longer aborts the whole refresh. It only means "close nothing"
+  (including earlier "Close" choices in a batch); the scope refresh and the
+  rebuild of unopened, explicitly selected publications still run.
+- In a scoped refresh, unopened publications are not rebuilt by the helper.
+  The scope refresh rebuilds only the stale ones through `equal()` /
+  `is_stale_against()`, so up-to-date expanded publications are not collapsed.
+  The "already up to date" message is only shown for a single selected
+  publication.
+- "Open" means the publication has layers with a version stamp
+  (`find_opened_publication_layers()`), the same definition
+  `is_stale_against()` uses. Unstamped layers are not counted.
+- Closing a publication also removes the Rana groups above it that are left
+  empty (shared project and `publications` groups).

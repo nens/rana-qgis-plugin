@@ -11,7 +11,7 @@ tags: [publications, refresh, ux]
 participants: [engineer, build agent]
 ---
 
-# Disable Refresh only with confident "no update" evidence; no new polling
+# Refresh stays enabled; classify when triggered; no new polling
 
 Date: 2026-12-24
 Issue: nens/rana-qgis-plugin#578
@@ -24,17 +24,30 @@ disabled unless a new version is actually known to exist, to avoid
 pointless manual refreshes. This must not require new background fetches
 (no polling, per `20261224-1020`).
 
+## Options Considered
+- Disable Refresh when `latest_version` is known and equals the stamp on every
+  open layer: rejected during implementation. The menu state then depends on
+  when `latest_version` was last fetched, and the user gets no feedback on why
+  the action is greyed out.
+- **Always enabled, classify on trigger** (chosen).
+
 ## Decision
-`RanaPublicationDataItem.actions()` disables the REFRESH action only when
-there is confident evidence of no update: `latest_version` was fetched (not
-`None`) and equals the version stamped on every open layer of the
-publication (`20261217-1000`). Any unknown case (no fetch yet, publication never opened,
-fetch failed) leaves REFRESH enabled, mirroring the existing conservative
-"don't assume stale on unknown" rule already used in `is_stale_against()`
-(`publication_items.py:559-570`).
+`RanaPublicationDataItem.actions()` keeps REFRESH enabled. Triggering it runs
+`confirm_and_refresh_stale_publications()`, which classifies the publication:
+- not open: rebuilt;
+- open and up to date (or `latest_version` unknown): no-op with an
+  "already up to date" message;
+- open with unsynced layers: warning, nothing closed (`20261224-1100`);
+- open and outdated: confirm and close (`20261224-1030`).
 
 ## Consequences
-- Reuses the `latest_version` already fetched for the marker
-  (`20261224-1010`); no new requests.
-- A freshly started QGIS session (before any focus-regain fetch) always
-  shows REFRESH enabled, since nothing is known yet.
+- No new requests; reuses the `latest_version` fetched for the marker
+  (`20261224-1010`).
+- A user who refreshes an up-to-date open publication gets an explicit
+  message instead of a disabled action.
+
+## Updates
+
+- 2026-12-24: the original decision (disable Refresh with confident "no
+  update" evidence) was replaced during implementation, approved by the user.
+  The Decision section above describes the current behavior.

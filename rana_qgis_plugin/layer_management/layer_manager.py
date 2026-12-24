@@ -526,17 +526,55 @@ def find_publication_layers(project_id: str, publication_id: str) -> list[QgsMap
     return layers
 
 
+def find_opened_publication_layers(
+    project_id: str, publication_id: str
+) -> list[QgsMapLayer]:
+    """Return the publication's layers that carry a version stamp.
+
+    This is the single definition of "the publication is open": unstamped
+    layers are not counted.
+    """
+    return [
+        layer
+        for layer in find_publication_layers(project_id, publication_id)
+        if opened_publication_version(layer) is not None
+    ]
+
+
 def opened_publication_versions(project_id: str, publication_id: str) -> set[int]:
     """Return the distinct versions stamped on a publication's open layers.
 
-    Unstamped layers are skipped. An empty set means nothing stamped is open.
+    An empty set means the publication is not open.
     """
-    versions = set()
-    for layer in find_publication_layers(project_id, publication_id):
-        version = opened_publication_version(layer)
-        if version is not None:
-            versions.add(version)
-    return versions
+    return {
+        cast(int, opened_publication_version(layer))
+        for layer in find_opened_publication_layers(project_id, publication_id)
+    }
+
+
+def remove_publication_groups(project_id: str, publication_id: str) -> None:
+    """Remove a publication's root groups and any Rana groups left empty.
+
+    Empty ancestors are removed up to the first group that still has
+    children or does not belong to Rana (no ``project_id`` metadata).
+    """
+    for group in find_publication_root_groups(project_id, publication_id):
+        parent = group.parent()
+        if not isinstance(parent, QgsLayerTreeGroup):
+            continue
+        parent.removeChildNode(group)
+        remove_empty_rana_groups(parent)
+
+
+def remove_empty_rana_groups(group: QgsLayerTreeGroup) -> None:
+    """Remove *group* and its ancestors while they are empty Rana groups."""
+    while (
+        not group.children()
+        and group.customProperty(GROUP_PROJECT_ID_KEY) is not None
+        and isinstance(parent := group.parent(), QgsLayerTreeGroup)
+    ):
+        parent.removeChildNode(group)
+        group = parent
 
 
 def set_opened_publication_version(

@@ -16,6 +16,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     open_publication_items,
     open_publication_items_when_populated,
     publication_open_kind,
+    refresh_publication_scope,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.icons import publications_icon
@@ -23,6 +24,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import STYLE_DIRTY_PROP
 from rana_qgis_plugin.layer_management.layer_manager import (
     GROUP_PROJECT_ID_KEY,
     GROUP_PUBLICATION_ID_KEY,
+    PUBLICATION_VERSION_KEY,
     RanaPublicationLayerRef,
     set_rana_refs,
     stamp_publication_version,
@@ -1173,20 +1175,63 @@ def test_create_publication_action_opens_create_url(qgis_application):
     )
 
 
-def test_publications_refresh_action_calls_refresh(qgis_application):
+def test_publications_refresh_refreshes_collection_and_leaves_unopened_children(
+    qgis_application,
+):
+    QgsProject.instance().clear()
     item = make_publications_item()
     publication = make_publication_item()
     item.addChildItem(publication)
     action = next(a for a in item.actions(None) if a.text() == RanaAction.REFRESH.value)
 
     with (
+        patch.object(item, "refresh") as collection_refresh,
         patch.object(publication, "depopulate") as depopulate,
-        patch.object(publication, "refresh") as refresh,
+        patch.object(publication, "refresh") as publication_refresh,
     ):
         action.trigger()
 
-    depopulate.assert_called_once()
-    refresh.assert_called_once()
+    collection_refresh.assert_called_once()
+    # equal() decides during the collection refresh whether it is stale.
+    depopulate.assert_not_called()
+    publication_refresh.assert_not_called()
+
+
+def test_publications_refresh_still_refreshes_collection_after_cancel(
+    qgis_application,
+):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.return_value = "Cancel"
+    loader = MagicMock(communication=communication)
+    collection = make_publications_item()
+    publication = make_refresh_item(loader)
+    collection.addChildItem(publication)
+    layer, group = add_refresh_publication_layer()
+
+    with patch.object(collection, "refresh") as collection_refresh:
+        refresh_publication_scope(collection)
+
+    communication.custom_ask.assert_called_once()
+    collection_refresh.assert_called_once()
+    assert layer.id() in QgsProject.instance().mapLayers()
+    assert group in QgsProject.instance().layerTreeRoot().findGroups()
+
+
+def test_publications_populated_sets_update_icon_on_outdated_child(
+    qgis_application,
+):
+    QgsProject.instance().clear()
+    collection = make_publications_item()
+    publication = make_refresh_item(MagicMock())
+    add_refresh_publication_layer(version=1)
+    collection.addChildItem(publication)
+
+    assert publication.icon().cacheKey() == publications_icon.cacheKey()
+
+    collection.setState(Qgis.BrowserItemState.Populated)
+
+    assert publication.icon().cacheKey() != publications_icon.cacheKey()
 
 
 def test_double_click_vector_sends_open_request_to_loader(qgis_application):
@@ -1394,6 +1439,21 @@ def test_refresh_up_to_date_open_publication_is_not_rebuilt(qgis_application):
     communication.bar_info.assert_called_once()
 
 
+def test_refresh_unsynced_up_to_date_publication_is_not_blocked(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    loader = MagicMock(communication=communication)
+    loader.unsynced_layer_names = Loader.unsynced_layer_names
+    item = make_refresh_item(loader)
+    layer, _group = add_refresh_publication_layer(version=2)
+    layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+
+    confirm_and_refresh_stale_publications([item])
+
+    communication.bar_warn.assert_not_called()
+    communication.bar_info.assert_called_once()
+
+
 def test_refresh_batch_close_all_applies_only_after_decisions(qgis_application):
     QgsProject.instance().clear()
     communication = MagicMock()
@@ -1471,3 +1531,156 @@ def test_refresh_batch_warns_once_for_all_blocked_publications(qgis_application)
     assert "Publication" in warning
     assert "Publication 2" in warning
     communication.custom_ask.assert_not_called()
+
+
+def make_second_refresh_item(loader):
+    project = {"id": "project-2", "name": "Project 2"}
+    publication = {"id": "publication-2", "name": "Publication 2"}
+    item = make_refresh_item(loader, project, publication)
+    layer, group = add_refresh_publication_layer(
+        project_data=project, publication_data=publication
+    )
+    return item, layer, group
+
+
+def test_refresh_single_cancel_keeps_layers(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.return_value = "Cancel"
+    loader = MagicMock(communication=communication)
+    item = make_refresh_item(loader)
+    layer, group = add_refresh_publication_layer()
+
+    with patch.object(item, "refresh") as refresh:
+        confirm_and_refresh_stale_publications([item])
+
+    assert layer.id() in QgsProject.instance().mapLayers()
+    assert group in QgsProject.instance().layerTreeRoot().findGroups()
+    refresh.assert_not_called()
+
+
+def test_refresh_batch_skip_closes_only_the_other_publication(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.side_effect = ["Skip", "Close"]
+    loader = MagicMock(communication=communication)
+    first = make_refresh_item(loader)
+    first_layer, _ = add_refresh_publication_layer()
+    second, second_layer, _ = make_second_refresh_item(loader)
+    second_layer_id = second_layer.id()
+
+    confirm_and_refresh_stale_publications([first, second])
+
+    assert first_layer.id() in QgsProject.instance().mapLayers()
+    assert second_layer_id not in QgsProject.instance().mapLayers()
+
+
+def test_refresh_batch_skip_for_all_keeps_earlier_close(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.side_effect = ["Close", "Skip for all"]
+    loader = MagicMock(communication=communication)
+    first = make_refresh_item(loader)
+    first_layer, _ = add_refresh_publication_layer()
+    first_layer_id = first_layer.id()
+    second, second_layer, _ = make_second_refresh_item(loader)
+    third_project = {"id": "project-3", "name": "Project 3"}
+    third_publication = {"id": "publication-3", "name": "Publication 3"}
+    third = make_refresh_item(loader, third_project, third_publication)
+    third_layer, _ = add_refresh_publication_layer(
+        project_data=third_project, publication_data=third_publication
+    )
+
+    confirm_and_refresh_stale_publications([first, second, third])
+
+    assert communication.custom_ask.call_count == 2
+    assert first_layer_id not in QgsProject.instance().mapLayers()
+    assert second_layer.id() in QgsProject.instance().mapLayers()
+    assert third_layer.id() in QgsProject.instance().mapLayers()
+
+
+def test_refresh_batch_cancel_still_rebuilds_unopened_publications(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.return_value = "Cancel"
+    loader = MagicMock(communication=communication)
+    opened = make_refresh_item(loader)
+    add_refresh_publication_layer()
+    second, _, _ = make_second_refresh_item(loader)
+    unopened = make_refresh_item(
+        loader, {"id": "project-3"}, {"id": "publication-3", "name": "Unopened"}
+    )
+
+    with (
+        patch.object(unopened, "depopulate") as depopulate,
+        patch.object(unopened, "refresh") as refresh,
+    ):
+        confirm_and_refresh_stale_publications([opened, second, unopened])
+
+    depopulate.assert_called_once()
+    refresh.assert_called_once()
+
+
+def test_refresh_scoped_leaves_unopened_publications_alone(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    loader = MagicMock(communication=communication)
+    item = make_refresh_item(loader)
+
+    with (
+        patch.object(item, "depopulate") as depopulate,
+        patch.object(item, "refresh") as refresh,
+    ):
+        confirm_and_refresh_stale_publications([item], scoped=True)
+
+    depopulate.assert_not_called()
+    refresh.assert_not_called()
+    communication.bar_info.assert_not_called()
+
+
+def test_refresh_ignores_unstamped_publication_layers(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    loader = MagicMock(communication=communication)
+    item = make_refresh_item(loader)
+    layer, _ = add_refresh_publication_layer()
+    layer.removeCustomProperty(PUBLICATION_VERSION_KEY)
+
+    with patch.object(item, "refresh") as refresh:
+        confirm_and_refresh_stale_publications([item])
+
+    communication.custom_ask.assert_not_called()
+    refresh.assert_called_once()
+    assert layer.id() in QgsProject.instance().mapLayers()
+
+
+def test_refresh_continue_removes_emptied_project_groups(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.return_value = "Continue and close"
+    loader = MagicMock(communication=communication)
+    item = make_refresh_item(loader)
+    root = QgsProject.instance().layerTreeRoot()
+    project_group = root.addGroup("Project")
+    project_group.setCustomProperty(GROUP_PROJECT_ID_KEY, REFRESH_PROJECT["id"])
+    publication_group = project_group.addGroup("Publication")
+    publication_group.setCustomProperty(GROUP_PROJECT_ID_KEY, REFRESH_PROJECT["id"])
+    publication_group.setCustomProperty(
+        GROUP_PUBLICATION_ID_KEY, REFRESH_PUBLICATION["id"]
+    )
+    layer = QgsVectorLayer("Point", "Roads", "memory")
+    QgsProject.instance().addMapLayer(layer, False)
+    publication_group.addLayer(layer)
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            REFRESH_PROJECT["id"], REFRESH_PUBLICATION["id"], "file-id", "map/roads"
+        ),
+    )
+    stamp_publication_version(layer, 1)
+    layer_id = layer.id()
+
+    confirm_and_refresh_stale_publications([item])
+
+    assert layer_id not in QgsProject.instance().mapLayers()
+    assert root.children() == []
