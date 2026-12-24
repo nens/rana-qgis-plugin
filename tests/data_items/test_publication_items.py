@@ -12,6 +12,7 @@ from rana_qgis_plugin.data_items.publication_items import (
     RanaPublicationsDataItem,
     build_layer_items,
     collect_publication_layers,
+    confirm_and_refresh_stale_publications,
     open_publication_items,
     open_publication_items_when_populated,
     publication_open_kind,
@@ -19,15 +20,23 @@ from rana_qgis_plugin.data_items.publication_items import (
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
 from rana_qgis_plugin.icons import publications_icon
 from rana_qgis_plugin.layer_management.layer_manager import (
+    DATA_SYNC_STATE_PROPERTY,
+    GROUP_PROJECT_ID_KEY,
+    GROUP_PUBLICATION_ID_KEY,
     RanaPublicationLayerRef,
     set_rana_refs,
     stamp_publication_version,
 )
+from rana_qgis_plugin.layer_management.layer_sync_state import LayerSyncState
+from rana_qgis_plugin.loader import Loader
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError
 from rana_qgis_plugin.utils.data_models import DataType, PathSegment
 
 MAP_SEGMENT = PathSegment("map:1", "Map")
+
+REFRESH_PROJECT = {"id": "project-id", "name": "Project"}
+REFRESH_PUBLICATION = {"id": "publication-id", "name": "Publication"}
 
 
 @pytest.mark.parametrize(
@@ -1305,3 +1314,74 @@ def test_open_multiple_publications_populates_all_then_opens_once(qgis_applicati
         second.setState(Qgis.BrowserItemState.Populated)
 
     open_items.assert_called_once_with(loader, [first, second])
+
+
+def make_refresh_item(loader):
+    parent = QgsDataItem(Qgis.BrowserItemType.Custom, None, "Rana", "Rana")
+    item = RanaPublicationDataItem(
+        parent, loader, REFRESH_PROJECT, REFRESH_PUBLICATION, MagicMock()
+    )
+    item.latest_version = 2
+    return item
+
+
+def add_refresh_publication_layer(version=1):
+    project = QgsProject.instance()
+    group = project.layerTreeRoot().addGroup("Publication")
+    group.setCustomProperty(GROUP_PROJECT_ID_KEY, REFRESH_PROJECT["id"])
+    group.setCustomProperty(GROUP_PUBLICATION_ID_KEY, REFRESH_PUBLICATION["id"])
+    layer = QgsVectorLayer("Point?field=value:int", "Roads", "memory")
+    project.addMapLayer(layer, False)
+    group.addLayer(layer)
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            REFRESH_PROJECT["id"], REFRESH_PUBLICATION["id"], "file-id", "map/roads"
+        ),
+    )
+    stamp_publication_version(layer, version)
+    return layer, group
+
+
+def test_refresh_continue_removes_groups_and_layers(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    communication.custom_ask.return_value = "Continue and close"
+    loader = MagicMock(communication=communication)
+    item = make_refresh_item(loader)
+    layer, group = add_refresh_publication_layer()
+
+    confirm_and_refresh_stale_publications([item])
+
+    assert layer.id() not in QgsProject.instance().mapLayers()
+    assert group not in QgsProject.instance().layerTreeRoot().findGroups()
+    communication.custom_ask.assert_called_once()
+
+
+def test_refresh_unsynced_layer_blocks_without_dialog(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    loader = MagicMock(communication=communication)
+    loader.unsynced_layer_names = Loader.unsynced_layer_names
+    item = make_refresh_item(loader)
+    layer, _group = add_refresh_publication_layer()
+    layer.setCustomProperty(DATA_SYNC_STATE_PROPERTY, LayerSyncState.DIRTY.value)
+
+    confirm_and_refresh_stale_publications([item])
+
+    assert layer.id() in QgsProject.instance().mapLayers()
+    communication.custom_ask.assert_not_called()
+    communication.bar_warn.assert_called_once()
+
+
+def test_refresh_up_to_date_open_publication_is_not_rebuilt(qgis_application):
+    QgsProject.instance().clear()
+    communication = MagicMock()
+    loader = MagicMock(communication=communication)
+    item = make_refresh_item(loader)
+    add_refresh_publication_layer(version=2)
+
+    confirm_and_refresh_stale_publications([item])
+
+    communication.custom_ask.assert_not_called()
+    communication.bar_info.assert_called_once()

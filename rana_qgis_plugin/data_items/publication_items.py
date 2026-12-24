@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
-from qgis.core import Qgis, QgsDataItem, QgsErrorItem
+from qgis.core import (
+    Qgis,
+    QgsDataItem,
+    QgsErrorItem,
+    QgsLayerTreeGroup,
+    QgsProject,
+)
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QAction
@@ -18,7 +24,12 @@ from rana_qgis_plugin.icons import (
     publications_icon,
     publications_update_icon,
 )
-from rana_qgis_plugin.layer_management.layer_manager import opened_publication_versions
+from rana_qgis_plugin.layer_management.layer_manager import (
+    find_publication_layers,
+    find_publication_root_groups,
+    opened_publication_version,
+    opened_publication_versions,
+)
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
@@ -40,6 +51,62 @@ from rana_qgis_plugin.widgets.publication_info_dialog import PublicationInfoDial
 
 if TYPE_CHECKING:
     from rana_qgis_plugin.loader import Loader
+
+
+def confirm_and_refresh_stale_publications(
+    publications: Sequence[RanaPublicationDataItem],
+) -> None:
+    """Refresh publications, protecting open layers from silent removal."""
+    if len(publications) != 1:
+        raise NotImplementedError("Batch publication refresh is Task 5")
+
+    publication_item = publications[0]
+    project_id = publication_item.project["id"]
+    publication_id = publication_item.publication["id"]
+    layers = find_publication_layers(project_id, publication_id)
+
+    if not layers:
+        publication_item.depopulate()
+        publication_item.refresh()
+        return
+
+    dirty_names = publication_item.loader.unsynced_layer_names(layers)
+    if dirty_names:
+        publication_item.loader.communication.bar_warn(
+            "Cannot refresh publication with unsynced layers: " + ", ".join(dirty_names)
+        )
+        return
+
+    latest_version = publication_item.latest_version
+    if latest_version is None or all(
+        opened_publication_version(layer) == latest_version for layer in layers
+    ):
+        publication_item.loader.communication.bar_info(
+            f"Publication '{publication_item.name()}' is already up to date"
+        )
+        return
+
+    choice = publication_item.loader.communication.custom_ask(
+        resolve_parent(),
+        "Refresh publication",
+        f"Refreshing '{publication_item.name()}' will close its open layers. Continue?",
+        "Cancel",
+        "Continue and close",
+    )
+    if choice != "Continue and close":
+        return
+
+    project = QgsProject.instance()
+    assert project is not None
+    for layer in layers:
+        project.removeMapLayer(layer.id())
+    for group in find_publication_root_groups(project_id, publication_id):
+        parent = group.parent()
+        if isinstance(parent, QgsLayerTreeGroup):
+            parent.removeChildNode(group)
+
+    publication_item.depopulate()
+    publication_item.refresh()
 
 
 def publication_open_kind(layer: dict, file: dict) -> PublicationOpenKind | None:
@@ -673,7 +740,9 @@ class RanaPublicationDataItem(QgsDataItem):
                     or has_openable_descendant(self)
                 )
             elif action is RanaAction.REFRESH:
-                q_action.triggered.connect(lambda: self.full_refresh())
+                q_action.triggered.connect(
+                    lambda: confirm_and_refresh_stale_publications([self])
+                )
                 q_action.setEnabled(self.is_outdated() is not False)
             elif action is RanaAction.PUBLICATION_INFO:
                 q_action.triggered.connect(

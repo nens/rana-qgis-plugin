@@ -221,7 +221,9 @@ Do not assert that internal methods were called.
   - Evidence: docker targeted tests passed (4 passed) for `tests/test_icons.py`. Covers pixel-level badge placement in the bottom-right corner, transparent base handling, and caching of `publications_update_icon()`. The module-level cache assignment uses an explicit `global` declaration, with an inline comment explaining why.
 - [x] Task 3: Keep open items, update marker in `equal()`, gate Refresh
   - Evidence: targeted QGIS tests passed (79 passed). `git diff --check` passed. Manual testing approved by user: paths 1-4 passed with no issues (1: opened publication opens normally; 2: opened outdated shows the update badge and layers are retained; 3: opened and up to date shows plain icon with Refresh disabled; 4: unopened behavior unchanged). The inline comment explaining that a transient unknown fetch must not erase the known `latest_version` is included in `publication_items.py`.
-- [ ] Task 4: Single-publication refresh (classify, block, confirm, close)
+- [x] Task 4: Single-publication refresh (classify, block, confirm, close)
+  - Evidence: Python compilation passed for `publication_items.py` and `test_publication_items.py` before the later move/refactor. `git diff --check` passed. Targeted pytest was unavailable in this environment due to missing `pyplugin_installer`, so tests were not run in the final environment. The user reviewed and approved the revised collection-oriented function API. `publication_refresh.py` was removed; changes are in `publication_items.py` and `tests/data_items/test_publication_items.py` only.
+  - Manual testing: UI paths for the single-publication Refresh action (up to date, outdated with/without unsynced layers, and unopened) need manual confirmation in QGIS.
 - [ ] Task 5: Batch classify/decide/apply
 - [ ] Task 6: Wire into the three Refresh actions
 - [ ] Task 7: Manual test pass + edge-case cleanup
