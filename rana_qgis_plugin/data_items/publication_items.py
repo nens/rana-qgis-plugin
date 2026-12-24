@@ -13,7 +13,12 @@ from qgis.PyQt.QtWidgets import QAction
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.communication import resolve_parent
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
-from rana_qgis_plugin.icons import dir_icon, publications_icon
+from rana_qgis_plugin.icons import (
+    dir_icon,
+    publications_icon,
+    publications_update_icon,
+)
+from rana_qgis_plugin.layer_management.layer_manager import opened_publication_versions
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import (
     RanaFetchError,
@@ -484,6 +489,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 | Qgis.BrowserItemCapability.Collapse,
             )
         )
+        self.update_icon()
         self.loader.publication_version_synced.connect(
             self.on_version_synced, Qt.ConnectionType.DirectConnection
         )
@@ -554,10 +560,15 @@ class RanaPublicationDataItem(QgsDataItem):
         if other.publication.get("name") != self.publication.get("name"):
             other.setName(self.publication["name"])
         other.publication = self.publication
+        if self.latest_version is not None:
+            other.latest_version = self.latest_version
+        other.update_icon()
         return True
 
     def is_stale_against(self, fresh: RanaPublicationDataItem) -> bool:
         """Return whether this built item is out of date versus ``fresh``."""
+        if opened_publication_versions(self.project["id"], self.publication["id"]):
+            return False
         if self.state() != Qgis.BrowserItemState.Populated:
             return False
         if self.built_version is None:
@@ -568,6 +579,24 @@ class RanaPublicationDataItem(QgsDataItem):
             # Unknown: don't wipe a working tree over a transient fetch error.
             return False
         return fresh.latest_version != self.built_version
+
+    def is_outdated(self) -> bool | None:
+        """Return whether an opened publication has a newer known version."""
+        versions = opened_publication_versions(
+            self.project["id"], self.publication["id"]
+        )
+        if not versions or self.latest_version is None:
+            return None
+        return any(version != self.latest_version for version in versions)
+
+    def update_icon(self) -> None:
+        """Update the publication icon to reflect opened version freshness."""
+        icon = (
+            publications_update_icon()
+            if self.is_outdated() is True
+            else publications_icon
+        )
+        self.setIcon(icon)
 
     def createChildren(self) -> list:
         """Fetch the latest version and build its map subtrees."""
@@ -645,6 +674,7 @@ class RanaPublicationDataItem(QgsDataItem):
                 )
             elif action is RanaAction.REFRESH:
                 q_action.triggered.connect(lambda: self.full_refresh())
+                q_action.setEnabled(self.is_outdated() is not False)
             elif action is RanaAction.PUBLICATION_INFO:
                 q_action.triggered.connect(
                     lambda checked=False: self.show_publication_info()

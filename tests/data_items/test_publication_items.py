@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from qgis.core import Qgis, QgsDataItem
+from qgis.core import Qgis, QgsDataItem, QgsProject, QgsVectorLayer
 
 from rana_qgis_plugin.api_error_signals import ApiErrorSignals
 from rana_qgis_plugin.data_items.publication_items import (
@@ -17,6 +17,12 @@ from rana_qgis_plugin.data_items.publication_items import (
     publication_open_kind,
 )
 from rana_qgis_plugin.data_items.rana_actions import RanaAction
+from rana_qgis_plugin.icons import publications_icon
+from rana_qgis_plugin.layer_management.layer_manager import (
+    RanaPublicationLayerRef,
+    set_rana_refs,
+    stamp_publication_version,
+)
 from rana_qgis_plugin.network_manager import NetworkUnavailableError
 from rana_qgis_plugin.utils.api import RanaFetchError
 from rana_qgis_plugin.utils.data_models import DataType, PathSegment
@@ -839,6 +845,60 @@ def test_equal_rejects_populated_item_when_version_differs(qgis_application):
 
     assert new.equal(kept) is False
     assert kept.name() == "Publication"
+
+
+def test_equal_keeps_open_outdated_item_and_updates_marker(qgis_application):
+    layer = QgsVectorLayer("Point", "Opened", "memory")
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            "project-id", "publication-id", "file-id", "map:1/0:Layer"
+        ),
+    )
+    stamp_publication_version(layer, 3)
+    QgsProject.instance().addMapLayer(layer)
+    try:
+        kept = make_populated_publication_item(built_version=3)
+        fresh = make_publication_item(latest_version=4)
+
+        assert fresh.equal(kept) is True
+        assert kept.built_version == 3
+        assert kept.latest_version == 4
+        assert kept.is_outdated() is True
+        assert kept.icon().cacheKey() != publications_icon.cacheKey()
+        # A transient unknown fetch must not erase the known latest version.
+        assert make_publication_item(latest_version=None).equal(kept) is True
+        assert kept.latest_version == 4
+        assert kept.is_outdated() is True
+        assert next(
+            action
+            for action in kept.actions(None)
+            if action.text() == RanaAction.REFRESH.value
+        ).isEnabled()
+    finally:
+        QgsProject.instance().removeMapLayer(layer.id())
+
+
+def test_open_up_to_date_publication_disables_refresh(qgis_application):
+    layer = QgsVectorLayer("Point", "Opened", "memory")
+    set_rana_refs(
+        layer,
+        RanaPublicationLayerRef(
+            "project-id", "publication-id", "file-id", "map:1/0:Layer"
+        ),
+    )
+    stamp_publication_version(layer, 3)
+    QgsProject.instance().addMapLayer(layer)
+    try:
+        item = make_publication_item(latest_version=3)
+        assert item.is_outdated() is False
+        assert not next(
+            action
+            for action in item.actions(None)
+            if action.text() == RanaAction.REFRESH.value
+        ).isEnabled()
+    finally:
+        QgsProject.instance().removeMapLayer(layer.id())
 
 
 def test_equal_is_symmetric_when_version_differs(qgis_application):

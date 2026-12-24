@@ -219,7 +219,8 @@ Do not assert that internal methods were called.
   - Evidence: targeted test suite passed (112 passed), approved by user. Not re-run in this environment (local Python lacks QGIS; `docker compose run --rm qgis pytest tests/test_layer_manager.py` terminated without a summary).
 - [x] Task 2: Badged icon helper
   - Evidence: docker targeted tests passed (4 passed) for `tests/test_icons.py`. Covers pixel-level badge placement in the bottom-right corner, transparent base handling, and caching of `publications_update_icon()`. The module-level cache assignment uses an explicit `global` declaration, with an inline comment explaining why.
-- [ ] Task 3: Keep open items, update marker in `equal()`, gate Refresh
+- [x] Task 3: Keep open items, update marker in `equal()`, gate Refresh
+  - Evidence: targeted QGIS tests passed (79 passed). `git diff --check` passed. Manual testing approved by user: paths 1-4 passed with no issues (1: opened publication opens normally; 2: opened outdated shows the update badge and layers are retained; 3: opened and up to date shows plain icon with Refresh disabled; 4: unopened behavior unchanged). The inline comment explaining that a transient unknown fetch must not erase the known `latest_version` is included in `publication_items.py`.
 - [ ] Task 4: Single-publication refresh (classify, block, confirm, close)
 - [ ] Task 5: Batch classify/decide/apply
 - [ ] Task 6: Wire into the three Refresh actions
