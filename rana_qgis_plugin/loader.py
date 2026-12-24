@@ -2406,6 +2406,33 @@ class Loader(QObject):
                 layers.append(layer)
         return layers
 
+    @staticmethod
+    def watch_style_changes(task: StyleUploadTask, layers: list) -> list:
+        connections = []
+        for layer in layers:
+            handler = lambda layer_id=layer.id(): task.style_changed_ids.add(layer_id)
+            layer.styleChanged.connect(handler)
+            connections.append((layer, handler))
+        return connections
+
+    @staticmethod
+    def stop_watching_style_changes(connections: list) -> None:
+        for layer, handler in connections:
+            try:
+                layer.styleChanged.disconnect(handler)
+            except (TypeError, RuntimeError):
+                pass
+
+    @staticmethod
+    def clear_unchanged_style_dirty(task: StyleUploadTask, layers: list) -> None:
+        for layer in layers:
+            try:
+                if layer.id() not in task.style_changed_ids:
+                    clear_dirty(layer, STYLE_DIRTY_PROPERTY)
+            except RuntimeError:
+                # The layer may have been removed from the project during sync.
+                continue
+
     def handle_sync_completed(
         self, task, dirty_property: str, message: str, failures: list
     ) -> None:
