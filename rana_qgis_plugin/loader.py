@@ -2133,10 +2133,17 @@ class Loader(QObject):
             self.communication.bar_warn("A sync is already in progress.")
             discard_layer_sources(items)
             return None
+        task_shell = StyleUploadTask([])
+        task_shell.rana_sync_keys = [key]
+        node_paths = [item.publication.node_path for item in items if item.publication]
+        style_change_connections = self.watch_style_changes(
+            task_shell,
+            self.publication_layers_for(project_id, publication_id, node_paths),
+        )
         task = None
         try:
             task = self.build_publication_style_task(
-                project_id, publication_id, items, key
+                project_id, publication_id, items, key, task_shell
             )
         except NetworkUnavailableError:
             self.communication.bar_warn("Could not reach Rana — try again.")
@@ -2146,6 +2153,7 @@ class Loader(QObject):
             )
             self.communication.bar_error("Could not start the publication style sync.")
         if task is None:
+            self.stop_watching_style_changes(style_change_connections)
             self.release_sync_keys([key])
             discard_layer_sources(items)
             return None
@@ -2157,11 +2165,22 @@ class Loader(QObject):
                 f"Style upload failed for {name}: {error}"
             )
         )
+        task.taskCompleted.connect(
+            lambda: self.stop_watching_style_changes(style_change_connections)
+        )
         task.taskCompleted.connect(lambda: self.handle_publication_sync_completed(task))
+        task.taskTerminated.connect(
+            lambda: self.stop_watching_style_changes(style_change_connections)
+        )
         task.taskTerminated.connect(lambda: self.release_sync_keys(task.rana_sync_keys))
         task.taskTerminated.connect(lambda: self.handle_style_sync_terminated(task))
         self._track_task(task)
-        task_manager.addTask(task)
+        try:
+            task_manager.addTask(task)
+        except Exception:
+            self.stop_watching_style_changes(style_change_connections)
+            self.release_sync_keys(task.rana_sync_keys)
+            raise
         return task
 
     def build_publication_style_task(
@@ -2170,6 +2189,7 @@ class Loader(QObject):
         publication_id: str,
         items: list[StyleUploadItem],
         key: SyncKey,
+        task: StyleUploadTask,
     ) -> StyleUploadTask | None:
         """Build the upload task of a publication; None when the user cancels."""
         first = items[0].publication if items else None
@@ -2200,7 +2220,7 @@ class Loader(QObject):
         with busy_cursor():
             base = get_publication_version_details(publication_id, opened, latest=False)
             prepared = prepare_style_items(items)
-        task = StyleUploadTask(prepared)
+        task.items = prepared
         task.rana_sync_keys = [key]
         task.publication_sync = PublicationSyncContext(
             project_id=project_id,
@@ -2319,16 +2339,10 @@ class Loader(QObject):
         set_opened_publication_version(
             context.project_id, context.publication_id, target
         )
-        project = QgsProject.instance()
-        for layer in project.mapLayers().values() if project else []:
-            ref = RanaPublicationLayerRef.from_layer(layer)
-            if (
-                ref is not None
-                and ref.publication_id == context.publication_id
-                and ref.project_id == context.project_id
-                and ref.node_path in style_ids
-            ):
-                clear_dirty(layer, STYLE_DIRTY_PROPERTY)
+        layers = self.publication_layers_for(
+            context.project_id, context.publication_id, list(style_ids)
+        )
+        self.clear_unchanged_style_dirty(task, layers)
         self.publication_version_synced.emit(
             context.publication_id, context.opened_version, target, style_ids
         )
@@ -2420,6 +2434,26 @@ class Loader(QObject):
         for layer in project.mapLayers().values():
             ref = RanaFileLayerRef.from_layer(layer)
             if ref is not None and sync_key(ref.project_id, ref.file_id) in keys:
+                layers.append(layer)
+        return layers
+
+    @staticmethod
+    def publication_layers_for(
+        project_id: str, publication_id: str, node_paths: list[str]
+    ) -> list:
+        layers: list = []
+        project = QgsProject.instance()
+        if project is None:
+            return layers
+        node_path_set = set(node_paths)
+        for layer in project.mapLayers().values():
+            ref = RanaPublicationLayerRef.from_layer(layer)
+            if (
+                ref is not None
+                and ref.project_id == project_id
+                and ref.publication_id == publication_id
+                and ref.node_path in node_path_set
+            ):
                 layers.append(layer)
         return layers
 

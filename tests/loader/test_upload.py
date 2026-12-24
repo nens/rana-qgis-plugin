@@ -930,8 +930,81 @@ def add_dirty_publication_layer(node_path: str) -> QgsVectorLayer:
         ),
     )
     layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    attach_style_dirty_tracking(layer)
     QgsProject.instance().addMapLayer(layer, False)
     return layer
+
+
+def test_publication_style_change_during_sync_stays_dirty_and_watcher_stops(
+    task_manager, qgis_application
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    bar = add_dirty_publication_layer("0:Map/1:bar")
+    item, _ = make_publication_style_item("pub-1", "0:Map/0:foo")
+
+    with stub_publication_versions(3):
+        task = loader.start_publication_style_sync("project", "pub-1", [item])
+    assert task is not None
+    task.results = {0: "style-foo"}
+    foo.styleChanged.emit()
+    bar.styleChanged.emit()
+    assert task.style_changed_ids == {foo.id()}
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version"):
+        task.taskCompleted.emit()
+
+    assert is_style_dirty(foo)
+    assert is_style_dirty(bar)
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    task.style_changed_ids.clear()
+    foo.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_publication_style_failure_keeps_dirty_and_disconnects_watcher(
+    task_manager, qgis_application
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    item, _ = make_publication_style_item("pub-1", "0:Map/0:foo")
+
+    with stub_publication_versions(3):
+        task = loader.start_publication_style_sync("project", "pub-1", [item])
+    assert task is not None
+    task.failed_items.append(("foo", "upload failed"))
+    task.taskCompleted.emit()
+
+    assert is_style_dirty(foo)
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    task.style_changed_ids.clear()
+    foo.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_publication_style_termination_keeps_dirty_and_disconnects_watcher(
+    task_manager, qgis_application
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    item, _ = make_publication_style_item("pub-1", "0:Map/0:foo")
+
+    with stub_publication_versions(3):
+        task = loader.start_publication_style_sync("project", "pub-1", [item])
+    assert task is not None
+    task.taskTerminated.emit()
+
+    assert is_style_dirty(foo)
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    task.style_changed_ids.clear()
+    foo.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
 
 
 def test_publication_sync_posts_version_and_clears_only_synced_layers(qgis_application):
