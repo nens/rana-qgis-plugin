@@ -18,6 +18,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
     STYLE_DIRTY_PROPERTY,
+    attach_style_dirty_tracking,
     is_style_dirty,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
@@ -640,6 +641,15 @@ def make_style_item(file_id: str = "file.gpkg") -> StyleUploadItem:
     )
 
 
+def add_dirty_file_layer(file_id: str = "file.gpkg") -> QgsVectorLayer:
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", file_id, "memory")
+    set_rana_refs(layer, RanaFileLayerRef("project", file_id, "descriptor"))
+    layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    attach_style_dirty_tracking(layer)
+    QgsProject.instance().addMapLayer(layer, False)
+    return layer
+
+
 def test_upload_styles_returns_started_task(task_manager):
     loader, _ = make_loader()
     loader.verify_style_target = lambda item, layers: True
@@ -649,6 +659,139 @@ def test_upload_styles_returns_started_task(task_manager):
     assert task is not None
     assert task_manager.tasks == [task]
     assert loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+
+
+def test_style_change_watching_tracks_ids_and_stops(qgis_application):
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", "watched", "memory")
+    task = StyleUploadTask([])
+    connections = Loader.watch_style_changes(task, [layer])
+
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == {layer.id()}
+
+    Loader.stop_watching_style_changes(connections)
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+
+
+def test_clear_unchanged_style_dirty_skips_changed_and_removed_layers(
+    qgis_application,
+):
+    changed = QgsVectorLayer("Point?crs=EPSG:4326", "changed", "memory")
+    unchanged = QgsVectorLayer("Point?crs=EPSG:4326", "unchanged", "memory")
+    changed.setCustomProperty("rana/style_dirty", True)
+    unchanged.setCustomProperty("rana/style_dirty", True)
+    task = StyleUploadTask([])
+    task.style_watched_ids.update({changed.id(), unchanged.id()})
+    task.style_changed_ids.add(changed.id())
+    QgsProject.instance().addMapLayer(unchanged)
+
+    Loader.clear_unchanged_style_dirty(task, [changed, unchanged])
+
+    assert changed.customProperty("rana/style_dirty") is True
+    assert not unchanged.customProperty("rana/style_dirty", False)
+
+    # Removing the project-owned layer deletes it; clearing must skip it.
+    QgsProject.instance().removeMapLayer(unchanged.id())
+    Loader.clear_unchanged_style_dirty(task, [changed, unchanged])
+
+    assert changed.customProperty("rana/style_dirty") is True
+
+
+def test_upload_styles_keeps_layer_dirty_when_style_changes_during_sync(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == {layer.id()}
+
+    task.taskCompleted.emit()
+
+    assert is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    # Clear the recorded ID so a later signal can prove the completion handler
+    # disconnected the watcher, rather than merely leaving the earlier ID set.
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_clears_dirty_layer_when_style_did_not_change(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    task.taskCompleted.emit()
+
+    assert not is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_keeps_layer_opened_during_sync_dirty(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    watched = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    opened_during_sync = add_dirty_file_layer()
+    task.taskCompleted.emit()
+
+    assert not is_style_dirty(watched)
+    assert is_style_dirty(opened_during_sync)
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_failure_keeps_dirty_state_and_disconnects_watcher(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    task.failed_items.append(("file.gpkg", "upload failed"))
+    task.taskCompleted.emit()
+
+    assert is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    # Failed completion must disconnect too; the dirty flag remains untouched.
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_termination_keeps_dirty_state_and_disconnects_watcher(
+    task_manager,
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    task.taskTerminated.emit()
+
+    assert is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    # Termination must disconnect the same watcher without clearing dirty state.
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
 
 
 def test_upload_styles_returns_none_when_sync_key_is_held(task_manager):
@@ -826,6 +969,11 @@ def make_publication_sync_task(node_paths, results, failed=()):
     task.results = results
     task.failed_items = list(failed)
     task.rana_sync_keys = [("project", "pub-1")]
+    # Mirrors start_publication_style_sync, which watches these layers at start.
+    task.style_watched_ids = {
+        layer.id()
+        for layer in Loader.publication_layers_for("project", "pub-1", node_paths)
+    }
     return task
 
 
@@ -841,8 +989,81 @@ def add_dirty_publication_layer(node_path: str) -> QgsVectorLayer:
         ),
     )
     layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    attach_style_dirty_tracking(layer)
     QgsProject.instance().addMapLayer(layer, False)
     return layer
+
+
+def test_publication_style_change_during_sync_stays_dirty_and_watcher_stops(
+    task_manager, qgis_application
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    bar = add_dirty_publication_layer("0:Map/1:bar")
+    item, _ = make_publication_style_item("pub-1", "0:Map/0:foo")
+
+    with stub_publication_versions(3):
+        task = loader.start_publication_style_sync("project", "pub-1", [item])
+    assert task is not None
+    task.results = {0: "style-foo"}
+    foo.styleChanged.emit()
+    bar.styleChanged.emit()
+    assert task.style_changed_ids == {foo.id()}
+
+    with patch("rana_qgis_plugin.loader.upload_publication_version"):
+        task.taskCompleted.emit()
+
+    assert is_style_dirty(foo)
+    assert is_style_dirty(bar)
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    task.style_changed_ids.clear()
+    foo.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_publication_style_failure_keeps_dirty_and_disconnects_watcher(
+    task_manager, qgis_application
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    item, _ = make_publication_style_item("pub-1", "0:Map/0:foo")
+
+    with stub_publication_versions(3):
+        task = loader.start_publication_style_sync("project", "pub-1", [item])
+    assert task is not None
+    task.failed_items.append(("foo", "upload failed"))
+    task.taskCompleted.emit()
+
+    assert is_style_dirty(foo)
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    task.style_changed_ids.clear()
+    foo.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_publication_style_termination_keeps_dirty_and_disconnects_watcher(
+    task_manager, qgis_application
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    foo = add_dirty_publication_layer("0:Map/0:foo")
+    item, _ = make_publication_style_item("pub-1", "0:Map/0:foo")
+
+    with stub_publication_versions(3):
+        task = loader.start_publication_style_sync("project", "pub-1", [item])
+    assert task is not None
+    task.taskTerminated.emit()
+
+    assert is_style_dirty(foo)
+    assert not loader.layer_lock_registry.is_locked(("project", "pub-1"))
+    task.style_changed_ids.clear()
+    foo.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
 
 
 def test_publication_sync_posts_version_and_clears_only_synced_layers(qgis_application):

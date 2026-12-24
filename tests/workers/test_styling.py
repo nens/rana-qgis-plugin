@@ -3,7 +3,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from qgis.core import QgsProject, QgsRasterLayer
+from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
 
 from rana_qgis_plugin.layer_management.layer_manager import (
     RanaFileLayerRef,

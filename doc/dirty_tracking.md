@@ -140,12 +140,15 @@ Clearing only happens after the corresponding sync reports success, and
 differs by kind:
 
 - **Style sync** — `rana/style_dirty` is removed
-  (`Loader.handle_sync_completed()` in `loader.py`).
+  (`Loader.handle_sync_completed()` in `loader.py`) only on the watched layers
+  that did not change while the style upload task ran. A style edit made during
+  the task leaves that layer dirty, because the edited style was not uploaded.
 - **Publication style sync** — `rana/style_dirty` is cleared only after the new
   publication version has been posted
   (`Loader.post_publication_version()`), and only on the layers that were part
-  of it, matched by `(publication_id, node_path)`. Layers the user deselected,
-  or that are in the same publication but were not synced, stay dirty. See
+  of it, matched by `(publication_id, node_path)`, and that did not change while
+  the task ran. Layers the user deselected, layers in the same publication that
+  were not synced, and layers edited during the task stay dirty. See
   [Publication styles](styling_workers.md#publication-styles).
 - **Vector data sync** — `rana/data_sync_state` is set back to `clean`.
 - **Raster data sync** — `finish_raster_upload()` compares the file's current
@@ -159,7 +162,8 @@ differs by kind:
 Data sync is cleared per file, from `Loader.handle_data_file_completed()`,
 as soon as that file has uploaded, not when the whole task finishes.
 
-A failed or canceled task leaves the dirty state untouched.
+A failed or canceled task leaves the dirty state untouched, including style
+state for layers that were watched during a style sync.
 
 ## Consumers
 
