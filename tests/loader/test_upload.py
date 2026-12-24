@@ -18,6 +18,7 @@ from rana_qgis_plugin.layer_management.layer_dirty_flags import (
     DATA_FINGERPRINT_PROPERTY,
     DATA_SYNC_STATE_PROPERTY,
     STYLE_DIRTY_PROPERTY,
+    attach_style_dirty_tracking,
     is_style_dirty,
 )
 from rana_qgis_plugin.layer_management.layer_manager import (
@@ -640,6 +641,15 @@ def make_style_item(file_id: str = "file.gpkg") -> StyleUploadItem:
     )
 
 
+def add_dirty_file_layer(file_id: str = "file.gpkg") -> QgsVectorLayer:
+    layer = QgsVectorLayer("Point?crs=EPSG:4326", file_id, "memory")
+    set_rana_refs(layer, RanaFileLayerRef("project", file_id, "descriptor"))
+    layer.setCustomProperty(STYLE_DIRTY_PROPERTY, True)
+    attach_style_dirty_tracking(layer)
+    QgsProject.instance().addMapLayer(layer, False)
+    return layer
+
+
 def test_upload_styles_returns_started_task(task_manager):
     loader, _ = make_loader()
     loader.verify_style_target = lambda item, layers: True
@@ -649,6 +659,85 @@ def test_upload_styles_returns_started_task(task_manager):
     assert task is not None
     assert task_manager.tasks == [task]
     assert loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+
+
+def test_upload_styles_keeps_layer_dirty_when_style_changes_during_sync(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == {layer.id()}
+
+    task.taskCompleted.emit()
+
+    assert is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    # Clear the recorded ID so a later signal can prove the completion handler
+    # disconnected the watcher, rather than merely leaving the earlier ID set.
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_clears_dirty_layer_when_style_did_not_change(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    task.taskCompleted.emit()
+
+    assert not is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_failure_keeps_dirty_state_and_disconnects_watcher(task_manager):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    task.failed_items.append(("file.gpkg", "upload failed"))
+    task.taskCompleted.emit()
+
+    assert is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    # Failed completion must disconnect too; the dirty flag remains untouched.
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
+
+
+def test_upload_styles_termination_keeps_dirty_state_and_disconnects_watcher(
+    task_manager,
+):
+    QgsProject.instance().clear()
+    loader, _ = make_loader()
+    layer = add_dirty_file_layer()
+    loader.verify_style_target = lambda item, layers: True
+
+    task = loader.upload_styles([make_style_item()])
+    assert task is not None
+    task.taskTerminated.emit()
+
+    assert is_style_dirty(layer)
+    assert not loader.layer_lock_registry.is_locked(("project", "file.gpkg"))
+    # Termination must disconnect the same watcher without clearing dirty state.
+    task.style_changed_ids.clear()
+    layer.styleChanged.emit()
+    assert task.style_changed_ids == set()
+    QgsProject.instance().clear()
 
 
 def test_upload_styles_returns_none_when_sync_key_is_held(task_manager):

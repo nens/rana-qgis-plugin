@@ -2036,11 +2036,17 @@ class Loader(QObject):
             discard_layer_sources(items)
             return None
 
+        task = StyleUploadTask([])
+        task.rana_sync_keys = keys
+        style_change_connections = self.watch_style_changes(
+            task, self.layers_for_keys(keys)
+        )
         for item in items:
             if item.project_id is None or item.file_id is None:
                 continue
             layers = self.layers_for_keys([sync_key(item.project_id, item.file_id)])
             if not self.verify_style_target(item, layers):
+                self.stop_watching_style_changes(style_change_connections)
                 self.release_sync_keys(keys)
                 discard_layer_sources(items)
                 return None
@@ -2054,11 +2060,11 @@ class Loader(QObject):
                 f"Style preparation failed:\n{traceback.format_exc()}"
             )
             self.communication.bar_error("Could not prepare styles for upload.")
+            self.stop_watching_style_changes(style_change_connections)
             self.release_sync_keys(keys)
             discard_layer_sources(items)
             return None
-        task = StyleUploadTask(prepared)
-        task.rana_sync_keys = keys
+        task.items = prepared
         task.item_started.connect(
             lambda name: self.set_progress_bar_busy(f"Uploading style {name}")
         )
@@ -2068,14 +2074,25 @@ class Loader(QObject):
             )
         )
         task.taskCompleted.connect(
+            lambda: self.stop_watching_style_changes(style_change_connections)
+        )
+        task.taskCompleted.connect(
             lambda: self.handle_sync_completed(
                 task, STYLE_DIRTY_PROPERTY, "Styles saved to Rana.", task.failed_items
             )
         )
+        task.taskTerminated.connect(
+            lambda: self.stop_watching_style_changes(style_change_connections)
+        )
         task.taskTerminated.connect(lambda: self.release_sync_keys(task.rana_sync_keys))
         task.taskTerminated.connect(lambda: self.handle_style_sync_terminated(task))
         self._track_task(task)
-        task_manager.addTask(task)
+        try:
+            task_manager.addTask(task)
+        except Exception:
+            self.stop_watching_style_changes(style_change_connections)
+            self.release_sync_keys(task.rana_sync_keys)
+            raise
         return task
 
     def sync_publication_styles(self, items: list[StyleUploadItem]) -> None:
@@ -2437,15 +2454,21 @@ class Loader(QObject):
         self, task, dirty_property: str, message: str, failures: list
     ) -> None:
         if not failures and not task.isCanceled():
-            for layer in self.layers_for_keys(task.rana_sync_keys):
-                if dirty_property == DATA_SYNC_STATE_PROPERTY and isinstance(
-                    layer, QgsRasterLayer
-                ):
-                    capture_raster_baseline(layer)
-                elif dirty_property == DATA_SYNC_STATE_PROPERTY:
-                    set_data_sync_state(layer, "clean")
-                else:
-                    clear_dirty(layer, dirty_property)
+            layers = self.layers_for_keys(task.rana_sync_keys)
+            if dirty_property == STYLE_DIRTY_PROPERTY and isinstance(
+                task, StyleUploadTask
+            ):
+                self.clear_unchanged_style_dirty(task, layers)
+            else:
+                for layer in layers:
+                    if dirty_property == DATA_SYNC_STATE_PROPERTY and isinstance(
+                        layer, QgsRasterLayer
+                    ):
+                        capture_raster_baseline(layer)
+                    elif dirty_property == DATA_SYNC_STATE_PROPERTY:
+                        set_data_sync_state(layer, "clean")
+                    else:
+                        clear_dirty(layer, dirty_property)
         self.release_sync_keys(task.rana_sync_keys)
         self.communication.clear_message_bar()
         self.communication.bar_info(message)
