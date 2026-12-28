@@ -7,6 +7,7 @@ from rana_qgis_plugin.processing.algorithms_wq import (
     SimulateWithDWFLabellingAlgorithm,
     SimulateWithRainZonesAlgorithm,
 )
+from rana_qgis_plugin.processing.dwf_calculation_algorithm import DWFCalculatorAlgorithm
 
 
 class RanaQgisPluginProvider(QgsProcessingProvider):
@@ -15,7 +16,7 @@ class RanaQgisPluginProvider(QgsProcessingProvider):
     def loadAlgorithms(self, *args, **kwargs):
         self.addAlgorithm(SimulateWithRainZonesAlgorithm())
         self.addAlgorithm(SimulateWithDWFLabellingAlgorithm())
-        # pass
+        self.addAlgorithm(DWFCalculatorAlgorithm())
 
     def id(self, *args, **kwargs):
         """The ID of your plugin, used for identifying the provider.
