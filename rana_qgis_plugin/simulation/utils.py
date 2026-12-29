@@ -5,7 +5,6 @@ import json
 import os
 import tempfile
 from collections import OrderedDict
-from datetime import datetime
 from enum import Enum
 from operator import attrgetter
 from time import sleep
@@ -375,37 +374,6 @@ def handle_csv_header(header: List[str]):
                 "Only 'id' and 'timeseries' columns are supported."
             )
     return error_message
-
-
-def apply_24h_timeseries(start_datetime, end_datetime, timeseries):
-    """Applying 24 hours Dry Weather Flow timeseries based on simulation duration."""
-    start_day = datetime(start_datetime.year, start_datetime.month, start_datetime.day)
-    end_day = datetime(end_datetime.year, end_datetime.month, end_datetime.day)
-    hour_in_sec = 3600
-    day_in_sec = hour_in_sec * 24
-    full_days_delta = end_day - start_day
-    full_days_duration = full_days_delta.days + 1
-    full_days_sec = full_days_duration * day_in_sec
-    flow_ts = [ts[-1] for ts in timeseries]
-    extended_flow_ts = flow_ts + flow_ts[1:] * (
-        full_days_duration - 1
-    )  # skipping 0.0 time step while extending TS
-    full_days_seconds_range = range(0, full_days_sec + hour_in_sec, hour_in_sec)
-    start_time_delta = start_datetime - start_day
-    end_time_delta = end_datetime - start_day
-    start_timestep = (start_time_delta.total_seconds() // hour_in_sec) * hour_in_sec
-    end_timestep = (end_time_delta.total_seconds() // hour_in_sec) * hour_in_sec
-    timestep = 0.0
-    new_timeseries = []
-    for extended_timestep, flow in zip(full_days_seconds_range, extended_flow_ts):
-        if extended_timestep < start_timestep:
-            continue
-        elif end_timestep >= extended_timestep >= start_timestep:
-            new_timeseries.append((timestep, flow))
-            timestep += hour_in_sec
-        else:
-            break
-    return new_timeseries
 
 
 def split_to_even_chunks(collection, chunk_length):

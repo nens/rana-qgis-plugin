@@ -77,7 +77,6 @@ from .utils import (
     BreachSourceType,
     RainEventTypes,
     WindEventTypes,
-    apply_24h_timeseries,
     constains_only_ascii,
     convert_timeseries_to_seconds,
     extract_error_message,
@@ -1678,6 +1677,7 @@ class DWFWidget(uicls_dwf, basecls_dwf):
     def connect_signals(self):
         """Connect signals."""
         self.pb_upload_dwf.clicked.connect(self.load_csv)
+        self.cb_interpolate_dwf.stateChanged.connect(self.interpolate_changed)
 
     def interpolate_changed(self):
         """Handle interpolate checkbox."""
@@ -1685,25 +1685,9 @@ class DWFWidget(uicls_dwf, basecls_dwf):
         for val in self.dwf_timeseries.values():
             val["interpolate"] = interpolate
 
-    def get_dwf_data(self, timeseries24=False):
+    def get_dwf_data(self):
         """Get Dry Weather Flow data (timesteps in seconds)."""
-        if timeseries24 and self.cb_24h.isChecked():
-            seconds_in_day = 86400
-            dwf_data = deepcopy(self.dwf_timeseries)
-            start, end = (
-                self.parent_page.parent_wizard.duration_page.main_widget.to_datetime()
-            )
-            for val in dwf_data.values():
-                current_values = val["values"]
-                if current_values[-1][0] < seconds_in_day:
-                    raise ValueError(
-                        "Last timestep does not match 24 hour Dry Weather Timeseries format."
-                    )
-                new_values = apply_24h_timeseries(start, end, current_values)
-                val["values"] = new_values
-            return dwf_data
-        else:
-            return self.dwf_timeseries
+        return self.dwf_timeseries
 
     def load_csv(self):
         """Load DWF CSV file."""
@@ -1765,10 +1749,16 @@ class DWFWidget(uicls_dwf, basecls_dwf):
                     "offset": 0,
                     "interpolate": interpolate,
                 }
-                values[dwf_id] = dwf
-                self.last_uploaded_dwf = dwf
             except ValueError:
                 continue
+            # Daily periodic laterals require hourly values for exactly one day, starting at midnight
+            if [timestep for timestep, _ in vals] != list(range(0, 25 * 3600, 3600)):
+                self.parent_page.parent_wizard.communication.show_warn(
+                    f"Dry weather flow timeseries with id {dwf_id} should have hourly values from 0 to 86400 seconds!"
+                )
+                return None, None
+            values[dwf_id] = dwf
+            self.last_uploaded_dwf = dwf
         return values, filename
 
 
@@ -4946,7 +4936,7 @@ class SimulationWizard(QWizard):
             laterals = dm.Laterals()
         # DWF
         if self.init_conditions.include_dwf:
-            dwf_data = self.dwf_page.main_widget.get_dwf_data(timeseries24=True)
+            dwf_data = self.dwf_page.main_widget.get_dwf_data()
             dwf = dm.DWF(dwf_data)
         else:
             dwf = dm.DWF()

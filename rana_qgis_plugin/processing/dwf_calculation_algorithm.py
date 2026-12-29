@@ -1,176 +1,16 @@
 # -*- coding: utf-8 -*-
 import csv
-import datetime
-import logging
-import sqlite3
-from typing import List
+from typing import Dict, List
 
 from qgis.core import (
     QgsProcessingAlgorithm,
-    QgsProcessingException,
     QgsProcessingParameterFile,
     QgsProcessingParameterFileDestination,
-    QgsProcessingParameterProviderConnection,
-    QgsProcessingParameterString,
-    QgsProviderConnectionException,
-    QgsProviderRegistry,
 )
 from qgis.PyQt.QtCore import QCoreApplication
-
-# Default values
-DWF_FACTORS = [
-    [0, 0.03],
-    [1, 0.015],
-    [2, 0.01],
-    [3, 0.01],
-    [4, 0.005],
-    [5, 0.005],
-    [6, 0.025],
-    [7, 0.080],
-    [8, 0.075],
-    [9, 0.06],
-    [10, 0.055],
-    [11, 0.05],
-    [12, 0.045],
-    [13, 0.04],
-    [14, 0.04],
-    [15, 0.035],
-    [16, 0.035],
-    [17, 0.04],
-    [18, 0.055],
-    [19, 0.08],
-    [20, 0.07],
-    [21, 0.055],
-    [22, 0.045],
-    [23, 0.04],
-]
-INFLOW_0D_NONE = 0
-INFLOW_0D_IMPERVIOUS_SURFACE = 1
-INFLOW_0D_SURFACE = 2
-INFLOW_TABLE_NAME_BASES = {
-    INFLOW_0D_IMPERVIOUS_SURFACE: "impervious_surface",
-    INFLOW_0D_SURFACE: "surface",
-}
-
-
-def get_dwf_factors_from_file(file_path):
-    dwf_factors = []
-    with open(file_path) as csv_file:
-        reader = csv.reader(csv_file, delimiter=",")
-        for row in reader:
-            print(row)
-            dwf_factors += [[int(row[0]), float(row[1])]]
-
-    return dwf_factors
-
-
-def start_time_and_duration_to_dwf_factors(
-    start_time: str, duration: int, dwf_factors: List[List]
-) -> List[List]:
-    """
-    Get list of [timestep, dwf_factor] pairs for given timeframe
-
-    :param start_time: time in the format HH:MM:SS
-    :param duration: length of the resulting time series in s
-    :param dwf_factors: list of 24 [hour, factor] pairs. sum of factors must be 1
-    :return: list of [timestep, dwf_factor] pairs. one value per hour. timestep in s since start_time
-    """
-    starting_time = datetime.datetime.strptime(start_time, "%H:%M:%S")
-
-    # First timestep at 0 seconds
-    current_hour = starting_time.hour
-    dwf_factor_per_timestep = [[0, dwf_factors[starting_time.hour % 24][1]]]
-
-    for second in range(1, duration + 1):
-        time = starting_time + datetime.timedelta(seconds=second)
-        if time.hour != current_hour:
-            dwf_factor_per_timestep.append([second, dwf_factors[time.hour % 24][1]])
-        elif second == duration:
-            dwf_factor_per_timestep.append([second, dwf_factors[time.hour % 24][1]])
-
-        current_hour = time.hour
-
-    return dwf_factor_per_timestep
-
-
-def read_inflow_type(spatialite_connection):
-    c = spatialite_connection.cursor()
-
-    sql = """SELECT use_0d_inflow FROM v2_global_settings;"""
-    c.execute(sql)
-    use_0d_inflow = int(c.fetchone()[0])
-    return use_0d_inflow
-
-
-def read_dwf_per_node(spatialite_path):
-    """
-    Obtains the total dry weather flow in m3/d per connection node from a 3Di model sqlite-file.
-    Returns None if use_0d_inflow = 0
-    """
-    conn = sqlite3.connect(spatialite_path)
-    use_0d_inflow = read_inflow_type(conn)
-    if use_0d_inflow == INFLOW_0D_NONE:
-        return None
-    else:
-        basename = INFLOW_TABLE_NAME_BASES[use_0d_inflow]
-        sql = f"""
-                SELECT 	map.connection_node_id,
-                        sum(surf.dry_weather_flow * surf.nr_of_inhabitants * map.percentage/100)/1000 AS dwf
-                FROM 	v2_{basename} AS surf
-                JOIN 	v2_{basename}_map AS map
-                ON 		surf.id = map.{basename}_id
-                WHERE 	surf.dry_weather_flow IS NOT NULL
-                        and surf.nr_of_inhabitants != 0
-                        and surf.nr_of_inhabitants IS NOT NULL
-                        and map.percentage IS NOT NULL
-                GROUP BY map.connection_node_id
-                ;
-        """
-        c = conn.cursor()
-        dwf = [row for row in c.execute(sql)]
-        conn.close()
-
-        return dwf
-
-
-def generate_dwf_lateral_json(spatialite_filepath, start_time, duration, dwf_factors):
-    dwf_list = []
-    dwf_on_each_node = read_dwf_per_node(spatialite_filepath)
-    if not dwf_on_each_node:
-        return dwf_list
-    dwf_factor_per_timestep = start_time_and_duration_to_dwf_factors(
-        start_time=start_time, duration=duration, dwf_factors=dwf_factors
-    )
-
-    # Generate JSON for each connection node
-    for connection_node_id, dwf_m3_d in dwf_on_each_node:
-        values_list = []
-        for timestep, dwf_factor in dwf_factor_per_timestep:
-            dwf_m3_s = dwf_m3_d * dwf_factor / 3600
-            values_list.append(f"{timestep},{dwf_m3_s}")
-        values_str = "\n".join(values_list)
-        dwf_list.append(
-            {
-                "offset": 0,
-                "interpolate": 0,
-                "values": values_str,
-                "units": "m3/s",
-                "connection_node": connection_node_id,
-            }
-        )
-
-    return dwf_list
-
-
-def dwf_json_to_csv(dwf_list, output_csv_file):
-    with open(output_csv_file, "w", newline="") as csv_file:
-        writer = csv.writer(csv_file)
-        writer.writerow(["id", "connection_node_id", "timeseries"])
-        for i, row in enumerate(dwf_list):
-            lat_id = i
-            connection_node_id = row["connection_node"]
-            timeseries = row["values"]
-            writer.writerow([str(lat_id), str(connection_node_id), timeseries])
+from sqlalchemy.orm import Session
+from sqlalchemy.sql import text
+from threedi_schema import ThreediDatabase, constants, models
 
 
 class DWFCalculatorAlgorithm(QgsProcessingAlgorithm):
@@ -183,35 +23,11 @@ class DWFCalculatorAlgorithm(QgsProcessingAlgorithm):
         with some other properties.
         """
 
-        # We add the input vector features source. It can have any kind of
-        # geometry.
-        self.addParameter(
-            QgsProcessingParameterProviderConnection(
-                name=self.INPUT,
-                description=self.tr("Input spatialite (.sqlite)"),
-                provider="spatialite",
-            )
-        )
-
-        self.addParameter(
-            QgsProcessingParameterString(
-                "start_time", self.tr("Start time of day (HH:MM:SS)"), "00:00:00"
-            )
-        )
-
-        self.addParameter(
-            QgsProcessingParameterString(
-                "duration", self.tr("Simulation duration (hours)")
-            )
-        )
-
         self.addParameter(
             QgsProcessingParameterFile(
-                "dwf_progress_file",
-                self.tr("DWF progress file (.csv)"),
-                extension="csv",
-                defaultValue=None,
-                optional=True,
+                self.INPUT,
+                self.tr("Input geopackage (.gpkg)"),
+                extension="gpkg",
             )
         )
 
@@ -226,42 +42,36 @@ class DWFCalculatorAlgorithm(QgsProcessingAlgorithm):
         Here is where the processing itself takes place.
         """
 
-        start_time = self.parameterAsString(parameters, "start_time", context)
-        duration = self.parameterAsInt(parameters, "duration", context)
-        connection_name = self.parameterAsConnectionName(
-            parameters, self.INPUT, context
-        )
+        geopackage_path = self.parameterAsFile(parameters, self.INPUT, context)
         output_csv = self.parameterAsFileOutput(parameters, self.OUTPUT, context)
-        dwf_factor_input = self.parameterAsFile(
-            parameters, "dwf_progress_file", context
-        )
 
-        try:
-            md = QgsProviderRegistry.instance().providerMetadata("spatialite")
-            conn = md.createConnection(connection_name)
-        except QgsProviderConnectionException:
-            logging.exception("Error setting up connection to spatialite")
-            raise QgsProcessingException(
-                self.tr("Could not retrieve connection details for {}").format(
-                    connection_name
+        threedi_db = ThreediDatabase(geopackage_path)
+        session = threedi_db.get_session()
+
+        simulation_template_settings = session.query(
+            models.SimulationTemplateSettings
+        ).first()
+        inflow_type = (
+            simulation_template_settings.use_0d_inflow
+            if simulation_template_settings
+            else None
+        )
+        if inflow_type in [
+            constants.InflowType.SURFACE,
+            constants.InflowType.IMPERVIOUS_SURFACE,
+        ]:
+            dwf_list = self._generate_dwf_lateral_json(session=session)
+        else:
+            feedback.pushWarning(
+                self.tr(
+                    "0D inflow is not enabled in the simulation template settings, no dry weather flow is generated"
                 )
             )
+            dwf_list = []
 
-        spatialite_filename = conn.uri()[8:-1]
+        self._dwf_json_to_csv(dwf_list=dwf_list, output_csv_file=output_csv)
 
-        if dwf_factor_input:
-            dwf_factors = get_dwf_factors_from_file(dwf_factor_input)
-        else:
-            dwf_factors = DWF_FACTORS
-
-        dwf_list = generate_dwf_lateral_json(
-            spatialite_filepath=spatialite_filename,
-            start_time=start_time,
-            duration=int(duration * 3600),
-            dwf_factors=dwf_factors,
-        )
-
-        dwf_json_to_csv(dwf_list=dwf_list, output_csv_file=output_csv)
+        session.close()
 
         return {self.OUTPUT: output_csv}
 
@@ -290,17 +100,9 @@ class DWFCalculatorAlgorithm(QgsProcessingAlgorithm):
 
     def shortHelpString(self):
         help_string = """
-        Calculate dry weather flow on connection nodes for a given model schematisation and simulation settings. Produces a formatted csv that can be used as a 1d lateral in the 3Di API Client.
-        Input spatialite: valid spatialite containing the schematisation of a 3Di model. \n
-        Start time of day: at which hour of the day the simulation is started (HH:MM:SS). \n
-        Simulation duration: amount of time the simulation is run (hours). \n
-        DWF progress file:  timeseries that contains the fraction of the maximum dry weather flow at each hour of the day. Formatted as follows:\n
-        '0, 0.03'\n
-        '1, 0.015'\n
-        ...
-        '23, 0.04'\n
-        Defaults to a pattern specified by Rioned.
-        Output CSV: csv file to which the output 1d laterals are saved. This will be the input used by the API Client.
+        Calculate dry weather flow on connection nodes from the dry weather flow and its distributions in a model schematisation. Produces a csv with a 24-hour timeseries per lateral, starting at midnight UTC with hourly values.
+        Input geopackage: valid geopackage containing the schematisation of a Rana HCC model. \n
+        Output CSV: csv file to which the output 1d laterals are saved. Upload it on the Dry Weather Flow page of the simulation wizard; the timeseries is repeated every day and the simulation start and end time determine which part of it is used.
         """
 
         return self.tr(help_string)
@@ -310,3 +112,126 @@ class DWFCalculatorAlgorithm(QgsProcessingAlgorithm):
 
     def createInstance(self):
         return DWFCalculatorAlgorithm()
+
+    def _read_dfw_distribution(self, session: Session) -> Dict[int, List[float]]:
+        """Reads dry weather flow distributions"""
+        query = text(
+            """
+        SELECT id, distribution
+        FROM dry_weather_flow_distribution
+        """
+        )
+        dwf_distributions = {}
+        for id, distribution in session.execute(query):
+            distr_vals = [float(val) for val in distribution.split(",")]
+            # Only add distributions with exactly 24 values, the modelchecker should prevent such distributions
+            if len(distr_vals) == 24:
+                # Calculation core expects 25 values, therefore the first value is added to the end
+                dwf_distributions[id] = distr_vals + [distr_vals[0]]
+        return dwf_distributions
+
+    def _generate_dwf_lateral_json(self, session):
+        dwf_per_node = self._read_dwf_per_node(session)
+        dwf_distributions = self._read_dfw_distribution(session)
+        # 24-hour timeseries starting at midnight, one timestep per distribution value
+        dwf_time = [3600 * h for h in range(0, 25)]
+
+        dwf_laterals = []
+
+        # Generate lateral for each connection node
+        for node_id, node_dwf_list in dwf_per_node.items():
+            for dwf, interpolate, distribution_id in node_dwf_list:
+                # Skip on undefined or missing distribution_id, the modelchecker should prevent this
+                if distribution_id not in dwf_distributions:
+                    continue
+
+                # factor is defined in percentage, therefore a division by 100 is applied
+                values = "\n".join(
+                    f"{timestep},{dwf * factor / 100 / 3600}"
+                    for timestep, factor in zip(
+                        dwf_time, dwf_distributions[distribution_id]
+                    )
+                )
+                dwf_laterals.append(
+                    dict(
+                        offset=0,
+                        values=values,
+                        units="m3/s",
+                        connection_node=node_id,
+                        interpolate=bool(interpolate),
+                    )
+                )
+
+        return dwf_laterals
+
+    def _dwf_json_to_csv(self, dwf_list, output_csv_file):
+        with open(output_csv_file, "w", newline="") as csv_file:
+            writer = csv.writer(csv_file)
+            writer.writerow(["id", "connection_node_id", "timeseries"])
+            for i, row in enumerate(dwf_list):
+                lat_id = i
+                connection_node_id = row["connection_node"]
+                timeseries = row["values"]
+                writer.writerow([str(lat_id), str(connection_node_id), timeseries])
+
+    def _read_dwf_per_node(
+        self, session: Session
+    ) -> dict[int, list[int, float, int, int]]:
+        """Obtains the dry weather flow in m3/d per connection node from a Rana model.
+        The data is sorted per connection node and split per distribution id
+        and interpolation type.
+        """
+        # First get the unique connection node ids
+        unique_ids_query = text(
+            """SELECT DISTINCT connection_node_id
+        FROM dry_weather_flow_map AS map
+        JOIN dry_weather_flow AS surf
+        ON surf.id = map.dry_weather_flow_id
+        WHERE surf.daily_total IS NOT NULL
+            AND surf.multiplier != 0
+            AND surf.multiplier IS NOT NULL
+            AND map.percentage IS NOT NULL
+        ORDER BY connection_node_id
+        """
+        )
+        connection_node_ids = [id for (id,) in session.execute(unique_ids_query)]
+
+        # Get the DWF data
+        query = text(
+            """
+        SELECT map.connection_node_id,
+            (surf.daily_total * surf.multiplier * map.percentage / 100) / 1000 AS dwf,
+            surf.interpolate AS interpolate,
+            surf.dry_weather_flow_distribution_id AS dwf_distribution_id
+        FROM dry_weather_flow AS surf
+        JOIN dry_weather_flow_map AS map
+        ON surf.id = map.dry_weather_flow_id
+        WHERE surf.daily_total IS NOT NULL
+            AND surf.multiplier != 0
+            AND surf.multiplier IS NOT NULL
+            AND map.percentage IS NOT NULL
+        """
+        )
+
+        # Build DWF per node dictionary
+        dwf_per_node: dict = {id: [] for id in connection_node_ids}
+        for (
+            connection_node_id,
+            dwf,
+            interpolate,
+            dwf_distribution_id,
+        ) in session.execute(query):
+            for i, (_, interp, distribution_id) in enumerate(
+                dwf_per_node[connection_node_id]
+            ):
+                if (interpolate == interp) and (dwf_distribution_id == distribution_id):
+                    # Same distribution and interpolation type, add dwf to existing value
+                    dwf_per_node[connection_node_id][i][0] += dwf
+                    break
+            else:
+                # New distribution or interpolation type, add new entry to list
+                dwf_per_node[connection_node_id].append(
+                    [dwf, interpolate, dwf_distribution_id]
+                )
+
+        return dwf_per_node
